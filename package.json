@@ -1,0 +1,23 @@
+{
+  "name": "workbuddy-web-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173 --configLoader runner",
+    "dev:admin": "vite --host 127.0.0.1 --port 5174 --strictPort --configLoader runner",
+    "start:dev": "node scripts/start-dev.cjs",
+    "start:admin": "node scripts/start-admin-dev.cjs",
+    "build": "vite build --configLoader runner",
+    "preview": "vite preview --host 127.0.0.1 --configLoader runner"
+  },
+  "dependencies": {
+    "dompurify": "^3.4.11",
+    "marked": "^18.0.5",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.0.5"
+  }
+}

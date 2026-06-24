@@ -1,0 +1,407 @@
+// 与 Hermes-2 后端 /v1/runs + SSE 的对接客户端。
+//
+// 设计要点:
+//  - 只发相对路径 /v1/...,由 vite proxy(开发) / nginx(生产) 转发到 Hermes。
+//  - Authorization(Bearer key) 由 proxy 注入,前端不持有 key,也天然无跨域。
+//  - 这里只负责发 X-Hermes-Session-Key(用户身份=工号) + 业务参数。
+//  - SSE 用 fetch + ReadableStream 解析:原生 EventSource 不支持自定义请求头,
+//    没法带 X-Hermes-Session-Key,所以必须手动读流。
+
+/**
+ * 启动一次 run,返回 run_id。
+ * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
+ */
+export async function startRun({ input, sessionId, conversationHistory, sessionKey, instructions, toolsets, skills, teamMembers }) {
+  const body = {
+    input,
+    session_id: sessionId,
+    conversation_history: conversationHistory || [],
+  };
+  // 专家人设/方法论合成的 system prompt(可选)。后端 /v1/runs 已支持 instructions。
+  if (instructions) body.instructions = instructions;
+  // 专家工具链(可选):按 run 收窄工具集。后端做"请求∩平台默认"交集。
+  if (Array.isArray(toolsets) && toolsets.length) body.toolsets = toolsets;
+  // 专家技能(可选):后端按名加载技能内容并拼进 system prompt。
+  if (Array.isArray(skills) && skills.length) body.skills = skills;
+  // 专家团(可选):成员完整配置,后端组装团长前导 + 自动加 delegation 工具集。
+  if (Array.isArray(teamMembers) && teamMembers.length) body.team_members = teamMembers;
+  const res = await fetch("/v1/runs", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`启动失败 ${res.status}: ${text}`);
+  }
+  const data = await res.json();
+  return data.run_id;
+}
+
+/** 拉取后端可用工具集(GET /v1/toolsets),给管理端"专家工具链"选择器用。
+ *  返回 [{name,label,description,enabled,tools}]。 */
+export async function fetchToolsets() {
+  try {
+    const res = await fetch("/v1/toolsets", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 拉取后端真实技能(GET /v1/skills),给管理端"专家技能"选择器用。
+ *  返回 [{name,description,category}]。 */
+export async function fetchSkills() {
+  try {
+    const res = await fetch("/v1/skills", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+// ── 用户自助技能("安装"集合,按工号隔离;opt-in) ──────────────────────
+
+/** 拉取当前工号已安装的技能名列表(GET /api/my-skills)。失败返回 []。 */
+export async function fetchMySkills(sessionKey) {
+  try {
+    const res = await fetch("/api/my-skills", {
+      headers: { Accept: "application/json", ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) }
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 覆盖当前工号已安装的技能名列表(PUT /api/my-skills)。失败抛错。 */
+export async function saveMySkills(sessionKey, skills) {
+  const res = await fetch("/api/my-skills", {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {})
+    },
+    body: JSON.stringify({ skills: Array.isArray(skills) ? skills : [] })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `保存失败 ${res.status}`);
+  return json;
+}
+
+// ── 网页建"文本 SOP 技能"(仅管理员;含正文,供编辑/删除) ──────────────
+
+/** 列网页建技能含正文(GET /api/skills,仅管理员)。返回 [{name,description,category,version,content}]。 */
+export async function fetchManagedSkills(adminId) {
+  try {
+    const res = await fetch("/api/skills", {
+      headers: { Accept: "application/json", ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 新建文本 SOP 技能(仅管理员)。payload: {name, description, category?, version?, content}。失败抛错。 */
+export async function createSkill(adminId, payload) {
+  const res = await fetch("/api/skills", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `新建失败 ${res.status}`);
+  return json;
+}
+
+/** 编辑网页建技能(仅管理员;只能改 web_managed)。payload: {description, version?, content}。 */
+export async function updateSkill(adminId, name, payload) {
+  const res = await fetch(`/api/skills/${encodeURIComponent(name)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `保存失败 ${res.status}`);
+  return json;
+}
+
+/** 删除网页建技能(仅管理员;只能删 web_managed)。 */
+export async function deleteSkill(adminId, name) {
+  const res = await fetch(`/api/skills/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error((json.error && json.error.message) || `删除失败 ${res.status}`);
+  }
+  return res.json().catch(() => ({}));
+}
+
+// ── 新增工具:MCP(全局,管理员) + 自写插件重载 ───────────────────────
+
+/** 列已配置的 MCP 服务(GET /api/mcp-servers)。返回 [{name,url,transport,enabled}]。 */
+export async function fetchMcpServers() {
+  try {
+    const res = await fetch("/api/mcp-servers", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 新增 url 型 MCP(仅管理员)。payload: {name, url, headers?}。失败抛错。 */
+export async function addMcpServer(adminId, payload) {
+  const res = await fetch("/api/mcp-servers", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `新增失败 ${res.status}`);
+  return json;
+}
+
+/** 删除一个 MCP(仅管理员)。 */
+export async function deleteMcpServer(adminId, name) {
+  const res = await fetch(`/api/mcp-servers/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error((json.error && json.error.message) || `删除失败 ${res.status}`);
+  }
+  return res.json().catch(() => ({}));
+}
+
+/** 重载 ~/.hermes/plugins 下的自写插件(仅管理员)。 */
+export async function reloadPlugins(adminId) {
+  const res = await fetch("/api/plugins/reload", {
+    method: "POST",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `重载失败 ${res.status}`);
+  return json;
+}
+
+/**
+ * 订阅某个 run 的 SSE 事件流。逐条把事件对象交给 onEvent。
+ * 返回一个 abort 函数,调用即断开。
+ * @param {string} runId
+ * @param {{sessionKey:string, onEvent?:Function, onError?:Function, onDone?:Function}} handlers
+ */
+export function streamRunEvents(runId, { sessionKey, onEvent, onError, onDone }) {
+  const controller = new AbortController();
+
+  (async () => {
+    try {
+      const res = await fetch(`/v1/runs/${runId}/events`, {
+        headers: {
+          "X-Hermes-Session-Key": sessionKey,
+          Accept: "text/event-stream",
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`事件流连接失败 ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        // SSE 事件之间以空行分隔。兼容 \n\n 与 \r\n\r\n。
+        let sepIndex;
+        while (
+          (sepIndex = indexOfEventBoundary(buffer)) !== -1
+        ) {
+          const rawEvent = buffer.slice(0, sepIndex.index);
+          buffer = buffer.slice(sepIndex.index + sepIndex.length);
+
+          // 取所有 data: 行(忽略 ": keepalive" 这类注释行)
+          const dataLines = rawEvent
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim());
+          if (!dataLines.length) continue;
+
+          const payload = dataLines.join("\n");
+          try {
+            const evt = JSON.parse(payload);
+            onEvent && onEvent(evt);
+          } catch {
+            // 非 JSON 的 data 行,忽略
+          }
+        }
+      }
+      onDone && onDone();
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        onDone && onDone();
+      } else {
+        onError && onError(err);
+      }
+    }
+  })();
+
+  return () => controller.abort();
+}
+
+// 找到下一个事件边界(空行),返回 {index, length},找不到返回 -1。
+function indexOfEventBoundary(buffer) {
+  const lf = buffer.indexOf("\n\n");
+  const crlf = buffer.indexOf("\r\n\r\n");
+  if (lf === -1 && crlf === -1) return -1;
+  if (crlf === -1 || (lf !== -1 && lf < crlf)) return { index: lf, length: 2 };
+  return { index: crlf, length: 4 };
+}
+
+/** 中断一个正在跑的 run。 */
+export async function stopRun(runId, sessionKey) {
+  try {
+    await fetch(`/v1/runs/${runId}/stop`, {
+      method: "POST",
+      headers: { "X-Hermes-Session-Key": sessionKey },
+    });
+  } catch {
+    // 中断失败不阻塞 UI
+  }
+}
+
+/** 回应一个待审批请求:choice ∈ once | session | always | deny。 */
+export async function resolveApproval(runId, choice, sessionKey) {
+  await fetch(`/v1/runs/${runId}/approval`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify({ choice }),
+  });
+}
+
+// ── 服务端对话历史(按工号隔离) ──────────────────────────────────────
+
+/** 拉取当前工号(sessionKey)在服务端保存的对话列表。 */
+export async function fetchWebConversations(sessionKey) {
+  const res = await fetch("/api/web-conversations", {
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  if (!res.ok) throw new Error(`加载对话失败 ${res.status}`);
+  const json = await res.json();
+  return Array.isArray(json.data) ? json.data : [];
+}
+
+/** 把当前工号的对话列表保存到服务端。 */
+export async function saveWebConversations(sessionKey, data) {
+  await fetch("/api/web-conversations", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify({ data }),
+  });
+}
+
+// ── 定时任务(cron jobs,按工号隔离) ──────────────────────────────────
+
+/** 列出当前工号的定时任务。 */
+export async function listJobs(sessionKey) {
+  const res = await fetch("/api/jobs", {
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  if (!res.ok) throw new Error(`加载定时任务失败 ${res.status}`);
+  const json = await res.json();
+  return Array.isArray(json.jobs) ? json.jobs : [];
+}
+
+/** 创建定时任务。payload: {name, prompt, schedule, repeat?, deliver?} */
+export async function createJob(sessionKey, payload) {
+  const res = await fetch("/api/jobs", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `创建定时任务失败 ${res.status}`);
+  return json.job;
+}
+
+/** 删除定时任务。 */
+export async function deleteJob(sessionKey, jobId) {
+  await fetch(`/api/jobs/${jobId}`, {
+    method: "DELETE",
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+}
+
+/** 暂停 / 恢复定时任务。 */
+export async function setJobPaused(sessionKey, jobId, paused) {
+  await fetch(`/api/jobs/${jobId}/${paused ? "pause" : "resume"}`, {
+    method: "POST",
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+}
+
+/** 立即执行一次定时任务(排到下次 cron tick)。 */
+export async function runJobNow(sessionKey, jobId) {
+  await fetch(`/api/jobs/${jobId}/run`, {
+    method: "POST",
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+}
+
+/** 立即在后台执行一次(不等 cron tick),返回 {status:"started"}。 */
+export async function runJobNowSync(sessionKey, jobId) {
+  const res = await fetch(`/api/jobs/${jobId}/run-now`, {
+    method: "POST",
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  if (!res.ok) throw new Error(`触发失败 ${res.status}`);
+  return res.json();
+}
+
+/** 取某定时任务最近的执行记录。返回 [{timestamp, content}]。 */
+export async function fetchJobOutput(sessionKey, jobId) {
+  const res = await fetch(`/api/jobs/${jobId}/output`, {
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  if (!res.ok) throw new Error(`加载运行记录失败 ${res.status}`);
+  const json = await res.json();
+  return Array.isArray(json.runs) ? json.runs : [];
+}

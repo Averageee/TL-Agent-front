@@ -1,0 +1,2382 @@
+<script setup>
+import { computed, onMounted, ref } from "vue";
+import {
+  defaultBrandSettings,
+  expertCategoryOptions,
+  fetchAdminCatalog,
+  knowledgeCategoryOptions,
+  makeInitials,
+  mergeByName,
+  normalizeBrandSettings,
+  normalizeCatalog,
+  normalizeExpert,
+  normalizeKnowledgeBase,
+  normalizeSkill,
+  normalizeTeam,
+  saveAdminCatalog,
+  skillCategoryOptions,
+  todayLabel
+} from "./catalogStore";
+import { seedExperts as sharedSeedExperts, seedKnowledgeBases as sharedSeedKnowledgeBases, seedSkills as sharedSeedSkills } from "./catalogSeeds";
+import {
+  addMcpServer,
+  createSkill,
+  deleteMcpServer,
+  deleteSkill,
+  fetchManagedSkills,
+  fetchMcpServers,
+  fetchSkills,
+  fetchToolsets,
+  reloadPlugins,
+  updateSkill
+} from "./api/runsClient";
+import workbuddyMark from "./assets/workbuddy-mark.svg";
+
+const seedSkills = [
+  {
+    name: "agent-browser",
+    description: "浏览器自动化、网页交互、截图与状态验证。",
+    initials: "A",
+    color: "rose",
+    category: "开发工具",
+    version: "1.2.0",
+    badge: "套件",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:20"
+  },
+  {
+    name: "file-tools",
+    description: "批量读取、整理和归档本地文件。",
+    initials: "F",
+    color: "blue",
+    category: "效率提升",
+    version: "1.0.0",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:20"
+  },
+  {
+    name: "data-insight",
+    description: "表格读取、指标解释、异常归因和分析摘要。",
+    initials: "D",
+    color: "teal",
+    category: "数据分析",
+    version: "1.1.0",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:20"
+  },
+  {
+    name: "meeting-notes",
+    description: "整理会议录音、纪要和待办清单。",
+    initials: "M",
+    color: "amber",
+    category: "综合办公",
+    version: "1.0.1",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:20"
+  },
+  {
+    name: "report-writer",
+    description: "根据素材生成周报、月报、汇报稿和正式公文初稿。",
+    initials: "R",
+    color: "green",
+    category: "内容创作",
+    version: "1.3.2",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 14:08"
+  },
+  {
+    name: "policy-reader",
+    description: "解析排污许可、环保检查、行业标准和公司制度，提炼关键条款。",
+    initials: "P",
+    color: "indigo",
+    category: "环保合规",
+    version: "1.0.8",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 15:12"
+  },
+  {
+    name: "influent-anomaly-watch",
+    description: "监测进水 COD、氨氮、总磷和流量波动，识别冲击负荷并生成预警建议。",
+    initials: "I",
+    color: "purple",
+    category: "数据分析",
+    version: "1.2.1",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 09:30"
+  },
+  {
+    name: "sludge-ledger",
+    description: "整理污泥产量、含水率、转运联单和处置台账，生成日报与异常提醒。",
+    initials: "S",
+    color: "orange",
+    category: "环保合规",
+    version: "1.1.4",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 10:05"
+  },
+  {
+    name: "process-daily-report",
+    description: "汇总进出水指标、工艺参数、药剂投加和能耗数据，自动生成运行日报。",
+    initials: "T",
+    color: "teal",
+    category: "效率提升",
+    version: "1.0.8",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 10:36"
+  },
+  {
+    name: "equipment-patrol",
+    description: "根据巡检记录识别提升泵、鼓风机、脱泥机和加药系统的异常迹象。",
+    initials: "E",
+    color: "green",
+    category: "效率提升",
+    version: "1.0.3",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 11:18"
+  },
+  {
+    name: "compliance-brief",
+    description: "比对排污许可、在线监测和环保检查要求，生成合规自查清单。",
+    initials: "C",
+    color: "indigo",
+    category: "环保合规",
+    version: "1.0.5",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 13:42"
+  },
+  {
+    name: "chemical-dosing-advisor",
+    description: "结合总磷、SS、污泥沉降比和出水趋势，给出 PAC、PAM 等药剂优化建议。",
+    initials: "P",
+    color: "amber",
+    category: "数据分析",
+    version: "0.9.9",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 15:10"
+  }
+];
+
+const seedExperts = [
+  {
+    name: "工艺管家",
+    role: "污水工艺专家",
+    category: "污水运营",
+    description: "结合进出水指标、DO、MLSS、SV30 和回流比，辅助判断生化系统运行状态。",
+    color: "teal",
+    initials: "艺",
+    tags: ["生化系统", "工艺调参", "运行诊断"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:20"
+  },
+  {
+    name: "中控值守",
+    role: "污水厂中控专家",
+    category: "污水运营",
+    description: "汇总 SCADA 报警、设备状态和关键工艺参数，生成值班处置建议。",
+    color: "blue",
+    initials: "控",
+    tags: ["中控报警", "值班处置", "运行记录"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:35"
+  },
+  {
+    name: "进水预警员",
+    role: "进水冲击负荷分析师",
+    category: "污水运营",
+    description: "识别进水 COD、氨氮、总磷和水量异常波动，提示冲击负荷风险。",
+    color: "violet",
+    initials: "进",
+    tags: ["进水异常", "冲击负荷", "预警研判"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 11:10"
+  },
+  {
+    name: "管网巡检员",
+    role: "污水管网巡检专家",
+    category: "污水管网",
+    description: "整理检查井、污水管线、错接混接和淤堵记录，生成巡检与清淤计划。",
+    color: "amber",
+    initials: "管",
+    tags: ["管网巡检", "错接混接", "清淤计划"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 13:40"
+  },
+  {
+    name: "泵站管家",
+    role: "污水泵站运维专家",
+    category: "污水管网",
+    description: "分析液位、启停频次、格栅堵塞和提升泵运行数据，辅助泵站巡检。",
+    color: "green",
+    initials: "泵",
+    tags: ["泵站液位", "启停频次", "格栅堵塞"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 14:15"
+  },
+  {
+    name: "化验质控",
+    role: "水质化验质控专家",
+    category: "水质化验",
+    description: "核对 COD、氨氮、总氮、总磷、SS 等化验数据，识别异常和复测项。",
+    color: "teal",
+    initials: "验",
+    tags: ["化验质控", "异常复测", "指标校核"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 15:35"
+  },
+  {
+    name: "达标卫士",
+    role: "出水达标分析师",
+    category: "水质化验",
+    description: "跟踪出水在线监测与实验室数据，判断达标风险并生成处置建议。",
+    color: "blue",
+    initials: "达",
+    tags: ["出水达标", "在线监测", "处置建议"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 09:10"
+  },
+  {
+    name: "污泥管家",
+    role: "污泥处置专家",
+    category: "环保合规",
+    description: "整理污泥产量、含水率、药耗、转运联单和处置去向，辅助台账闭环。",
+    color: "rose",
+    initials: "泥",
+    tags: ["污泥台账", "含水率", "转运联单"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 09:48"
+  },
+  {
+    name: "设备卫士",
+    role: "设备维保专家",
+    category: "设备维保",
+    description: "分析鼓风机、提升泵、脱泥机、加药装置和在线仪表的巡检维保记录。",
+    color: "amber",
+    initials: "设",
+    tags: ["设备巡检", "维保计划", "故障诊断"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 10:22"
+  },
+  {
+    name: "除臭顾问",
+    role: "除臭系统治理专家",
+    category: "设备维保",
+    description: "跟踪除臭设备运行、药剂消耗、硫化氢监测和投诉记录，提出优化建议。",
+    color: "green",
+    initials: "臭",
+    tags: ["除臭系统", "硫化氢", "投诉治理"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 10:58"
+  },
+  {
+    name: "合规哨兵",
+    role: "环保合规专员",
+    category: "环保合规",
+    description: "解读排污许可、环保检查和自行监测要求，生成合规自查清单。",
+    color: "violet",
+    initials: "规",
+    tags: ["排污许可", "环保检查", "自行监测"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 11:05"
+  },
+  {
+    name: "药剂优化师",
+    role: "药剂投加优化专家",
+    category: "污水运营",
+    description: "结合总磷、SS、污泥沉降比和出水趋势，优化 PAC、PAM、碳源投加。",
+    color: "teal",
+    initials: "药",
+    tags: ["药剂投加", "除磷优化", "碳源控制"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 13:26"
+  },
+  {
+    name: "报告匠",
+    role: "运行报告生成专家",
+    category: "综合办公",
+    description: "把运行日报、化验数据、巡检记录和环保台账整理成规范汇报材料。",
+    color: "blue",
+    initials: "报",
+    tags: ["运行日报", "材料整理", "汇报输出"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 14:05"
+  },
+  {
+    name: "数析师",
+    role: "生产数据分析师",
+    category: "数据分析",
+    description: "清洗污水厂生产数据，生成趋势图表、异常归因和能耗药耗分析。",
+    color: "teal",
+    initials: "数",
+    tags: ["数据清洗", "趋势图表", "能耗药耗"],
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 15:12"
+  }
+];
+
+const seedKnowledgeBases = [
+  {
+    name: "污水厂运行知识库",
+    description: "沉淀污水处理工艺、运行日报、中控记录和班组交接资料。",
+    category: "运行台账",
+    owner: "生产运营部",
+    documentCount: 186,
+    scope: "进出水指标、工艺参数、班组交接、运行日报和异常处置记录。",
+    initials: "运",
+    color: "teal",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 10:20"
+  },
+  {
+    name: "工艺参数库",
+    description: "归档 A2/O、氧化沟、MBR 等工艺控制参数、调试方案和经验总结。",
+    category: "运行台账",
+    owner: "工艺技术组",
+    documentCount: 142,
+    scope: "DO、MLSS、SV30、污泥龄、回流比、碳源投加和除磷控制。",
+    initials: "艺",
+    color: "blue",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 11:30"
+  },
+  {
+    name: "化验记录库",
+    description: "覆盖进水、出水、过程水样和污泥化验记录及质控说明。",
+    category: "化验记录",
+    owner: "化验室",
+    documentCount: 236,
+    scope: "COD、氨氮、总氮、总磷、SS、pH、污泥浓度和复测记录。",
+    initials: "验",
+    color: "green",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 14:26"
+  },
+  {
+    name: "污泥处置台账库",
+    description: "沉淀污泥产量、含水率、药耗、转运联单和处置去向资料。",
+    category: "环保合规",
+    owner: "污泥处置组",
+    documentCount: 118,
+    scope: "污泥脱水、含水率、转运联单、危废协同资料和处置闭环。",
+    initials: "泥",
+    color: "rose",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 15:48"
+  },
+  {
+    name: "设备维保档案库",
+    description: "归档鼓风机、提升泵、脱泥机、加药系统和在线仪表维保资料。",
+    category: "设备档案",
+    owner: "设备维保部",
+    documentCount: 164,
+    scope: "设备台账、巡检记录、维修工单、备件更换和年度保养计划。",
+    initials: "设",
+    color: "amber",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/15 16:12"
+  },
+  {
+    name: "环保合规资料库",
+    description: "收录排污许可、自行监测、环保检查、在线监测比对和整改资料。",
+    category: "环保合规",
+    owner: "安全环保部",
+    documentCount: 152,
+    scope: "排污许可、达标排放、自行监测、环保台账、检查整改和报送口径。",
+    initials: "规",
+    color: "violet",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 09:18"
+  },
+  {
+    name: "污水管网泵站库",
+    description: "整理污水管网、检查井、提升泵站、错接混接和清淤资料。",
+    category: "运维手册",
+    owner: "管网泵站组",
+    documentCount: 129,
+    scope: "管网巡检、泵站液位、格栅堵塞、清淤计划和溢流风险处置。",
+    initials: "管",
+    color: "orange",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 10:42"
+  },
+  {
+    name: "运行报表库",
+    description: "沉淀水量、电耗、药耗、污泥量、达标率和成本分析报表。",
+    category: "数据报表",
+    owner: "经营分析组",
+    documentCount: 176,
+    scope: "运行月报、能耗药耗、吨水成本、达标率、指标口径和图表模板。",
+    initials: "报",
+    color: "purple",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 11:06"
+  },
+  {
+    name: "提标改造项目库",
+    description: "归档污水厂提标改造、扩容改造、设备更新和验收资料。",
+    category: "项目资料",
+    owner: "项目管理部",
+    documentCount: 221,
+    scope: "项目立项、设计图纸、招采合同、施工过程、调试记录和验收归档。",
+    initials: "项",
+    color: "blue",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 13:20"
+  },
+  {
+    name: "除臭治理资料库",
+    description: "覆盖除臭系统运行、硫化氢监测、药剂消耗和投诉处理资料。",
+    category: "设备档案",
+    owner: "综合运维组",
+    documentCount: 68,
+    scope: "除臭设备、硫化氢监测、药剂更换、厂界投诉和治理复盘。",
+    initials: "臭",
+    color: "green",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 14:12"
+  },
+  {
+    name: "污水应急预案库",
+    description: "收录进水冲击、出水超标、设备停机、溢流和有限空间作业应急预案。",
+    category: "运维手册",
+    owner: "应急指挥中心",
+    documentCount: 84,
+    scope: "突发事件预案、联系人清单、处置步骤、上报流程和复盘材料。",
+    initials: "急",
+    color: "orange",
+    enabled: true,
+    source: "system",
+    updatedAt: "06/16 15:35"
+  }
+];
+
+const skillColors = ["purple", "orange", "rose", "green", "blue", "teal", "amber", "indigo"];
+const expertColors = ["teal", "blue", "violet", "green", "amber", "rose"];
+const tabs = [
+  { key: "brand", label: "基础设置", icon: "palette" },
+  { key: "skills", label: "技能管理", icon: "box" },
+  { key: "experts", label: "专家管理", icon: "user" },
+  { key: "teams", label: "专家团", icon: "user" },
+  { key: "knowledge", label: "知识库", icon: "database" },
+  { key: "logs", label: "发布记录", icon: "clock" }
+];
+
+const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
+const adminId = ref(localStorage.getItem("hermes_admin_uid") || ""); // 管理员工号(写入鉴权)
+const catalogError = ref(""); // 保存到后端的错误提示
+const catalogLoading = ref(true);
+const availableToolsets = ref([]); // 后端可用工具集(给专家工具链选择器)
+const availableSkills = ref([]); // 后端真实技能(给专家技能选择器 + 技能管理只读列表)
+const managedSkills = ref([]); // 网页建技能(web_managed,含正文),可编辑/删除
+const webSkillSaving = ref(false); // 新建/编辑技能保存中
+const webSkillError = ref(""); // 技能表单错误提示
+const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择器)
+
+// 新增工具(MCP / 自写插件)的内联 UI 状态
+const toolAddMode = ref(""); // "" | "choice" | "mcp" | "plugin"
+const mcpForm = ref({ name: "", url: "", auth: "" });
+const mcpAddError = ref("");
+const mcpAdding = ref(false);
+const pluginReloadMsg = ref("");
+const pluginReloading = ref(false);
+
+onMounted(async () => {
+  adminCatalog.value = await fetchAdminCatalog();
+  brandForm.value = { ...adminCatalog.value.brand };
+  catalogLoading.value = false;
+  availableToolsets.value = await fetchToolsets();
+  await refreshSkillLists();
+  availableMcpServers.value = await fetchMcpServers();
+});
+
+// 刷新技能两份数据:全部真实技能(/v1/skills,只读展示) + 网页建技能(/api/skills,可编辑)。
+async function refreshSkillLists() {
+  availableSkills.value = await fetchSkills();
+  managedSkills.value = adminId.value ? await fetchManagedSkills(adminId.value) : [];
+}
+
+function openToolAdd() {
+  mcpForm.value = { name: "", url: "", auth: "" };
+  mcpAddError.value = "";
+  pluginReloadMsg.value = "";
+  toolAddMode.value = "choice";
+}
+function closeToolAdd() {
+  toolAddMode.value = "";
+}
+
+async function submitMcp() {
+  mcpAddError.value = "";
+  const name = mcpForm.value.name.trim();
+  const url = mcpForm.value.url.trim();
+  if (!/^[A-Za-z0-9_-]{1,48}$/.test(name)) {
+    mcpAddError.value = "名称仅限字母/数字/下划线/连字符，≤48";
+    return;
+  }
+  if (!/^https?:\/\//.test(url)) {
+    mcpAddError.value = "仅支持 http(s) 的 MCP 服务地址";
+    return;
+  }
+  const payload = { name, url };
+  if (mcpForm.value.auth.trim()) payload.headers = { Authorization: mcpForm.value.auth.trim() };
+  mcpAdding.value = true;
+  try {
+    const res = await addMcpServer(adminId.value, payload);
+    availableMcpServers.value = await fetchMcpServers();
+    toggleExpertToolset(name); // 自动勾给当前专家
+    toolAddMode.value = "";
+    if (!res.tools_total) {
+      pluginReloadMsg.value = `已接入「${name}」，但暂未发现工具（服务可能未就绪，可稍后在专家里确认）。`;
+    }
+  } catch (e) {
+    mcpAddError.value = String((e && e.message) || e);
+  } finally {
+    mcpAdding.value = false;
+  }
+}
+
+async function doReloadPlugins() {
+  pluginReloadMsg.value = "";
+  pluginReloading.value = true;
+  try {
+    await reloadPlugins(adminId.value);
+    // 重载后刷新可选项(插件可能注册了新工具集/技能)
+    availableToolsets.value = await fetchToolsets();
+    availableSkills.value = await fetchSkills();
+    availableMcpServers.value = await fetchMcpServers();
+    pluginReloadMsg.value = "已重载。若你的插件已放到 ~/.hermes/plugins/，其工具会出现在上方列表。";
+  } catch (e) {
+    pluginReloadMsg.value = `重载失败：${String((e && e.message) || e)}`;
+  } finally {
+    pluginReloading.value = false;
+  }
+}
+
+async function removeMcp(name) {
+  try {
+    await deleteMcpServer(adminId.value, name);
+    availableMcpServers.value = await fetchMcpServers();
+  } catch (e) {
+    mcpAddError.value = String((e && e.message) || e);
+  }
+}
+
+// 只让管理员从"平台已启用"的工具集里选(未启用的会被后端交集丢弃=无效)
+const expertToolsetOptions = computed(() => availableToolsets.value.filter((ts) => ts.enabled));
+
+function toggleExpertToolset(name) {
+  const arr = Array.isArray(expertForm.value.toolsets) ? expertForm.value.toolsets : [];
+  expertForm.value.toolsets = arr.includes(name) ? arr.filter((t) => t !== name) : [...arr, name];
+}
+
+function toggleExpertSkill(name) {
+  const arr = Array.isArray(expertForm.value.skills) ? expertForm.value.skills : [];
+  expertForm.value.skills = arr.includes(name) ? arr.filter((s) => s !== name) : [...arr, name];
+}
+
+// ── 专家团(一等实体,独立 tab):团长 + 成员专家 ───────────────────
+const teamSearch = ref("");
+const selectedTeamName = ref("");
+const teamForm = ref(createEmptyTeam());
+const teams = computed(() => adminCatalog.value.teams || []);
+const filteredTeams = computed(() => {
+  const kw = teamSearch.value.trim().toLowerCase();
+  if (!kw) return teams.value;
+  return teams.value.filter((t) =>
+    `${t.name} ${t.description || ""} ${t.category || ""} ${(t.members || []).join(" ")}`.toLowerCase().includes(kw)
+  );
+});
+// 成员可选范围 = 全部专家
+const teamMemberOptions = computed(() => experts.value);
+function toggleTeamMember(name) {
+  const members = Array.isArray(teamForm.value.members) ? teamForm.value.members : [];
+  teamForm.value.members = members.includes(name) ? members.filter((n) => n !== name) : [...members, name];
+}
+
+function createEmptyTeam() {
+  return {
+    name: "",
+    description: "",
+    category: "综合办公",
+    owner: "后台管理员",
+    leaderPrompt: "",
+    members: [],
+    color: "teal",
+    initials: "",
+    enabled: true,
+    updatedAt: todayLabel(),
+    source: "admin"
+  };
+}
+function cloneTeam(team) {
+  return { ...team, members: [...(team.members || [])], initials: team.initials || makeInitials(team.name) };
+}
+function openTeamCreator() {
+  teamForm.value = createEmptyTeam();
+  selectedTeamName.value = "";
+  activeEditorDialog.value = "team";
+}
+function openTeamEditor(team) {
+  teamForm.value = cloneTeam(team);
+  selectedTeamName.value = team.name;
+  activeEditorDialog.value = "team";
+}
+function saveTeam() {
+  const saved = normalizeTeam({
+    ...teamForm.value,
+    initials: teamForm.value.initials || makeInitials(teamForm.value.name),
+    updatedAt: todayLabel(),
+    source: "admin"
+  });
+  if (!saved) return;
+  if (!saved.members.length) {
+    catalogError.value = "专家团至少要选 1 名成员专家";
+    return;
+  }
+  const nextTeams = (adminCatalog.value.teams || []).filter(
+    (t) => !sameName(t.name, selectedTeamName.value) && !sameName(t.name, saved.name)
+  );
+  saveCatalog({
+    skills: adminCatalog.value.skills,
+    experts: adminCatalog.value.experts,
+    knowledgeBases: adminCatalog.value.knowledgeBases,
+    teams: [saved, ...nextTeams]
+  });
+  pushLog("专家团已发布", `${saved.name} · ${saved.members.length} 名成员`);
+  activeEditorDialog.value = "";
+}
+function removeTeam(team) {
+  const nextTeams = (adminCatalog.value.teams || []).filter((t) => !sameName(t.name, team.name));
+  saveCatalog({
+    skills: adminCatalog.value.skills,
+    experts: adminCatalog.value.experts,
+    knowledgeBases: adminCatalog.value.knowledgeBases,
+    teams: nextTeams
+  });
+}
+
+// 专家表单里"技能"勾选器的搜索(技能多,需快速定位)
+const expertSkillSearch = ref("");
+const filteredExpertSkills = computed(() => {
+  const kw = expertSkillSearch.value.trim().toLowerCase();
+  if (!kw) return availableSkills.value;
+  return availableSkills.value.filter((sk) =>
+    `${sk.name} ${sk.description || ""} ${sk.category || ""}`.toLowerCase().includes(kw)
+  );
+});
+
+function setAdminId(value) {
+  adminId.value = String(value || "").trim();
+  if (adminId.value) localStorage.setItem("hermes_admin_uid", adminId.value);
+  else localStorage.removeItem("hermes_admin_uid");
+  refreshSkillLists(); // 登录/登出后刷新可编辑技能(/api/skills 需管理员)
+}
+
+const adminLoginInput = ref("");
+const adminLoginError = ref("");
+
+// 管理端登录:工号即身份、无密码(同前台信任模型)。
+// 工号是否真有写权限由服务端白名单(HERMES_WEB_ADMINS)裁决,这里只做格式校验。
+function doAdminLogin() {
+  const uid = adminLoginInput.value.trim();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(uid)) {
+    adminLoginError.value = "工号仅限字母 / 数字 / 下划线 / 连字符";
+    return;
+  }
+  adminLoginError.value = "";
+  adminLoginInput.value = "";
+  setAdminId(uid);
+}
+
+function adminLogout() {
+  setAdminId("");
+  catalogError.value = "";
+}
+
+const activeTab = ref("brand");
+const skillSearch = ref("");
+const expertSearch = ref("");
+const knowledgeSearch = ref("");
+const selectedSkillName = ref("");
+const selectedExpertName = ref("");
+const selectedKnowledgeName = ref("");
+const activeEditorDialog = ref("");
+const openKnowledgeMenuName = ref("");
+const knowledgeCreateStep = ref("upload");
+const knowledgeUploadSource = ref("file");
+const brandNotice = ref("");
+const publishLogs = ref([
+  { title: "基础设置已更新", detail: "品牌名称、网页标题和图标配置已同步", time: "06/16 14:20" },
+  { title: "知识库资料同步完成", detail: "提标改造项目库新增 24 份调试资料", time: "06/16 13:48" },
+  { title: "技能已发布", detail: "process-daily-report · v1.0.8", time: "06/16 11:30" },
+  { title: "专家已启用", detail: "污泥管家 · 污泥处置专家", time: "06/16 11:05" },
+  { title: "知识库已发布", detail: "污水应急预案库 · 84 份资料", time: "06/16 10:42" },
+  { title: "后台端口已启用", detail: "127.0.0.1:5174", time: todayLabel() }
+]);
+
+const brandForm = ref({ ...adminCatalog.value.brand });
+const skillForm = ref(createEmptySkill());
+const expertForm = ref(createEmptyExpert());
+const knowledgeForm = ref(createEmptyKnowledgeBase());
+
+const skills = computed(() => mergeByName([...adminCatalog.value.skills, ...sharedSeedSkills]));
+const experts = computed(() => mergeByName([...adminCatalog.value.experts, ...sharedSeedExperts]));
+const knowledgeBases = computed(() => mergeByName([...adminCatalog.value.knowledgeBases, ...sharedSeedKnowledgeBases]));
+const selectedKnowledgeForFiles = computed(
+  () => knowledgeBases.value.find((knowledgeBase) => sameName(knowledgeBase.name, selectedKnowledgeName.value)) || null
+);
+const selectedKnowledgeFiles = computed(() =>
+  selectedKnowledgeForFiles.value ? buildKnowledgeFileRows(selectedKnowledgeForFiles.value) : []
+);
+
+// 技能管理页改为展示后端真实技能(/v1/skills,只读),与专家表单的技能选择器一致。
+const filteredSkills = computed(() => {
+  const keyword = skillSearch.value.trim().toLowerCase();
+  const list = availableSkills.value;
+  if (!keyword) return list;
+  return list.filter((skill) =>
+    `${skill.name} ${skill.description || ""} ${skill.category || ""}`.toLowerCase().includes(keyword)
+  );
+});
+
+const filteredExperts = computed(() => {
+  const keyword = expertSearch.value.trim().toLowerCase();
+  if (!keyword) return experts.value;
+  return experts.value.filter((expert) =>
+    `${expert.name} ${expert.role} ${expert.category} ${expert.description}`.toLowerCase().includes(keyword)
+  );
+});
+
+const filteredKnowledgeBases = computed(() => {
+  const keyword = knowledgeSearch.value.trim().toLowerCase();
+  if (!keyword) return knowledgeBases.value;
+  return knowledgeBases.value.filter((knowledgeBase) =>
+    `${knowledgeBase.name} ${knowledgeBase.description} ${knowledgeBase.category} ${knowledgeBase.owner} ${knowledgeBase.scope}`
+      .toLowerCase()
+      .includes(keyword)
+  );
+});
+
+const publishedSkillCount = computed(() => availableSkills.value.length); // 真实技能数(与技能页一致)
+const publishedExpertCount = computed(() => experts.value.filter((expert) => expert.enabled !== false).length);
+const publishedKnowledgeCount = computed(() => knowledgeBases.value.filter((knowledgeBase) => knowledgeBase.enabled !== false).length);
+const activeTitle = computed(() => {
+  if (activeTab.value === "brand") return "基础设置";
+  if (activeTab.value === "skills") return "技能管理";
+  if (activeTab.value === "experts") return "专家管理";
+  if (activeTab.value === "teams") return "专家团";
+  if (activeTab.value === "knowledge") return "知识库";
+  return "发布记录";
+});
+
+// 网页建技能(文本 SOP)表单形态:name/description/category/version + Markdown 正文。
+function createEmptySkill() {
+  return {
+    name: "",
+    description: "",
+    category: "效率提升",
+    version: "1.0.0",
+    content: ""
+  };
+}
+
+function createEmptyExpert() {
+  return {
+    name: "",
+    role: "",
+    category: "污水运营",
+    description: "",
+    rolePrompt: "", // ① 人设
+    methodology: "", // ② 方法论 / SOP
+    outputSchema: "", // 输出格式约束
+    toolsets: [], // ③ 工具链/工具集（阶段2）
+    skills: [], // ③ 技能（阶段B）
+    knowledgeBases: [], // ④ RAG（阶段3）
+    team: { leader: "", members: [] }, // ⑤ 专家团（阶段4）
+    color: "teal",
+    initials: "",
+    tags: [],
+    enabled: true,
+    updatedAt: todayLabel(),
+    source: "admin"
+  };
+}
+
+function createEmptyKnowledgeBase() {
+  return {
+    name: "",
+    description: "",
+    category: "运行台账",
+    owner: "后台管理员",
+    documentCount: 0,
+    scope: "面向污水运营、化验、维保和合规岗位可检索使用。",
+    initials: "",
+    color: "teal",
+    enabled: true,
+    uploadedFile: "",
+    updatedAt: todayLabel(),
+    source: "admin"
+  };
+}
+
+// 是否为网页建技能(可编辑/删除);系统/打包技能为只读。
+function isWebManagedSkill(name) {
+  return managedSkills.value.some((s) => sameName(s.name, name));
+}
+
+function cloneExpert(expert) {
+  return {
+    ...expert,
+    initials: expert.initials || makeInitials(expert.name),
+    tags: [...(expert.tags || [])]
+  };
+}
+
+function cloneKnowledgeBase(knowledgeBase) {
+  return { ...knowledgeBase, initials: knowledgeBase.initials || makeInitials(knowledgeBase.name) };
+}
+
+function sameName(left, right) {
+  return String(left || "").trim().toLowerCase() === String(right || "").trim().toLowerCase();
+}
+
+function buildKnowledgeFileRows(knowledgeBase) {
+  const uploadedFileName = knowledgeBase.uploadedFile?.split(" · ")[0];
+  const filePools = {
+    运行台账: ["进出水日报汇总.xlsx", "中控值班记录.docx", "班组交接记录.pdf", "工艺调整复盘.md", "异常处置清单.xlsx"],
+    化验记录: ["COD氨氮检测记录.xlsx", "总磷总氮复测单.pdf", "过程水样质控说明.docx", "水质异常追踪表.xlsx", "化验室质控规范.md"],
+    环保合规: ["排污许可执行报告.pdf", "污泥转运联单.xlsx", "自行监测方案.docx", "环保检查整改闭环.pdf", "达标排放自查表.xlsx"],
+    设备档案: ["鼓风机维保记录.xlsx", "提升泵巡检台账.pdf", "在线仪表校准记录.docx", "脱泥机检修复盘.md", "备件更换清单.xlsx"],
+    运维手册: ["污水管网巡检手册.pdf", "泵站液位报警处置.docx", "格栅堵塞处理记录.xlsx", "有限空间作业指引.pdf", "溢流风险排查表.xlsx"],
+    数据报表: ["运行月报模板.xlsx", "能耗药耗分析.pdf", "吨水成本口径说明.docx", "达标率趋势图表.xlsx", "经营分析摘要.md"],
+    项目资料: ["提标改造调试方案.pdf", "扩容改造验收资料.docx", "设备更新招采清单.xlsx", "项目会议纪要.md", "调试问题闭环表.xlsx"]
+  };
+  const fallbackPool = ["知识库导入资料.txt", "资料索引说明.md", "检索问答样例.xlsx", "文件清洗记录.pdf", "资料更新日志.docx"];
+  const names = [uploadedFileName, ...(filePools[knowledgeBase.category] || fallbackPool)].filter(Boolean);
+  const visibleCount = Math.min(Math.max(knowledgeBase.documentCount || names.length, 1), 6);
+
+  return Array.from({ length: visibleCount }, (_, index) => {
+    const name = names[index % names.length];
+    const extension = name.includes(".") ? name.split(".").pop().toUpperCase() : "TXT";
+    return {
+      name,
+      type: extension,
+      size: formatFileSize((index + 3) * 384 * 1024),
+      chunks: 18 + index * 7,
+      updatedAt: index === 0 ? knowledgeBase.updatedAt || todayLabel() : `06/${String(15 + (index % 3)).padStart(2, "0")} ${10 + index}:2${index}`,
+      status: "已索引",
+      summary: `${knowledgeBase.category} · ${knowledgeBase.scope || "用于后台知识库检索与问答。"}`
+    };
+  });
+}
+
+function isManagedSkill(name) {
+  return adminCatalog.value.skills.some((skill) => sameName(skill.name, name));
+}
+
+function isManagedExpert(name) {
+  return adminCatalog.value.experts.some((expert) => sameName(expert.name, name));
+}
+
+function isManagedKnowledgeBase(name) {
+  return adminCatalog.value.knowledgeBases.some((knowledgeBase) => sameName(knowledgeBase.name, name));
+}
+
+function saveCatalog(nextCatalog) {
+  const normalized = normalizeCatalog({
+    ...adminCatalog.value,
+    ...nextCatalog,
+    brand: nextCatalog.brand ?? adminCatalog.value.brand
+  });
+  adminCatalog.value = normalized; // 乐观更新:UI 立即生效
+  catalogError.value = "";
+  if (!adminId.value) {
+    catalogError.value = "请先在右上角填写管理员工号，再保存（写入需管理员身份）";
+    return normalized;
+  }
+  // 后端持久化(全局共享);失败给出提示但不回滚本地视图
+  saveAdminCatalog(normalized, adminId.value).catch((e) => {
+    catalogError.value = `保存到服务器失败：${String((e && e.message) || e)}`;
+  });
+  return normalized;
+}
+
+function pushLog(title, detail) {
+  publishLogs.value = [{ title, detail, time: todayLabel() }, ...publishLogs.value].slice(0, 10);
+}
+
+function saveBrandSettings() {
+  const saved = normalizeBrandSettings({
+    ...brandForm.value,
+    updatedAt: todayLabel()
+  });
+
+  saveCatalog({ brand: saved });
+  brandForm.value = { ...saved };
+  brandNotice.value = "基础设置已保存，刷新前台端即可看到效果。";
+  pushLog("基础设置已更新", `${saved.companyName} · ${saved.pageTitle}`);
+}
+
+function resetBrandSettings() {
+  brandForm.value = { ...defaultBrandSettings, updatedAt: todayLabel() };
+  brandNotice.value = "已恢复默认值，点击保存后生效。";
+}
+
+function clearBrandImage(field) {
+  brandForm.value[field] = "";
+  brandNotice.value = field === "logoDataUrl" ? "已清除侧栏 logo，点击保存后生效。" : "已清除网页图标，点击保存后生效。";
+}
+
+function switchAdminTab(tab) {
+  activeTab.value = tab;
+  activeEditorDialog.value = "";
+}
+
+function closeEditorDialog() {
+  activeEditorDialog.value = "";
+  openKnowledgeMenuName.value = "";
+}
+
+async function onBrandImageUpload(event, field) {
+  const [file] = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!file) return;
+
+  try {
+    const size = field === "faviconDataUrl" ? 32 : 96;
+    brandForm.value[field] = await imageFileToDataUrl(file, size);
+    brandNotice.value = `${file.name} 已载入，点击保存后生效。`;
+  } catch (error) {
+    brandNotice.value = error.message || "图片处理失败，请换一张较小的图片。";
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("无法读取图片文件。"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function imageFileToDataUrl(file, targetSize) {
+  return new Promise((resolve, reject) => {
+    if (file.type === "image/svg+xml" && file.size <= 2800) {
+      readFileAsDataUrl(file).then(resolve).catch(reject);
+      return;
+    }
+
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(targetSize / image.width, targetSize / image.height, 1);
+      const width = Math.max(1, Math.round(image.width * scale));
+      const height = Math.max(1, Math.round(image.height * scale));
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+      const context = canvas.getContext("2d");
+      context.clearRect(0, 0, targetSize, targetSize);
+      context.drawImage(image, (targetSize - width) / 2, (targetSize - height) / 2, width, height);
+      URL.revokeObjectURL(image.src);
+      resolve(canvas.toDataURL("image/webp", 0.72));
+    };
+    image.onerror = () => reject(new Error("图片格式不支持，请上传 png、jpg、webp 或 svg。"));
+    image.src = URL.createObjectURL(file);
+  });
+}
+
+// ── 网页建"文本 SOP 技能"(写 ~/.hermes/skills/.../SKILL.md,经 /api/skills) ──
+function resetSkillForm() {
+  selectedSkillName.value = "";
+  skillForm.value = createEmptySkill();
+  webSkillError.value = "";
+}
+
+function openSkillCreator() {
+  resetSkillForm();
+  activeEditorDialog.value = "skill";
+}
+
+// 编辑已有网页建技能:正文来自 managedSkills(/v1/skills 列表不含正文)。
+function openSkillEditor(skill) {
+  const full = managedSkills.value.find((s) => sameName(s.name, skill.name)) || skill;
+  selectedSkillName.value = full.name;
+  skillForm.value = {
+    name: full.name,
+    description: full.description || "",
+    category: full.category || "效率提升",
+    version: full.version || "1.0.0",
+    content: full.content || ""
+  };
+  webSkillError.value = "";
+  activeEditorDialog.value = "skill";
+}
+
+async function saveSkill() {
+  webSkillError.value = "";
+  const name = String(skillForm.value.name || "").trim();
+  const description = String(skillForm.value.description || "").trim();
+  const category = String(skillForm.value.category || "").trim();
+  const version = String(skillForm.value.version || "").trim();
+  const content = String(skillForm.value.content || "").trim();
+  const editing = !!selectedSkillName.value;
+  if (!description) {
+    webSkillError.value = "请填写技能描述。";
+    return;
+  }
+  if (!editing && !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+    webSkillError.value = "技能名仅限字母 / 数字 / 下划线 / 连字符，≤64。";
+    return;
+  }
+  if (!content) {
+    webSkillError.value = "请填写技能正文(SOP 指引)。";
+    return;
+  }
+  webSkillSaving.value = true;
+  try {
+    if (editing) {
+      await updateSkill(adminId.value, selectedSkillName.value, { description, version, content });
+      pushLog("技能已更新", selectedSkillName.value);
+    } else {
+      await createSkill(adminId.value, { name, description, category, version, content });
+      pushLog("技能已新建", name);
+    }
+    await refreshSkillLists();
+    closeEditorDialog();
+  } catch (e) {
+    webSkillError.value = String((e && e.message) || e);
+  } finally {
+    webSkillSaving.value = false;
+  }
+}
+
+async function removeSkill(skill) {
+  if (!window.confirm(`确定删除技能「${skill.name}」？将从服务器移除该技能文件，不可恢复。`)) return;
+  try {
+    await deleteSkill(adminId.value, skill.name);
+    if (sameName(selectedSkillName.value, skill.name)) resetSkillForm();
+    pushLog("技能已删除", skill.name);
+    await refreshSkillLists();
+  } catch (e) {
+    window.alert(`删除失败：${String((e && e.message) || e)}`);
+  }
+}
+
+function editKnowledgeBase(knowledgeBase) {
+  selectedKnowledgeName.value = knowledgeBase.name;
+  knowledgeForm.value = cloneKnowledgeBase(knowledgeBase);
+}
+
+function openKnowledgeEditor(knowledgeBase) {
+  editKnowledgeBase(knowledgeBase);
+  openKnowledgeMenuName.value = "";
+  activeEditorDialog.value = "knowledgeSettings";
+}
+
+function resetKnowledgeForm() {
+  selectedKnowledgeName.value = "";
+  knowledgeForm.value = createEmptyKnowledgeBase();
+}
+
+function openKnowledgeCreator() {
+  resetKnowledgeForm();
+  openKnowledgeMenuName.value = "";
+  knowledgeCreateStep.value = "upload";
+  knowledgeUploadSource.value = "file";
+  activeEditorDialog.value = "knowledgeCreate";
+}
+
+function openBlankKnowledgeSettings() {
+  resetKnowledgeForm();
+  knowledgeForm.value = {
+    ...knowledgeForm.value,
+    name: "空知识库",
+    description: "用于沉淀污水运营、化验、设备和环保合规相关资料。",
+    initials: "知"
+  };
+  activeEditorDialog.value = "knowledgeSettings";
+}
+
+function persistKnowledgeBase() {
+  const saved = normalizeKnowledgeBase({
+    ...knowledgeForm.value,
+    initials: knowledgeForm.value.initials || makeInitials(knowledgeForm.value.name),
+    updatedAt: todayLabel(),
+    source: "admin"
+  });
+  if (!saved) return null;
+
+  const nextKnowledgeBases = adminCatalog.value.knowledgeBases.filter(
+    (knowledgeBase) =>
+      !sameName(knowledgeBase.name, selectedKnowledgeName.value) && !sameName(knowledgeBase.name, saved.name)
+  );
+
+  saveCatalog({
+    knowledgeBases: [saved, ...nextKnowledgeBases]
+  });
+  selectedKnowledgeName.value = saved.name;
+  knowledgeForm.value = cloneKnowledgeBase(saved);
+  return saved;
+}
+
+function saveKnowledgeBase() {
+  const wasEditing = Boolean(selectedKnowledgeName.value);
+  const saved = persistKnowledgeBase();
+  if (!saved) return;
+
+  pushLog(wasEditing ? "知识库设置已保存" : "知识库已发布", `${saved.name} · ${saved.documentCount} 份资料`);
+  closeEditorDialog();
+}
+
+function createKnowledgeFromUpload() {
+  if (!knowledgeForm.value.name.trim()) return;
+  const saved = persistKnowledgeBase();
+  if (!saved) return;
+
+  pushLog("知识库已创建", `${saved.name} · ${saved.uploadedFile || "已创建空知识库"}`);
+  knowledgeCreateStep.value = "success";
+}
+
+function openKnowledgeMenu(knowledgeBase) {
+  openKnowledgeMenuName.value = sameName(openKnowledgeMenuName.value, knowledgeBase.name) ? "" : knowledgeBase.name;
+}
+
+function openKnowledgeFiles(knowledgeBase) {
+  selectedKnowledgeName.value = knowledgeBase.name;
+  openKnowledgeMenuName.value = "";
+  activeEditorDialog.value = "knowledgeFiles";
+}
+
+function toggleKnowledgeBase(knowledgeBase) {
+  const updated = normalizeKnowledgeBase({
+    ...knowledgeBase,
+    enabled: knowledgeBase.enabled === false,
+    updatedAt: todayLabel(),
+    source: "admin"
+  });
+  const nextKnowledgeBases = adminCatalog.value.knowledgeBases.filter((item) => !sameName(item.name, knowledgeBase.name));
+
+  saveCatalog({
+    knowledgeBases: [updated, ...nextKnowledgeBases]
+  });
+  pushLog(updated.enabled ? "知识库已启用" : "知识库已停用", updated.name);
+}
+
+function removeKnowledgeBase(knowledgeBase) {
+  const wasManaged = isManagedKnowledgeBase(knowledgeBase.name);
+  const nextKnowledgeBases = adminCatalog.value.knowledgeBases.filter((item) => !sameName(item.name, knowledgeBase.name));
+  saveCatalog({
+    knowledgeBases: nextKnowledgeBases
+  });
+  if (sameName(selectedKnowledgeName.value, knowledgeBase.name)) resetKnowledgeForm();
+  openKnowledgeMenuName.value = "";
+  pushLog(wasManaged ? "知识库已删除" : "知识库已还原", knowledgeBase.name);
+}
+
+function applyKnowledgeFile(file) {
+  const name = file.name.replace(/\.[^.]+$/, "");
+  knowledgeForm.value = {
+    ...knowledgeForm.value,
+    name: knowledgeForm.value.name || name,
+    initials: knowledgeForm.value.initials || makeInitials(name),
+    description: knowledgeForm.value.description || `useful for when you want to answer queries about the ${name}`,
+    uploadedFile: `${file.name} · ${formatFileSize(file.size)}`,
+    documentCount: Math.max(knowledgeForm.value.documentCount || 0, 1),
+    updatedAt: todayLabel()
+  };
+}
+
+function onKnowledgeUpload(event) {
+  const [file] = Array.from(event.target.files || []);
+  if (!file) return;
+
+  applyKnowledgeFile(file);
+  event.target.value = "";
+}
+
+function onKnowledgeDrop(event) {
+  const [file] = Array.from(event.dataTransfer?.files || []);
+  if (!file) return;
+
+  applyKnowledgeFile(file);
+}
+
+function editExpert(expert) {
+  selectedExpertName.value = expert.name;
+  expertForm.value = cloneExpert(expert);
+}
+
+function openExpertEditor(expert) {
+  editExpert(expert);
+  activeEditorDialog.value = "expert";
+}
+
+function resetExpertForm() {
+  selectedExpertName.value = "";
+  expertForm.value = createEmptyExpert();
+}
+
+function openExpertCreator() {
+  resetExpertForm();
+  activeEditorDialog.value = "expert";
+}
+
+function saveExpert() {
+  const saved = normalizeExpert({
+    ...expertForm.value,
+    initials: expertForm.value.initials || makeInitials(expertForm.value.name),
+    tags: expertForm.value.tags?.length ? expertForm.value.tags : [expertForm.value.category, expertForm.value.role],
+    updatedAt: todayLabel(),
+    source: "admin"
+  });
+  if (!saved) return;
+
+  const nextExperts = adminCatalog.value.experts.filter(
+    (expert) => !sameName(expert.name, selectedExpertName.value) && !sameName(expert.name, saved.name)
+  );
+
+  saveCatalog({
+    skills: adminCatalog.value.skills,
+    experts: [saved, ...nextExperts]
+  });
+  selectedExpertName.value = saved.name;
+  expertForm.value = cloneExpert(saved);
+  pushLog("专家已发布", `${saved.name} · ${saved.role}`);
+  closeEditorDialog();
+}
+
+function toggleExpert(expert) {
+  const updated = normalizeExpert({
+    ...expert,
+    enabled: expert.enabled === false,
+    updatedAt: todayLabel(),
+    source: "admin"
+  });
+  const nextExperts = adminCatalog.value.experts.filter((item) => !sameName(item.name, expert.name));
+
+  saveCatalog({
+    skills: adminCatalog.value.skills,
+    experts: [updated, ...nextExperts]
+  });
+  pushLog(updated.enabled ? "专家已启用" : "专家已停用", updated.name);
+}
+
+function removeExpert(expert) {
+  const wasManaged = isManagedExpert(expert.name);
+  const nextExperts = adminCatalog.value.experts.filter((item) => !sameName(item.name, expert.name));
+  saveCatalog({
+    skills: adminCatalog.value.skills,
+    experts: nextExperts
+  });
+  if (sameName(selectedExpertName.value, expert.name)) resetExpertForm();
+  pushLog(wasManaged ? "专家已删除" : "专家已还原", expert.name);
+}
+
+function updateExpertTags(value) {
+  expertForm.value.tags = value
+    .split(/[，,]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+function formatFileSize(size) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function iconPath(name) {
+  const paths = {
+    box: ["M4 7l8-4 8 4-8 4-8-4Z", "M4 7v10l8 4 8-4V7", "M12 11v10"],
+    user: ["M20 21a8 8 0 0 0-16 0", "M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z"],
+    clock: ["M12 6v6l4 2", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"],
+    search: ["m21 21-4.4-4.4", "M10.8 18a7.2 7.2 0 1 1 0-14.4 7.2 7.2 0 0 1 0 14.4Z"],
+    plus: ["M12 5v14", "M5 12h14"],
+    upload: ["M12 15V3", "M7 8l5-5 5 5", "M5 21h14"],
+    save: ["M5 4h12l2 2v14H5V4Z", "M8 4v6h8", "M8 20v-6h8v6"],
+    edit: ["M4 20l4-1 11-11-3-3L5 16l-1 4Z"],
+    trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 14h10l1-14", "M9 7V4h6v3"],
+    power: ["M12 3v8", "M6.3 6.8a8 8 0 1 0 11.4 0"],
+    palette: ["M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3a6 6 0 0 0 0-12h-3Z", "M7 10h.01M9 6h.01M15 6h.01"],
+    database: ["M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z", "M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6", "M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"],
+    close: ["M6 6l12 12", "M18 6 6 18"],
+    more: ["M12 5h.01M12 12h.01M12 19h.01"],
+    file: ["M6 2h9l5 5v15H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M14 2v6h6"],
+    bot: ["M12 8V4", "M7 12h10v6H7z", "M9 14h.01M15 14h.01", "M5 15H3M21 15h-2"],
+    tag: ["M20 13 13 20 4 11V4h7l9 9Z", "M7.5 7.5h.01"],
+    folder: ["M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"],
+    globe: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M3 12h18", "M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"],
+    arrowRight: ["M5 12h14", "m13 6 6 6-6 6"],
+    spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
+    check: ["M5 12l4 4 10-10"]
+  };
+  return paths[name] || paths.box;
+}
+</script>
+
+<template>
+  <div v-if="!adminId" class="login-screen">
+    <form class="login-card" @submit.prevent="doAdminLogin">
+      <img class="login-logo" :src="adminCatalog.brand.logoDataUrl || workbuddyMark" alt="" />
+      <h1>{{ adminCatalog.brand.companyName || 'TL-Agent' }} 管理后台</h1>
+      <p class="login-sub">请输入管理员工号登录</p>
+      <label class="login-field">
+        <span>管理员工号</span>
+        <input v-model="adminLoginInput" type="text" placeholder="如 admin" autocomplete="username" />
+      </label>
+      <p v-if="adminLoginError" class="login-error">{{ adminLoginError }}</p>
+      <button class="login-button" type="submit">登 录</button>
+      <p class="login-hint">无需密码；工号需在服务端管理员白名单内方可保存修改</p>
+    </form>
+  </div>
+
+  <div v-else class="admin-shell">
+    <aside class="admin-sidebar">
+      <div class="admin-brand">
+        <span>青</span>
+        <div>
+          <strong>后台管理</strong>
+        </div>
+      </div>
+
+      <nav class="admin-nav" aria-label="后台导航">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          type="button"
+          :class="{ active: activeTab === tab.key }"
+          @click="switchAdminTab(tab.key)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path v-for="path in iconPath(tab.icon)" :key="path" :d="path" />
+          </svg>
+          {{ tab.label }}
+        </button>
+      </nav>
+    </aside>
+
+    <main class="admin-main">
+      <header class="admin-topbar">
+        <div>
+          <span>Admin Console</span>
+          <h1>{{ activeTitle }}</h1>
+        </div>
+        <div class="admin-topbar-right">
+          <span class="admin-id-badge">管理员：{{ adminId }}</span>
+          <button class="admin-logout-btn" type="button" @click="adminLogout">退出</button>
+          <a class="admin-port-link" href="http://127.0.0.1:5173/">前台端 5173</a>
+        </div>
+      </header>
+      <p v-if="catalogError" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
+
+      <section class="admin-metrics" aria-label="发布概览">
+        <div>
+          <span>已发布技能</span>
+          <strong>{{ publishedSkillCount }}</strong>
+        </div>
+        <div>
+          <span>已发布专家</span>
+          <strong>{{ publishedExpertCount }}</strong>
+        </div>
+        <div>
+          <span>已发布知识库</span>
+          <strong>{{ publishedKnowledgeCount }}</strong>
+        </div>
+      </section>
+
+      <section v-if="activeTab === 'brand'" class="admin-brand-workarea">
+        <form class="admin-editor-panel admin-brand-form" @submit.prevent="saveBrandSettings">
+          <header>
+            <h2>基础设置</h2>
+            <button class="admin-upload-button" type="button" @click="resetBrandSettings">恢复默认</button>
+          </header>
+
+          <div class="admin-field-grid">
+            <label class="admin-field">
+              <span>公司 / 系统名称</span>
+              <input v-model="brandForm.companyName" type="text" maxlength="28" required />
+            </label>
+            <label class="admin-field">
+              <span>浏览器标题</span>
+              <input v-model="brandForm.pageTitle" type="text" maxlength="48" required />
+            </label>
+          </div>
+
+          <div class="admin-brand-upload-grid">
+            <section class="admin-brand-uploader">
+              <div class="admin-brand-preview-logo">
+                <img v-if="brandForm.logoDataUrl" :src="brandForm.logoDataUrl" alt="" />
+                <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
+              </div>
+              <div>
+                <h3>侧栏 Logo</h3>
+                <p>对应基础设置左上角图标。</p>
+                <div class="admin-brand-actions">
+                  <label class="admin-upload-button">
+                    上传 Logo
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" @change="onBrandImageUpload($event, 'logoDataUrl')" />
+                  </label>
+                  <button class="admin-upload-button" type="button" @click="clearBrandImage('logoDataUrl')">清除</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="admin-brand-uploader">
+              <div class="admin-brand-preview-favicon">
+                <img v-if="brandForm.faviconDataUrl" :src="brandForm.faviconDataUrl" alt="" />
+                <img v-else-if="brandForm.logoDataUrl" :src="brandForm.logoDataUrl" alt="" />
+                <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
+              </div>
+              <div>
+                <h3>网页 Logo / Favicon</h3>
+                <p>对应浏览器标签页左侧图标。</p>
+                <div class="admin-brand-actions">
+                  <label class="admin-upload-button">
+                    上传图标
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" @change="onBrandImageUpload($event, 'faviconDataUrl')" />
+                  </label>
+                  <button class="admin-upload-button" type="button" @click="clearBrandImage('faviconDataUrl')">清除</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <p v-if="brandNotice" class="admin-brand-notice">{{ brandNotice }}</p>
+
+          <footer>
+            <span class="admin-brand-updated">上次更新：{{ adminCatalog.brand.updatedAt || "未保存" }}</span>
+            <button class="admin-save-button" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('save')" :key="path" :d="path" />
+              </svg>
+              保存设置
+            </button>
+          </footer>
+        </form>
+
+        <section class="admin-brand-preview-panel" aria-label="基础设置预览">
+          <h2>基础设置预览</h2>
+          <div class="admin-browser-preview">
+            <span class="admin-browser-favicon">
+              <img v-if="brandForm.faviconDataUrl || brandForm.logoDataUrl" :src="brandForm.faviconDataUrl || brandForm.logoDataUrl" alt="" />
+              <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
+            </span>
+            <strong>{{ brandForm.pageTitle }}</strong>
+            <span class="admin-browser-close">×</span>
+          </div>
+          <div class="admin-sidebar-preview">
+            <span class="admin-sidebar-preview-logo">
+              <img v-if="brandForm.logoDataUrl" :src="brandForm.logoDataUrl" alt="" />
+              <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
+            </span>
+            <strong>{{ brandForm.companyName }}</strong>
+          </div>
+        </section>
+      </section>
+
+      <section v-else-if="activeTab === 'skills'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header">
+            <label class="admin-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('search')" :key="path" :d="path" />
+              </svg>
+              <input v-model="skillSearch" type="search" placeholder="搜索技能" />
+            </label>
+            <button class="admin-icon-button" type="button" aria-label="新建技能" @click="openSkillCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </div>
+          <p class="admin-field-hint">
+            技能来自服务器（含系统/打包技能与网页新建的文本 SOP 技能）。<strong>网页</strong>标记的为本后台新建，可编辑/删除；<strong>预置</strong>为系统提供，只读。代码型技能（自写插件 / 命令型 MCP）仍由运维放入服务器。
+          </p>
+
+          <div class="admin-catalog-grid admin-skill-grid">
+            <article v-for="skill in filteredSkills" :key="skill.name" class="admin-catalog-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-logo admin-catalog-logo blue">{{ (skill.name || "?").slice(0, 1).toUpperCase() }}</span>
+                <div class="admin-catalog-title">
+                  <h2>
+                    {{ skill.name }}
+                    <em>{{ isWebManagedSkill(skill.name) ? "网页" : "预置" }}</em>
+                  </h2>
+                  <p>{{ skill.description || "（无描述）" }}</p>
+                </div>
+              </header>
+              <footer class="admin-catalog-foot">
+                <span>{{ skill.category || "通用" }}</span>
+                <div v-if="isWebManagedSkill(skill.name)" class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑技能" @click="openSkillEditor(skill)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('edit')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                  <button type="button" aria-label="删除技能" @click="removeSkill(skill)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredSkills.length" class="admin-field-hint">未获取到技能（后端 /v1/skills 暂不可用）。</p>
+          </div>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'experts'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header">
+            <label class="admin-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('search')" :key="path" :d="path" />
+              </svg>
+              <input v-model="expertSearch" type="search" placeholder="搜索专家" />
+            </label>
+            <button class="admin-icon-button" type="button" aria-label="新增专家" @click="openExpertCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="admin-catalog-grid admin-expert-grid">
+            <article v-for="expert in filteredExperts" :key="expert.name" class="admin-catalog-card admin-expert-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-logo admin-catalog-logo expert" :class="expert.color">{{ expert.initials }}</span>
+                <div class="admin-catalog-title">
+                  <h2>
+                    {{ expert.name }}
+                    <em>{{ expert.source === "admin" ? "后台" : "预置" }}</em>
+                  </h2>
+                  <p>{{ expert.role }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: expert.enabled === false }">
+                  {{ expert.enabled === false ? "停用" : "启用" }}
+                </span>
+              </header>
+
+              <p class="admin-catalog-description">{{ expert.description }}</p>
+
+              <div class="admin-catalog-tags">
+                <span v-for="tag in expert.tags.slice(0, 3)" :key="`${expert.name}-${tag}`">{{ tag }}</span>
+              </div>
+
+              <footer class="admin-catalog-foot">
+                <span>{{ expert.category }} · {{ expert.updatedAt }}</span>
+                <div class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑专家" @click="openExpertEditor(expert)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('edit')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                  <button type="button" :aria-label="expert.enabled === false ? '启用专家' : '停用专家'" @click="toggleExpert(expert)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('power')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                  <button type="button" aria-label="删除专家" @click="removeExpert(expert)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                </div>
+              </footer>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'teams'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header">
+            <label class="admin-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('search')" :key="path" :d="path" />
+              </svg>
+              <input v-model="teamSearch" type="search" placeholder="搜索专家团" />
+            </label>
+            <button class="admin-icon-button" type="button" aria-label="新增专家团" @click="openTeamCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="admin-catalog-grid admin-expert-grid">
+            <article v-for="team in filteredTeams" :key="team.name" class="admin-catalog-card admin-expert-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-logo admin-catalog-logo expert" :class="team.color">{{ team.initials }}</span>
+                <div class="admin-catalog-title">
+                  <h2>{{ team.name }} <em>团队</em></h2>
+                  <p>{{ team.members.length }} 名成员 · {{ team.category }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: team.enabled === false }">
+                  {{ team.enabled === false ? "停用" : "启用" }}
+                </span>
+              </header>
+
+              <p class="admin-catalog-description">{{ team.description }}</p>
+
+              <div class="admin-catalog-tags">
+                <span v-for="m in team.members.slice(0, 4)" :key="`${team.name}-${m}`">{{ m }}</span>
+                <span v-if="team.members.length > 4">+{{ team.members.length - 4 }}</span>
+              </div>
+
+              <footer class="admin-catalog-foot">
+                <span>{{ team.owner }} · {{ team.updatedAt }}</span>
+                <div class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑专家团" @click="openTeamEditor(team)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('edit')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                  <button type="button" aria-label="删除专家团" @click="removeTeam(team)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredTeams.length" class="admin-field-hint" style="padding:24px;text-align:center;">
+              还没有专家团。点右上角 ＋ 新建——选几个已有专家作为成员即可。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'knowledge'" class="admin-workarea">
+        <div class="admin-list-panel">
+          <div class="admin-panel-header">
+            <label class="admin-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('search')" :key="path" :d="path" />
+              </svg>
+              <input v-model="knowledgeSearch" type="search" placeholder="搜索知识库" />
+            </label>
+            <button class="admin-icon-button" type="button" aria-label="新增知识库" @click="openKnowledgeCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="admin-knowledge-grid">
+            <article v-for="knowledgeBase in filteredKnowledgeBases" :key="knowledgeBase.name" class="admin-knowledge-card">
+              <div class="admin-knowledge-card-head">
+                <span class="admin-knowledge-avatar" :class="knowledgeBase.color">
+                  {{ knowledgeBase.initials }}
+                  <span class="admin-knowledge-avatar-badge">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('database')" :key="path" :d="path" />
+                    </svg>
+                  </span>
+                </span>
+                <div class="admin-knowledge-title">
+                  <h2>{{ knowledgeBase.name }}</h2>
+                  <p>{{ knowledgeBase.owner }} · 编辑于 {{ knowledgeBase.updatedAt || "刚刚" }}</p>
+                  <small>{{ knowledgeBase.category }} · 经济 · 倒排索引</small>
+                </div>
+                <div class="admin-knowledge-menu-wrap">
+                  <button
+                    class="admin-knowledge-menu-button"
+                    type="button"
+                    aria-label="知识库设置"
+                    :aria-expanded="openKnowledgeMenuName === knowledgeBase.name"
+                    @click="openKnowledgeMenu(knowledgeBase)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('more')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                  <div v-if="openKnowledgeMenuName === knowledgeBase.name" class="admin-knowledge-menu">
+                    <button type="button" @click="openKnowledgeEditor(knowledgeBase)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path v-for="path in iconPath('edit')" :key="path" :d="path" />
+                      </svg>
+                      编辑
+                    </button>
+                    <button class="danger" type="button" @click="removeKnowledgeBase(knowledgeBase)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                      </svg>
+                      删除
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="admin-knowledge-description">{{ knowledgeBase.description }}</p>
+
+              <button class="admin-knowledge-tag-button" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('tag')" :key="path" :d="path" />
+                </svg>
+                添加标签
+              </button>
+
+              <footer class="admin-knowledge-card-foot">
+                <button class="admin-knowledge-file-button" type="button" @click="openKnowledgeFiles(knowledgeBase)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('file')" :key="path" :d="path" />
+                  </svg>
+                  {{ knowledgeBase.documentCount }}
+                </button>
+                <span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('bot')" :key="path" :d="path" />
+                  </svg>
+                  0
+                </span>
+                <span>/</span>
+                <span>更新于 {{ knowledgeBase.updatedAt || "刚刚" }}</span>
+              </footer>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section v-else class="admin-log-panel">
+        <article v-for="log in publishLogs" :key="`${log.title}-${log.time}`" class="admin-log-row">
+          <span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-for="path in iconPath('clock')" :key="path" :d="path" />
+            </svg>
+          </span>
+          <div>
+            <h2>{{ log.title }}</h2>
+            <p>{{ log.detail }}</p>
+          </div>
+          <time>{{ log.time }}</time>
+        </article>
+      </section>
+
+      <div v-if="activeEditorDialog" class="admin-modal-backdrop" @click.self="closeEditorDialog">
+        <form
+          v-if="activeEditorDialog === 'skill'"
+          class="admin-editor-panel admin-modal-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="skill-editor-title"
+          @submit.prevent="saveSkill"
+        >
+          <header>
+            <h2 id="skill-editor-title">{{ selectedSkillName ? "编辑技能" : "新建技能" }}</h2>
+            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+
+          <p class="admin-field-hint">
+            纯文本 SOP 技能：写清楚“何时触发、按什么步骤做、输出什么”。保存后即写入服务器技能库，可被专家绑定、被用户在技能市场安装。
+          </p>
+
+          <div class="admin-field-grid">
+            <label class="admin-field">
+              <span>技能名称（英文 / 数字 / - _，创建后不可改）</span>
+              <input
+                v-model="skillForm.name"
+                type="text"
+                maxlength="64"
+                placeholder="如 daily-report-sop"
+                :disabled="!!selectedSkillName"
+                required
+              />
+            </label>
+            <label class="admin-field">
+              <span>版本</span>
+              <input v-model="skillForm.version" type="text" maxlength="16" placeholder="1.0.0" />
+            </label>
+          </div>
+          <label class="admin-field">
+            <span>分类</span>
+            <select v-model="skillForm.category">
+              <option v-for="category in skillCategoryOptions" :key="category" :value="category">{{ category }}</option>
+            </select>
+          </label>
+          <label class="admin-field">
+            <span>描述（一句话说明这个技能是干什么的）</span>
+            <textarea v-model="skillForm.description" rows="2" maxlength="300" required></textarea>
+          </label>
+          <label class="admin-field">
+            <span>技能正文 / SOP（Markdown，Agent 启用后按此执行）</span>
+            <textarea
+              v-model="skillForm.content"
+              rows="12"
+              placeholder="# 触发条件&#10;当用户需要……时使用。&#10;&#10;# 步骤&#10;1. ……&#10;2. ……&#10;&#10;# 输出要求&#10;……"
+              required
+            ></textarea>
+          </label>
+
+          <p v-if="webSkillError" class="admin-catalog-error">{{ webSkillError }}</p>
+
+          <footer>
+            <span class="admin-field-hint" style="margin: 0">仅文本，不含可执行代码</span>
+            <button class="admin-save-button" type="submit" :disabled="webSkillSaving">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('save')" :key="path" :d="path" />
+              </svg>
+              {{ webSkillSaving ? "保存中…" : "保存技能" }}
+            </button>
+          </footer>
+        </form>
+
+        <form
+          v-else-if="activeEditorDialog === 'expert'"
+          class="admin-editor-panel admin-modal-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="expert-editor-title"
+          @submit.prevent="saveExpert"
+        >
+          <header>
+            <h2 id="expert-editor-title">{{ selectedExpertName ? "编辑专家" : "新增专家" }}</h2>
+            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+
+          <div class="admin-field-grid">
+            <label class="admin-field">
+              <span>专家昵称</span>
+              <input v-model="expertForm.name" type="text" maxlength="16" required />
+            </label>
+            <label class="admin-field">
+              <span>角色</span>
+              <input v-model="expertForm.role" type="text" maxlength="24" required />
+            </label>
+          </div>
+          <label class="admin-field">
+            <span>描述</span>
+            <textarea v-model="expertForm.description" rows="3" maxlength="140" required></textarea>
+          </label>
+          <label class="admin-field">
+            <span>人设 <em>（专家身份/口吻/边界，留空则用角色+描述自动合成）</em></span>
+            <textarea
+              v-model="expertForm.rolePrompt"
+              rows="4"
+              placeholder="例：你是资深污水处理工艺专家，精通 A²O/MBR/SBR…回答务实、给数据依据，超出领域时如实说明。"
+            ></textarea>
+          </label>
+          <label class="admin-field">
+            <span>方法论 / SOP <em>（固定工作流，让它"像专家"地分步推进）</em></span>
+            <textarea
+              v-model="expertForm.methodology"
+              rows="5"
+              placeholder="例：1. 先核对进出水关键指标 → 2. 定位异常工段 → 3. 给出工艺调整建议 → 4. 列风险与复核点"
+            ></textarea>
+          </label>
+          <label class="admin-field">
+            <span>输出格式约束 <em>（可选，规定结果结构）</em></span>
+            <textarea
+              v-model="expertForm.outputSchema"
+              rows="3"
+              placeholder="例：按【结论】【依据】【建议措施】【风险/待确认】四段输出，必要时用表格。"
+            ></textarea>
+          </label>
+          <p class="admin-field-hint">
+            以上"人设 + 方法论 + 输出格式"会合成为该专家的指令，用户召唤后随任务下发给 AI。知识库 / 专家团为后续阶段。
+          </p>
+          <label class="admin-field">
+            <span>工具链 <em>（勾选该专家可用的工具集；不勾 = 用平台默认全部）</em></span>
+          </label>
+          <div class="admin-toolset-grid">
+            <label
+              v-for="ts in expertToolsetOptions"
+              :key="ts.name"
+              class="admin-toolset-item"
+              :class="{ active: (expertForm.toolsets || []).includes(ts.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(expertForm.toolsets || []).includes(ts.name)"
+                @change="toggleExpertToolset(ts.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>{{ ts.label || ts.name }}</strong>
+                <em v-if="ts.description">{{ ts.description }}</em>
+              </span>
+            </label>
+            <p v-if="!expertToolsetOptions.length" class="admin-field-hint">未获取到可用工具集（后端 /v1/toolsets 暂不可用）。</p>
+          </div>
+
+          <!-- 已接入的 MCP 工具(和内置工具集一样可勾给专家) -->
+          <div v-if="availableMcpServers.length" class="admin-toolset-grid">
+            <label
+              v-for="m in availableMcpServers"
+              :key="'mcp-' + m.name"
+              class="admin-toolset-item"
+              :class="{ active: (expertForm.toolsets || []).includes(m.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(expertForm.toolsets || []).includes(m.name)"
+                @change="toggleExpertToolset(m.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>🔌 {{ m.name }}</strong>
+                <em>MCP · {{ m.url }}</em>
+              </span>
+              <button type="button" class="admin-mcp-del" title="删除该 MCP" @click.stop.prevent="removeMcp(m.name)">✕</button>
+            </label>
+          </div>
+
+          <!-- 新增工具入口 -->
+          <div class="admin-tooladd">
+            <button v-if="!toolAddMode" type="button" class="admin-tooladd-btn" @click="openToolAdd">＋ 新增工具</button>
+            <p v-if="pluginReloadMsg && !toolAddMode" class="admin-field-hint">{{ pluginReloadMsg }}</p>
+
+            <div v-else-if="toolAddMode === 'choice'" class="admin-tooladd-panel">
+              <p>新增哪种工具？</p>
+              <div class="admin-tooladd-choices">
+                <button type="button" @click="toolAddMode = 'mcp'">接入 MCP（外部服务 URL）</button>
+                <button type="button" @click="toolAddMode = 'plugin'">自己写插件</button>
+                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
+              </div>
+            </div>
+
+            <div v-else-if="toolAddMode === 'mcp'" class="admin-tooladd-panel">
+              <label class="admin-field"><span>MCP 名称</span>
+                <input v-model="mcpForm.name" type="text" placeholder="如 plant-scada" maxlength="48" />
+              </label>
+              <label class="admin-field"><span>服务地址 URL</span>
+                <input v-model="mcpForm.url" type="text" placeholder="https://host/mcp" />
+              </label>
+              <label class="admin-field"><span>鉴权头 Authorization <em>（可选）</em></span>
+                <input v-model="mcpForm.auth" type="text" placeholder="Bearer xxxxx" />
+              </label>
+              <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
+              <div class="admin-tooladd-choices">
+                <button type="button" :disabled="mcpAdding" @click="submitMcp">{{ mcpAdding ? "接入中…" : "接入" }}</button>
+                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
+              </div>
+            </div>
+
+            <div v-else-if="toolAddMode === 'plugin'" class="admin-tooladd-panel">
+              <p class="admin-field-hint">
+                自己写的工具（插件）属代码，<strong>不能在网页里写</strong>。请由开发/运维把插件放到服务器
+                <code>~/.hermes/plugins/&lt;名称&gt;/</code>，再点下面「重载」让它生效——其工具会出现在上方列表供勾选。
+              </p>
+              <p v-if="pluginReloadMsg" class="admin-field-hint">{{ pluginReloadMsg }}</p>
+              <div class="admin-tooladd-choices">
+                <button type="button" :disabled="pluginReloading" @click="doReloadPlugins">{{ pluginReloading ? "重载中…" : "重载插件目录" }}</button>
+                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
+              </div>
+            </div>
+          </div>
+
+          <label class="admin-field">
+            <span>技能 <em>（勾选该专家加载的技能/SOP；召唤时随任务下发，让它按技能说明执行）</em></span>
+          </label>
+          <div class="admin-skill-picker-bar">
+            <label class="admin-search admin-skill-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('search')" :key="path" :d="path" />
+              </svg>
+              <input v-model="expertSkillSearch" type="search" placeholder="搜索技能名称 / 描述快速定位" />
+            </label>
+            <span class="admin-skill-selected-count">已选 {{ (expertForm.skills || []).length }} 个</span>
+          </div>
+          <div class="admin-toolset-grid">
+            <label
+              v-for="sk in filteredExpertSkills"
+              :key="sk.name"
+              class="admin-toolset-item"
+              :class="{ active: (expertForm.skills || []).includes(sk.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(expertForm.skills || []).includes(sk.name)"
+                @change="toggleExpertSkill(sk.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>{{ sk.name }}</strong>
+                <em v-if="sk.description">{{ sk.description }}</em>
+              </span>
+            </label>
+            <p v-if="!availableSkills.length" class="admin-field-hint">未获取到可用技能（后端 /v1/skills 暂不可用）。</p>
+            <p v-else-if="!filteredExpertSkills.length" class="admin-field-hint">没有匹配的技能，换个关键词。</p>
+          </div>
+
+          <div class="admin-field-grid">
+            <label class="admin-field">
+              <span>分类</span>
+              <select v-model="expertForm.category">
+                <option v-for="category in expertCategoryOptions" :key="category" :value="category">{{ category }}</option>
+              </select>
+            </label>
+            <label class="admin-field">
+              <span>标识</span>
+              <input v-model="expertForm.initials" type="text" maxlength="2" />
+            </label>
+          </div>
+          <label class="admin-field">
+            <span>标签</span>
+            <input :value="expertForm.tags.join('，')" type="text" @input="updateExpertTags($event.target.value)" />
+          </label>
+          <div class="admin-color-row">
+            <button
+              v-for="color in expertColors"
+              :key="color"
+              type="button"
+              class="admin-color-dot"
+              :class="[color, { active: expertForm.color === color }]"
+              :aria-label="`选择 ${color}`"
+              @click="expertForm.color = color"
+            ></button>
+          </div>
+
+          <footer>
+            <label class="admin-switch">
+              <input v-model="expertForm.enabled" type="checkbox" />
+              <span></span>
+              启用
+            </label>
+            <button class="admin-save-button" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('save')" :key="path" :d="path" />
+              </svg>
+              保存专家
+            </button>
+          </footer>
+        </form>
+
+        <form
+          v-else-if="activeEditorDialog === 'team'"
+          class="admin-editor-panel admin-modal-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="team-editor-title"
+          @submit.prevent="saveTeam"
+        >
+          <header>
+            <h2 id="team-editor-title">{{ selectedTeamName ? "编辑专家团" : "新增专家团" }}</h2>
+            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+
+          <label class="admin-field">
+            <span>团名</span>
+            <input v-model="teamForm.name" type="text" maxlength="20" required />
+          </label>
+          <label class="admin-field">
+            <span>描述</span>
+            <textarea v-model="teamForm.description" rows="3" maxlength="160"></textarea>
+          </label>
+          <div class="admin-field-grid">
+            <label class="admin-field">
+              <span>分类</span>
+              <select v-model="teamForm.category">
+                <option v-for="category in expertCategoryOptions" :key="category" :value="category">{{ category }}</option>
+              </select>
+            </label>
+            <label class="admin-field">
+              <span>标识</span>
+              <input v-model="teamForm.initials" type="text" maxlength="2" />
+            </label>
+          </div>
+          <label class="admin-field">
+            <span>团长编排说明 <em>（可选；团长拆解/分派/整合的总体要求，系统会自动补默认编排指令）</em></span>
+            <textarea v-model="teamForm.leaderPrompt" rows="4" placeholder="例：按「现状 → 分析 → 建议 → 风险」组织；各成员结果须注明出处后再整合。"></textarea>
+          </label>
+          <label class="admin-field">
+            <span>成员专家 <em>（从已发布专家里选；召唤本团时由团长拆解任务并委派给他们）</em></span>
+          </label>
+          <div class="admin-skill-picker-bar">
+            <span class="admin-skill-selected-count">已选 {{ (teamForm.members || []).length }} 名成员</span>
+          </div>
+          <div class="admin-toolset-grid">
+            <label
+              v-for="e in teamMemberOptions"
+              :key="'team-' + e.name"
+              class="admin-toolset-item"
+              :class="{ active: (teamForm.members || []).includes(e.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(teamForm.members || []).includes(e.name)"
+                @change="toggleTeamMember(e.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>{{ e.name }}</strong>
+                <em>{{ e.role }}</em>
+              </span>
+            </label>
+            <p v-if="!teamMemberOptions.length" class="admin-field-hint">还没有专家，先到「专家管理」建几个。</p>
+          </div>
+          <footer>
+            <button class="admin-cancel-button" type="button" @click="closeEditorDialog">取消</button>
+            <button class="admin-save-button" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('save')" :key="path" :d="path" />
+              </svg>
+              保存专家团
+            </button>
+          </footer>
+        </form>
+
+        <div
+          v-else-if="activeEditorDialog === 'knowledgeFiles'"
+          class="admin-modal-panel admin-knowledge-files-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="knowledge-files-title"
+        >
+          <header>
+            <div>
+              <h2 id="knowledge-files-title">文件明细</h2>
+              <p v-if="selectedKnowledgeForFiles">
+                {{ selectedKnowledgeForFiles.name }} · 共 {{ selectedKnowledgeForFiles.documentCount }} 份资料，当前展示最近 {{ selectedKnowledgeFiles.length }} 份
+              </p>
+            </div>
+            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+
+          <div v-if="selectedKnowledgeForFiles" class="admin-knowledge-files-summary">
+            <span class="admin-knowledge-avatar" :class="selectedKnowledgeForFiles.color">
+              {{ selectedKnowledgeForFiles.initials }}
+            </span>
+            <div>
+              <strong>{{ selectedKnowledgeForFiles.owner }}</strong>
+              <p>{{ selectedKnowledgeForFiles.category }} · 经济 · 倒排索引 · 更新于 {{ selectedKnowledgeForFiles.updatedAt || "刚刚" }}</p>
+            </div>
+          </div>
+
+          <div class="admin-knowledge-file-list">
+            <article v-for="file in selectedKnowledgeFiles" :key="`${selectedKnowledgeName}-${file.name}`" class="admin-knowledge-file-row">
+              <span class="admin-knowledge-file-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('file')" :key="path" :d="path" />
+                </svg>
+              </span>
+              <div>
+                <h3>{{ file.name }}</h3>
+                <p>{{ file.summary }}</p>
+                <small>{{ file.type }} · {{ file.size }} · {{ file.chunks }} 个分段 · 更新于 {{ file.updatedAt }}</small>
+              </div>
+              <strong>{{ file.status }}</strong>
+            </article>
+          </div>
+        </div>
+
+        <form
+          v-else-if="activeEditorDialog === 'knowledgeSettings'"
+          class="admin-editor-panel admin-modal-panel admin-knowledge-settings-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="knowledge-settings-title"
+          @submit.prevent="saveKnowledgeBase"
+        >
+          <header>
+            <h2 id="knowledge-settings-title">知识库设置</h2>
+            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+
+          <label class="admin-field">
+            <span>知识库名称</span>
+            <div class="admin-knowledge-name-field">
+              <span class="admin-knowledge-settings-avatar" :class="knowledgeForm.color">{{ knowledgeForm.initials || makeInitials(knowledgeForm.name, '知') }}</span>
+              <input v-model="knowledgeForm.name" type="text" maxlength="32" required />
+            </div>
+          </label>
+
+          <label class="admin-field">
+            <span>描述</span>
+            <textarea v-model="knowledgeForm.description" rows="4" maxlength="180" required></textarea>
+          </label>
+
+          <footer>
+            <button class="admin-cancel-button" type="button" @click="closeEditorDialog">取消</button>
+            <button class="admin-save-button" type="submit">保存</button>
+          </footer>
+        </form>
+
+        <div
+          v-else-if="activeEditorDialog === 'knowledgeCreate'"
+          class="admin-modal-panel admin-knowledge-create-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="knowledge-create-title"
+        >
+          <template v-if="knowledgeCreateStep === 'upload'">
+            <header class="admin-knowledge-create-header">
+              <h2 id="knowledge-create-title">选择数据源</h2>
+              <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('close')" :key="path" :d="path" />
+                </svg>
+              </button>
+            </header>
+
+            <div class="admin-source-grid" aria-label="选择数据源">
+              <button
+                type="button"
+                class="admin-source-card"
+                :class="{ active: knowledgeUploadSource === 'file' }"
+                @click="knowledgeUploadSource = 'file'"
+              >
+                <span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('file')" :key="path" :d="path" />
+                  </svg>
+                </span>
+                导入已有文本
+              </button>
+              <button
+                type="button"
+                class="admin-source-card"
+                :class="{ active: knowledgeUploadSource === 'notion' }"
+                @click="knowledgeUploadSource = 'notion'"
+              >
+                <span>N</span>
+                同步自 Notion 内容
+              </button>
+              <button
+                type="button"
+                class="admin-source-card"
+                :class="{ active: knowledgeUploadSource === 'web' }"
+                @click="knowledgeUploadSource = 'web'"
+              >
+                <span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('globe')" :key="path" :d="path" />
+                  </svg>
+                </span>
+                同步自 Web 站点
+              </button>
+            </div>
+
+            <section class="admin-upload-section">
+              <h3>上传文本文件</h3>
+              <label class="admin-upload-dropzone" @dragover.prevent @drop.prevent="onKnowledgeDrop">
+                <input type="file" accept=".html,.xlsx,.txt,.pptx,.vtt,.pdf,.eml,.msg,.ppt,.docx,.doc,.xml,.properties,.markdown,.mdx,.md,.xls,.epub,.csv,.htm" @change="onKnowledgeUpload" />
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('upload')" :key="path" :d="path" />
+                </svg>
+                <strong>
+                  拖拽文件至此，或者
+                  <span>选择文件</span>
+                </strong>
+                <p>
+                  已支持 HTML、XLSX、TXT、PPTX、VTT、PDF、EML、MSG、PPT、DOCX、DOC、XML、PROPERTIES、MARKDOWN、MDX、MD、XLS、EPUB、CSV、HTM，每批最多 1 个文件，每个文件不超过 15 MB。
+                </p>
+              </label>
+              <div v-if="knowledgeForm.uploadedFile" class="admin-file-line">{{ knowledgeForm.uploadedFile }}</div>
+              <button class="admin-next-button" type="button" :disabled="!knowledgeForm.uploadedFile" @click="createKnowledgeFromUpload">
+                下一步
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('arrowRight')" :key="path" :d="path" />
+                </svg>
+              </button>
+            </section>
+
+            <button class="admin-empty-knowledge-button" type="button" @click="openBlankKnowledgeSettings">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('folder')" :key="path" :d="path" />
+              </svg>
+              创建一个空知识库
+            </button>
+          </template>
+
+          <template v-else>
+            <section class="admin-knowledge-success">
+              <h2>
+                <span>🎉</span>
+                知识库已创建
+              </h2>
+              <p>我们自动为该知识库起了个名称，您也可以随时修改</p>
+
+              <label class="admin-field">
+                <span>知识库名称</span>
+                <div class="admin-knowledge-name-field">
+                  <span class="admin-knowledge-success-book"></span>
+                  <input v-model="knowledgeForm.name" type="text" maxlength="32" />
+                </div>
+              </label>
+
+              <div class="admin-success-file">
+                <span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('file')" :key="path" :d="path" />
+                  </svg>
+                  {{ knowledgeForm.uploadedFile ? knowledgeForm.uploadedFile.split(' · ')[0] : knowledgeForm.name }}
+                  <em>标准</em>
+                </span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('check')" :key="path" :d="path" />
+                </svg>
+              </div>
+
+              <dl class="admin-success-meta">
+                <dt>分段模式</dt>
+                <dd>自定义</dd>
+                <dt>最大分段长度</dt>
+                <dd>1024</dd>
+                <dt>文本预处理规则</dt>
+                <dd>替换掉连续的空格、换行符和制表符</dd>
+                <dt>索引方式</dt>
+                <dd>经济</dd>
+                <dt>检索设置</dt>
+                <dd>倒排索引</dd>
+              </dl>
+            </section>
+          </template>
+        </div>
+      </div>
+    </main>
+  </div>
+</template>
