@@ -13,6 +13,24 @@ export const defaultBrandSettings = {
 };
 
 export const skillCategoryOptions = ["开发工具", "通讯协作", "效率提升", "数据分析", "内容创作", "综合办公", "环保合规"];
+
+// 内置/打包技能(非业务,如 apple/creative/mlops…)统一归到这个保留大类。
+export const SYSTEM_SKILL_CATEGORY = "系统/内置";
+
+// 归一化"技能分类表"(统一的分类来源,管理员维护、前台读取):
+// 去空白/去重/保序、剔除保留大类;缺省(catalog 无此字段)时用 skillCategoryOptions 兜底。
+export function normalizeSkillCategories(list) {
+  if (!Array.isArray(list)) return [...skillCategoryOptions];
+  const seen = new Set();
+  const out = [];
+  for (const c of list) {
+    const name = String(c || "").trim();
+    if (!name || name.length > 32 || name === SYSTEM_SKILL_CATEGORY || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
 export const knowledgeCategoryOptions = [
   "制度规范",
   "项目资料",
@@ -213,7 +231,8 @@ export function normalizeCatalog(catalog = {}) {
     skills: mergeByName((catalog.skills || []).map(normalizeSkill).filter(Boolean)),
     knowledgeBases: mergeByName((catalog.knowledgeBases || []).map(normalizeKnowledgeBase).filter(Boolean)),
     experts: mergeByName((catalog.experts || []).map(normalizeExpert).filter(Boolean)),
-    teams: mergeByName((catalog.teams || []).map(normalizeTeam).filter(Boolean))
+    teams: mergeByName((catalog.teams || []).map(normalizeTeam).filter(Boolean)),
+    skillCategories: normalizeSkillCategories(catalog.skillCategories) // 统一技能分类表
   };
 }
 

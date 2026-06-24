@@ -18,7 +18,7 @@ import {
 } from "./api/runsClient";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName } from "./catalogStore";
+import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
 import { seedExperts, seedKnowledgeBases } from "./catalogSeeds";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 
@@ -275,6 +275,8 @@ const taskConversations = {
 const allSkills = ref([]);
 // 当前工号已安装的技能名集合(GET /api/my-skills)。装了才进"已安装"+聊天可选。
 const mySkillNames = ref([]);
+// 统一技能分类表(来自全局目录 catalog.skillCategories,与后台一致)。
+const managedSkillCategories = ref([]);
 // 已安装 = 真实技能里、名字在"我的安装集合"中的那些。
 const installedSkills = computed(() =>
   allSkills.value.filter((skill) => mySkillNames.value.includes(skill.name))
@@ -373,6 +375,7 @@ async function refreshManagedCatalog() {
     (knowledgeBase) => knowledgeBase.enabled !== false
   );
   expertTeams.value = (managedCatalog.teams || []).filter((team) => team.enabled !== false); // 专家团:后台发布,无种子
+  managedSkillCategories.value = managedCatalog.skillCategories || []; // 统一技能分类(市场筛选用)
   applyBrowserBrand();
 }
 
@@ -837,19 +840,27 @@ const visibleInstalledSkills = computed(() => {
   return filteredInstalledSkills.value.slice(0, 4);
 });
 
-// 技能市场分类:由真实技能里出现过的 category 动态生成("全部" + 去重排序)。
+// 技能展示分类:在受管分类表里就用本身分类,否则(内置英文分类 apple/mlops…)归到"系统/内置"。
+function skillDisplayCat(skill) {
+  const c = String(skill.category || "").trim();
+  return c && managedSkillCategories.value.includes(c) ? c : SYSTEM_SKILL_CATEGORY;
+}
+
+// 技能市场分类:统一分类表(与后台一致) + 有内置技能时追加"系统/内置"桶。
 const skillMarketCategories = computed(() => {
-  const cats = new Set();
-  for (const s of allSkills.value) if (s.category) cats.add(s.category);
-  return ["全部", ...Array.from(cats).sort()];
+  const cats = ["全部", ...managedSkillCategories.value];
+  if (allSkills.value.some((s) => !managedSkillCategories.value.includes(String(s.category || "").trim()))) {
+    cats.push(SYSTEM_SKILL_CATEGORY);
+  }
+  return cats;
 });
 
-// 技能市场列表:真实技能,按分类 + 关键词过滤。
+// 技能市场列表:真实技能,按(展示)分类 + 关键词过滤。
 const currentSkillItems = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
   return allSkills.value.filter((skill) => {
     const inCategory =
-      activeSkillCategory.value === "全部" || skill.category === activeSkillCategory.value;
+      activeSkillCategory.value === "全部" || skillDisplayCat(skill) === activeSkillCategory.value;
     const inKeyword =
       !keyword || `${skill.name} ${skill.description} ${skill.category}`.toLowerCase().includes(keyword);
     return inCategory && inKeyword;
@@ -2517,7 +2528,7 @@ function iconPath(name) {
               <div>
                 <h3>{{ skill.name }}</h3>
                 <p>{{ skill.description }}</p>
-                <span v-if="skill.category" class="skill-cat-tag">{{ skill.category }}</span>
+                <span class="skill-cat-tag">{{ skillDisplayCat(skill) }}</span>
               </div>
               <button
                 class="skill-install-btn"

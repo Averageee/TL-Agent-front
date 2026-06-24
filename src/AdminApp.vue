@@ -15,6 +15,7 @@ import {
   normalizeTeam,
   saveAdminCatalog,
   skillCategoryOptions,
+  SYSTEM_SKILL_CATEGORY,
   todayLabel
 } from "./catalogStore";
 import { seedExperts as sharedSeedExperts, seedKnowledgeBases as sharedSeedKnowledgeBases, seedSkills as sharedSeedSkills } from "./catalogSeeds";
@@ -764,14 +765,24 @@ const selectedKnowledgeFiles = computed(() =>
   selectedKnowledgeForFiles.value ? buildKnowledgeFileRows(selectedKnowledgeForFiles.value) : []
 );
 
-// 技能管理页改为展示后端真实技能(/v1/skills,只读),与专家表单的技能选择器一致。
+// 统一技能分类表(来自全局目录);后台建技能/筛选与前台市场共用同一套。
+const managedSkillCategories = computed(() => adminCatalog.value.skillCategories || []);
+// 技能展示分类:在受管列表里就用本身分类,否则(内置英文分类 apple/mlops…)归到"系统/内置"。
+function adminSkillDisplayCat(skill) {
+  const c = String(skill.category || "").trim();
+  return c && managedSkillCategories.value.includes(c) ? c : SYSTEM_SKILL_CATEGORY;
+}
+const adminSkillCategory = ref("全部"); // 技能管理列表的分类筛选
+const adminSkillCategoryTabs = computed(() => ["全部", ...managedSkillCategories.value, SYSTEM_SKILL_CATEGORY]);
+// 技能管理页:展示后端真实技能(/v1/skills),按分类 + 关键词筛选,不再一大坨。
 const filteredSkills = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
-  const list = availableSkills.value;
-  if (!keyword) return list;
-  return list.filter((skill) =>
-    `${skill.name} ${skill.description || ""} ${skill.category || ""}`.toLowerCase().includes(keyword)
-  );
+  return availableSkills.value.filter((skill) => {
+    const inCat = adminSkillCategory.value === "全部" || adminSkillDisplayCat(skill) === adminSkillCategory.value;
+    const inKw =
+      !keyword || `${skill.name} ${skill.description || ""} ${skill.category || ""}`.toLowerCase().includes(keyword);
+    return inCat && inKw;
+  });
 });
 
 const filteredExperts = computed(() => {
@@ -1033,6 +1044,114 @@ function openSkillCreator() {
   activeEditorDialog.value = "skill";
 }
 
+// ── 分类管理(创建/改名/删除);弹窗共用,可从"新建技能"或技能列表打开 ──
+const skillCatModalOpen = ref(false);
+const skillCatNewName = ref("");
+const skillCatError = ref("");
+const skillCatRenaming = ref(""); // 正在改名的分类(""=无)
+const skillCatRenameInput = ref("");
+const skillCatBusy = ref(false); // 改名级联中
+const catCreateReturnToSkill = ref(false); // 从"新建技能"打开:新建后回选到技能表单
+
+function _validCatName(name) {
+  return !!name && name.length <= 32 && !/[\\/]|\.\./.test(name) && name !== SYSTEM_SKILL_CATEGORY;
+}
+function countSkillsInCategory(cat) {
+  return managedSkills.value.filter((s) => sameName(s.category, cat)).length;
+}
+function openSkillCatManager(returnToSkill = false) {
+  catCreateReturnToSkill.value = returnToSkill;
+  skillCatNewName.value = "";
+  skillCatError.value = "";
+  skillCatRenaming.value = "";
+  skillCatModalOpen.value = true;
+}
+function closeSkillCatManager() {
+  skillCatModalOpen.value = false;
+  skillCatRenaming.value = "";
+}
+// 分类下拉选到"＋创建新分类":还原下拉,打开分类管理弹窗(建好回选)。
+function onSkillCategoryChange(event) {
+  if (event.target.value !== "__create_new__") return;
+  skillForm.value.category = managedSkillCategories.value[0] || "";
+  openSkillCatManager(true);
+}
+function addSkillCategory() {
+  const name = String(skillCatNewName.value || "").trim();
+  if (!_validCatName(name)) {
+    skillCatError.value = "分类名非法：≤32 字、不能含 / \\ .. 或保留名。";
+    return;
+  }
+  if (managedSkillCategories.value.includes(name)) {
+    skillCatError.value = "该分类已存在。";
+    return;
+  }
+  saveCatalog({ skillCategories: [...managedSkillCategories.value, name] });
+  pushLog("技能分类已新建", name);
+  skillCatError.value = "";
+  skillCatNewName.value = "";
+  if (catCreateReturnToSkill.value) {
+    skillForm.value.category = name;
+    closeSkillCatManager();
+  }
+}
+function removeSkillCategory(cat) {
+  const n = countSkillsInCategory(cat);
+  if (n > 0) {
+    skillCatError.value = `还有 ${n} 个技能在用「${cat}」，请先在技能列表里把它们改到别的分类再删除。`;
+    return;
+  }
+  saveCatalog({ skillCategories: managedSkillCategories.value.filter((c) => c !== cat) });
+  pushLog("技能分类已删除", cat);
+  skillCatError.value = "";
+}
+function startRenameCategory(cat) {
+  skillCatRenaming.value = cat;
+  skillCatRenameInput.value = cat;
+  skillCatError.value = "";
+}
+// 改名级联:把在用该分类的(网页建)技能逐个改到新分类(后端移目录),再改分类表标签。
+async function confirmRenameCategory(oldCat) {
+  const newName = String(skillCatRenameInput.value || "").trim();
+  if (!_validCatName(newName)) {
+    skillCatError.value = "分类名非法：≤32 字、不能含 / \\ .. 或保留名。";
+    return;
+  }
+  if (newName === oldCat) {
+    skillCatRenaming.value = "";
+    return;
+  }
+  if (managedSkillCategories.value.includes(newName)) {
+    skillCatError.value = "已有同名分类。";
+    return;
+  }
+  const affected = managedSkills.value.filter((s) => sameName(s.category, oldCat));
+  skillCatBusy.value = true;
+  skillCatError.value = "";
+  const failed = [];
+  for (const s of affected) {
+    try {
+      await updateSkill(adminId.value, s.name, {
+        description: s.description || s.name,
+        version: s.version || "1.0.0",
+        content: s.content || "",
+        category: newName
+      });
+    } catch (e) {
+      failed.push(s.name);
+    }
+  }
+  if (!failed.length) {
+    saveCatalog({ skillCategories: managedSkillCategories.value.map((c) => (c === oldCat ? newName : c)) });
+    pushLog("技能分类已改名", `${oldCat} → ${newName}`);
+    skillCatRenaming.value = "";
+  } else {
+    skillCatError.value = `部分技能改名失败：${failed.join("、")}。分类标签未改，请重试。`;
+  }
+  await refreshSkillLists();
+  skillCatBusy.value = false;
+}
+
 // 编辑已有网页建技能:正文来自 managedSkills(/v1/skills 列表不含正文)。
 function openSkillEditor(skill) {
   const full = managedSkills.value.find((s) => sameName(s.name, skill.name)) || skill;
@@ -1071,7 +1190,7 @@ async function saveSkill() {
   webSkillSaving.value = true;
   try {
     if (editing) {
-      await updateSkill(adminId.value, selectedSkillName.value, { description, version, content });
+      await updateSkill(adminId.value, selectedSkillName.value, { description, version, content, category });
       pushLog("技能已更新", selectedSkillName.value);
     } else {
       await createSkill(adminId.value, { name, description, category, version, content });
@@ -1519,6 +1638,7 @@ function iconPath(name) {
               </svg>
               <input v-model="skillSearch" type="search" placeholder="搜索技能" />
             </label>
+            <button type="button" class="admin-icon-button" style="width: auto; padding: 0 12px; font-size: 13px;" @click="openSkillCatManager(false)">管理分类</button>
             <button class="admin-icon-button" type="button" aria-label="新建技能" @click="openSkillCreator">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('plus')" :key="path" :d="path" />
@@ -1528,6 +1648,13 @@ function iconPath(name) {
           <p class="admin-field-hint">
             技能来自服务器（含系统/打包技能与网页新建的文本 SOP 技能）。<strong>网页</strong>标记的为本后台新建，可编辑/删除；<strong>预置</strong>为系统提供，只读。代码型技能（自写插件 / 命令型 MCP）仍由运维放入服务器。
           </p>
+
+          <label class="admin-field" style="max-width: 260px; margin: 4px 0 14px;">
+            <span>按分类筛选</span>
+            <select v-model="adminSkillCategory">
+              <option v-for="cat in adminSkillCategoryTabs" :key="cat" :value="cat">{{ cat === '全部' ? '全部分类' : cat }}</option>
+            </select>
+          </label>
 
           <div class="admin-catalog-grid admin-skill-grid">
             <article v-for="skill in filteredSkills" :key="skill.name" class="admin-catalog-card">
@@ -1542,7 +1669,7 @@ function iconPath(name) {
                 </div>
               </header>
               <footer class="admin-catalog-foot">
-                <span>{{ skill.category || "通用" }}</span>
+                <span>{{ adminSkillDisplayCat(skill) }}</span>
                 <div v-if="isWebManagedSkill(skill.name)" class="admin-row-actions admin-catalog-actions">
                   <button type="button" aria-label="编辑技能" @click="openSkillEditor(skill)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1790,6 +1917,46 @@ function iconPath(name) {
         </article>
       </section>
 
+      <div v-if="skillCatModalOpen" class="admin-modal-backdrop" style="z-index: 40;" @click.self="closeSkillCatManager">
+        <div class="admin-editor-panel admin-modal-panel" role="dialog" aria-modal="true" aria-label="分类管理">
+          <header>
+            <h2>分类管理</h2>
+            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeSkillCatManager">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+          <p class="admin-field-hint">
+            分类后台与前台统一。<strong>删除</strong>前需先把在用技能改到别的分类；<strong>改名</strong>会自动把在用的网页技能一并改过去。「{{ '系统/内置' }}」为保留大类。
+          </p>
+          <label class="admin-field">
+            <span>新建分类</span>
+            <div style="display: flex; gap: 8px;">
+              <input v-model="skillCatNewName" type="text" maxlength="32" placeholder="如 污水运营" @keyup.enter="addSkillCategory" />
+              <button class="admin-save-button" type="button" style="flex: 0 0 auto;" @click="addSkillCategory">添加</button>
+            </div>
+          </label>
+          <p v-if="skillCatError" class="admin-catalog-error">{{ skillCatError }}</p>
+          <ul class="admin-cat-list">
+            <li v-for="cat in managedSkillCategories" :key="cat" class="admin-cat-row">
+              <template v-if="skillCatRenaming === cat">
+                <input v-model="skillCatRenameInput" type="text" maxlength="32" class="admin-cat-rename-input" @keyup.enter="confirmRenameCategory(cat)" />
+                <button type="button" class="admin-cat-op" :disabled="skillCatBusy" @click="confirmRenameCategory(cat)">{{ skillCatBusy ? '处理中…' : '确定' }}</button>
+                <button type="button" class="admin-cat-op" :disabled="skillCatBusy" @click="skillCatRenaming = ''">取消</button>
+              </template>
+              <template v-else>
+                <span class="admin-cat-name">{{ cat }}</span>
+                <span class="admin-cat-count">{{ countSkillsInCategory(cat) }} 个技能</span>
+                <button type="button" class="admin-cat-op" @click="startRenameCategory(cat)">改名</button>
+                <button type="button" class="admin-cat-op danger" @click="removeSkillCategory(cat)">删除</button>
+              </template>
+            </li>
+            <li v-if="!managedSkillCategories.length" class="admin-field-hint" style="padding: 8px 0;">还没有分类，上方新建一个。</li>
+          </ul>
+        </div>
+      </div>
+
       <div v-if="activeEditorDialog" class="admin-modal-backdrop" @click.self="closeEditorDialog">
         <form
           v-if="activeEditorDialog === 'skill'"
@@ -1831,8 +1998,9 @@ function iconPath(name) {
           </div>
           <label class="admin-field">
             <span>分类</span>
-            <select v-model="skillForm.category">
-              <option v-for="category in skillCategoryOptions" :key="category" :value="category">{{ category }}</option>
+            <select v-model="skillForm.category" @change="onSkillCategoryChange">
+              <option v-for="category in managedSkillCategories" :key="category" :value="category">{{ category }}</option>
+              <option value="__create_new__">＋ 创建新分类</option>
             </select>
           </label>
           <label class="admin-field">
