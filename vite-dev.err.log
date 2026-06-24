@@ -1,0 +1,327 @@
+[2m11:23:01[22m [31m[1m[vite][22m[39m [31mInternal server error: Failed to resolve import "./assets/workbuddy-wirebot.svg" from "src/App.vue". Does the file exist?[39m
+  Plugin: [35mvite:import-analysis[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:4:31
+[33m  1  |  import { computed, ref } from "vue";
+  2  |  import workbuddyMark from "./assets/workbuddy-mark.svg";
+  3  |  import workbuddyWirebot from "./assets/workbuddy-wirebot.svg";
+     |                                ^
+  4  |  
+  5  |  [39m
+      at TransformPluginContext._formatLog (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:42658:41)
+      at TransformPluginContext.error (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:42655:16)
+      at normalizeUrl (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:40634:23)
+      at async file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:40753:37
+      at async Promise.all (index 2)
+      at async TransformPluginContext.transform (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:40680:7)
+      at async EnvironmentPluginContainer.transform (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:42453:18)
+      at async loadAndTransform (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:35845:27)
+      at async viteTransformMiddleware (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:37369:24)
+[2m11:25:12[22m [31m[1m[vite][22m[39m [31mInternal server error: Element is missing end tag.[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:264:3
+[33m  262|  
+  263|  <template>
+  264|    <div class="app-shell" :data-theme="isDark ? 'dark' : 'light'">
+     |     ^
+  265|      <header class="app-titlebar">
+  266|        <div class="titlebar-menu">[39m
+      at createCompilerError (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:1378:17)
+      at emitError (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:3014:5)
+      at Object.onclosetag (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:2381:13)
+      at Tokenizer.stateInClosingTagName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:799:16)
+      at Tokenizer.parse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:1157:16)
+      at Object.baseParse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:3053:13)
+      at Object.parse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-dom\dist\compiler-dom.cjs.js:910:23)
+      at Object.parse$1 [as parse] (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-sfc\dist\compiler-sfc.cjs.js:1824:24)
+      at createDescriptor (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/@vitejs/plugin-vue/dist/index.mjs:71:43)
+      at handleHotUpdate (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/@vitejs/plugin-vue/dist/index.mjs:2198:26)
+[2m12:02:15[22m [31m[1m[vite][22m[39m [31mInternal server error: Invalid end tag.[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:674:3
+[33m  672|      </main>
+  673|    </div>
+  674|    </div>
+     |     ^
+  675|  </template>
+  676|  [39m
+      at createCompilerError (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:1378:17)
+      at emitError (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:3014:5)
+      at Object.onclosetag (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:2391:9)
+      at Tokenizer.stateInClosingTagName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:799:16)
+      at Tokenizer.parse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:1157:16)
+      at Object.baseParse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:3053:13)
+      at Object.parse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-dom\dist\compiler-dom.cjs.js:910:23)
+      at Object.parse$1 [as parse] (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-sfc\dist\compiler-sfc.cjs.js:1824:24)
+      at createDescriptor (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/@vitejs/plugin-vue/dist/index.mjs:71:43)
+      at handleHotUpdate (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/@vitejs/plugin-vue/dist/index.mjs:2198:26)
+[2m12:02:15[22m [31m[1m[vite][22m[39m [31mInternal server error: Invalid end tag.[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:674:3
+[33m  672|      </main>
+  673|    </div>
+  674|    </div>
+     |     ^
+  675|  </template>
+  676|  [39m
+      at createCompilerError (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:1378:17)
+      at emitError (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:3014:5)
+      at Object.onclosetag (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:2391:9)
+      at Tokenizer.stateInClosingTagName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:799:16)
+      at Tokenizer.parse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:1157:16)
+      at Object.baseParse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-core\dist\compiler-core.cjs.js:3053:13)
+      at Object.parse (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-dom\dist\compiler-dom.cjs.js:910:23)
+      at Object.parse$1 [as parse] (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@vue\compiler-sfc\dist\compiler-sfc.cjs.js:1824:24)
+      at createDescriptor (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/@vitejs/plugin-vue/dist/index.mjs:71:43)
+      at handleHotUpdate (file:///C:/Users/15475/Desktop/%E6%B8%85%E6%B4%9B%E6%95%B0%E5%AD%97/Agent/prototype-front/node_modules/@vitejs/plugin-vue/dist/index.mjs:2198:26)
+[2m16:35:23[22m [31m[1m[vite][22m[39m [31m[2m(client)[22m[39m Pre-transform error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+[2m16:35:23[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:35:28[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:35:51[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:35:52[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:35:53[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:36:06[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:37:49[22m [31m[1m[vite][22m[39m [31m[2m(client)[22m[39m Pre-transform error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+[2m16:37:49[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m16:37:52[22m [31m[1m[vite][22m[39m [31mInternal server error: [vue/compiler-sfc] Identifier 'taskConversations' has already been declared. (191:6)
+
+C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue
+189|  };
+190|  
+191|  const taskConversations = {
+   |        ^
+192|    "AI 周报生成": {
+193|      prompt: "整理本周项目资料，生成周报、风险清单和下周计划。",[39m
+  Plugin: [35mvite:vue[39m
+  File: [36mC:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue[39m:191:6
+[33m  186|        ]
+  187|      }
+  188|    }
+     |  ^
+  189|  };
+  190|  [39m
+      at constructor (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:365:19)
+      at Parser.raise (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:6616:19)
+      at ScopeHandler.checkRedeclarationInScope (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1619:19)
+      at ScopeHandler.declareName (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:1585:12)
+      at Parser.declareNameFromIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7584:16)
+      at Parser.checkIdentifier (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7580:12)
+      at Parser.checkLVal (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:7517:12)
+      at Parser.parseVarId (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13429:10)
+      at Parser.parseVar (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13400:12)
+      at Parser.parseVarStatement (C:\Users\15475\Desktop\清洛数字\Agent\prototype-front\node_modules\@babel\parser\lib\index.js:13247:10)
+[2m15:24:08[22m [31m[1m[vite][22m[39m [31m[2m(client)[22m[39m Pre-transform error: Failed to load url /src/catalogSeeds.js (resolved id: C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/catalogSeeds.js) in C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue. Does the file exist?
+[2m15:24:08[22m [31m[1m[vite][22m[39m [31m[2m(client)[22m[39m Pre-transform error: Failed to load url /src/catalogSeeds.js (resolved id: C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/catalogSeeds.js) in C:/Users/15475/Desktop/清洛数字/Agent/prototype-front/src/App.vue. Does the file exist?
