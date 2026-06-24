@@ -107,7 +107,13 @@ npm install
 
 ### 2. 配置环境变量
 
-在项目根目录创建或更新 `.env.local`：
+从模板复制一份再填值（`.env.local` 含密钥、不入库）：
+
+```bash
+cp .env.example .env.local
+```
+
+`.env.local` 内容：
 
 ```ini
 HERMES_API_TARGET=http://127.0.0.1:8642
