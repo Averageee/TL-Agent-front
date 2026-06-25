@@ -2726,17 +2726,6 @@ function iconPath(name) {
             </label>
 
             <label class="automation-field">
-              <span>工作空间 <em>（可选）</em></span>
-              <div class="automation-workspace-input">
-                <button type="button" aria-label="选择工作空间">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path v-for="path in iconPath('plus')" :key="path" :d="path" />
-                  </svg>
-                </button>
-              </div>
-            </label>
-
-            <label class="automation-field">
               <span>提示词</span>
               <div class="automation-prompt-box">
                 <textarea v-model="automationForm.prompt" rows="6" placeholder="输入自动化任务提示词"></textarea>
@@ -2808,18 +2797,6 @@ function iconPath(name) {
             <label class="automation-field">
               <span>生效日期区间 <em>（可选，留空表示始终生效。）</em></span>
               <input v-model="automationForm.dateRange" type="text" placeholder="选择生效日期" />
-            </label>
-
-            <label class="automation-push-row">
-              <span>推送到 WorkBuddy 微信小程序</span>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('info')" :key="path" :d="path" />
-              </svg>
-              <span class="automation-form-spacer"></span>
-              <span class="automation-toggle">
-                <input v-model="automationForm.pushMiniProgram" type="checkbox" />
-                <span></span>
-              </span>
             </label>
           </div>
 
