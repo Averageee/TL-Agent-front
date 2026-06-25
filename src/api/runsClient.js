@@ -11,7 +11,7 @@
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
  */
-export async function startRun({ input, sessionId, conversationHistory, sessionKey, instructions, toolsets, skills, teamMembers }) {
+export async function startRun({ input, sessionId, conversationHistory, sessionKey, instructions, toolsets, skills, teamMembers, knowledgeBases }) {
   const body = {
     input,
     session_id: sessionId,
@@ -25,6 +25,8 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   if (Array.isArray(skills) && skills.length) body.skills = skills;
   // 专家团(可选):成员完整配置,后端组装团长前导 + 自动加 delegation 工具集。
   if (Array.isArray(teamMembers) && teamMembers.length) body.team_members = teamMembers;
+  // 知识库(可选,阶段3a):授权这些公共库供本次 run 检索,后端确保 kb_search 工具可用 + 注入范围。
+  if (Array.isArray(knowledgeBases) && knowledgeBases.length) body.knowledge_bases = knowledgeBases;
   const res = await fetch("/v1/runs", {
     method: "POST",
     headers: {
@@ -207,6 +209,82 @@ export async function reloadPlugins(adminId) {
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `重载失败 ${res.status}`);
+  return json;
+}
+
+// ── 知识库 / RAG(阶段3a):文档入库 / 列出 / 删除 / 统计 ───────────────────
+// KB 的定义(名/分类/描述)走 catalog;这里只管文档内容与 FTS5 索引。仅管理员可写。
+
+/** 各公共库真实文档数(GET /api/kb/stats,全员可读)。返回 {kbName: count}。失败返回 {}。 */
+export async function fetchKbStats() {
+  try {
+    const res = await fetch("/api/kb/stats", { headers: { Accept: "application/json" } });
+    if (!res.ok) return {};
+    const json = await res.json();
+    return json && json.data && typeof json.data === "object" ? json.data : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 列某公共库的文档(GET /api/kb/documents?kb=,仅管理员)。返回 [{id,filename,bytes,uploaded_by,uploaded_at,chunk_count}]。 */
+export async function fetchKbDocuments(adminId, kbName) {
+  try {
+    const res = await fetch(`/api/kb/documents?kb=${encodeURIComponent(kbName)}`, {
+      headers: { Accept: "application/json", ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 上传一份文档入公共库(仅管理员,multipart)。返回 {doc_id, chunks}。失败抛错。 */
+export async function uploadKbDocument(adminId, kbName, file) {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const res = await fetch(`/api/kb/${encodeURIComponent(kbName)}/documents`, {
+    method: "POST",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }, // 不设 Content-Type,让浏览器带 boundary
+    body: form,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `上传失败 ${res.status}`);
+  return json;
+}
+
+/** 删某公共库的一篇文档(仅管理员)。 */
+export async function deleteKbDocument(adminId, kbName, docId) {
+  const res = await fetch(`/api/kb/${encodeURIComponent(kbName)}/documents/${encodeURIComponent(docId)}`, {
+    method: "DELETE",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `删除失败 ${res.status}`);
+  return json;
+}
+
+/** 删除整个公共库:连同该库已上传的全部文档 / FTS5 索引 / 向量一并清空(仅管理员)。 */
+export async function purgeKb(adminId, kbName) {
+  const res = await fetch(`/api/kb/${encodeURIComponent(kbName)}`, {
+    method: "DELETE",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `删除失败 ${res.status}`);
+  return json;
+}
+
+/** 重建某公共库的语义向量(仅管理员)。回填老文档/换模型后重嵌。返回 {reindexed} 或 {skipped}。 */
+export async function reindexKb(adminId, kbName) {
+  const res = await fetch(`/api/kb/${encodeURIComponent(kbName)}/reindex`, {
+    method: "POST",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `重建索引失败 ${res.status}`);
   return json;
 }
 

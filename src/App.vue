@@ -343,7 +343,7 @@ const expertColors = ["teal", "blue", "violet", "green", "amber", "rose"];
 
 const experts = ref(seedExperts.map((expert) => ({ ...expert, tags: [...expert.tags] })));
 
-const knowledgeBases = ref(seedKnowledgeBases.map((knowledgeBase) => ({ ...knowledgeBase })));
+const knowledgeBases = ref([]); // 真实知识库来自后端 catalog;不再预填演示种子(避免前台出现假库)
 
 const baseExperts = experts.value.map((expert) => ({
   ...expert,
@@ -1024,30 +1024,37 @@ async function submitPrompt() {
   let agentToolsets = [];
   let agentSkills = [];
   let agentTeamMembers = [];
+  let agentKnowledgeBases = []; // 专家/团绑定的知识库名(阶段3a)
   if (selectedTeam.value) {
     const team = selectedTeam.value;
     agentLabel = { name: team.name, role: `专家团 · ${(team.members || []).length} 名成员` };
     agentInstructions = composeTeamInstructions(team);
-    agentTeamMembers = (team.members || [])
+    const teamMemberExperts = (team.members || [])
       .map((mn) => experts.value.find((e) => e.name === mn))
-      .filter(Boolean)
-      .map((m) => ({
-        name: m.name,
-        role: m.role,
-        instructions: composeExpertInstructions(m),
-        toolsets: Array.isArray(m.toolsets) ? m.toolsets : [],
-        skills: Array.isArray(m.skills) ? m.skills : []
-      }));
+      .filter(Boolean);
+    agentTeamMembers = teamMemberExperts.map((m) => ({
+      name: m.name,
+      role: m.role,
+      instructions: composeExpertInstructions(m),
+      toolsets: Array.isArray(m.toolsets) ? m.toolsets : [],
+      skills: Array.isArray(m.skills) ? m.skills : []
+    }));
+    // 团员各自绑定的知识库合并(团长统一可检索)
+    agentKnowledgeBases = teamMemberExperts.flatMap((m) => (Array.isArray(m.knowledgeBases) ? m.knowledgeBases : []));
   } else if (selectedExpert.value) {
     agentLabel = { name: selectedExpert.value.name, role: selectedExpert.value.role };
     agentInstructions = composeExpertInstructions(selectedExpert.value);
     agentToolsets = Array.isArray(selectedExpert.value.toolsets) ? [...selectedExpert.value.toolsets] : [];
     agentSkills = Array.isArray(selectedExpert.value.skills) ? [...selectedExpert.value.skills] : [];
+    agentKnowledgeBases = Array.isArray(selectedExpert.value.knowledgeBases) ? [...selectedExpert.value.knowledgeBases] : [];
   }
 
   // 用户在聊天框手选的技能(从已安装),与专家技能合并去重,一并透传 /v1/runs。
   // 这样无专家的普通对话也能用上技能,有专家时叠加。
   const mergedSkills = Array.from(new Set([...agentSkills, ...selectedSkillNames.value]));
+  // 专家/团绑定的库 + 用户在聊天框手选的库,合并去重透传(后端据此授权 kb_search 检索范围)。
+  const userKnowledgeBases = selectedKnowledgeBase.value ? [selectedKnowledgeBase.value.name] : [];
+  const mergedKnowledgeBases = Array.from(new Set([...agentKnowledgeBases, ...userKnowledgeBases]));
 
   // 每个新任务 = 一个独立对话(session_id),用 turns 承接多轮消息
   const sessionId = `web-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -1061,7 +1068,8 @@ async function submitPrompt() {
     instructions: agentInstructions, // 每轮透传给 /v1/runs 的 system prompt
     toolsets: agentToolsets, // 专家工具链(阶段2)
     skills: mergedSkills, // 专家技能 + 用户手选技能(合并去重)
-    teamMembers: agentTeamMembers // 专家团成员完整配置(阶段4)
+    teamMembers: agentTeamMembers, // 专家团成员完整配置(阶段4)
+    knowledgeBases: mergedKnowledgeBases // 专家/团绑库 + 用户手选库(阶段3a)
   });
 
   const summaryParts = [];
@@ -1134,7 +1142,8 @@ function runTurn(conversation, task, userMessage) {
         instructions: conversation.instructions, // 专家人设/方法论(无专家时为空,后端忽略)
         toolsets: conversation.toolsets, // 专家工具链(空则后端用平台默认)
         skills: conversation.skills, // 专家技能(空则后端忽略)
-        teamMembers: conversation.teamMembers // 专家团成员(空则后端忽略)
+        teamMembers: conversation.teamMembers, // 专家团成员(空则后端忽略)
+        knowledgeBases: conversation.knowledgeBases // 知识库(空则后端忽略,阶段3a)
       });
       turn.runId = runId;
       streamRunEvents(runId, {

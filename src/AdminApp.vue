@@ -22,14 +22,20 @@ import { seedExperts as sharedSeedExperts, seedKnowledgeBases as sharedSeedKnowl
 import {
   addMcpServer,
   createSkill,
+  deleteKbDocument,
   deleteMcpServer,
   deleteSkill,
+  fetchKbDocuments,
+  fetchKbStats,
   fetchManagedSkills,
   fetchMcpServers,
   fetchSkills,
   fetchToolsets,
+  purgeKb,
+  reindexKb,
   reloadPlugins,
-  updateSkill
+  updateSkill,
+  uploadKbDocument
 } from "./api/runsClient";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 
@@ -516,6 +522,13 @@ const mcpAdding = ref(false);
 const pluginReloadMsg = ref("");
 const pluginReloading = ref(false);
 
+// 知识库文档(阶段3a):真实入库的文档,按库现拉;文档数走后端 /api/kb/stats。
+const kbStats = ref({}); // {kbName: 文档数},卡片/明细展示真实数量
+const knowledgeDocs = ref([]); // 当前查看库的真实文档列表
+const knowledgeDocsLoading = ref(false);
+const knowledgeDocBusy = ref(false); // 上传/删除进行中
+const knowledgeDocError = ref("");
+
 onMounted(async () => {
   adminCatalog.value = await fetchAdminCatalog();
   brandForm.value = { ...adminCatalog.value.brand };
@@ -523,12 +536,89 @@ onMounted(async () => {
   availableToolsets.value = await fetchToolsets();
   await refreshSkillLists();
   availableMcpServers.value = await fetchMcpServers();
+  kbStats.value = await fetchKbStats();
 });
 
 // 刷新技能两份数据:全部真实技能(/v1/skills,只读展示) + 网页建技能(/api/skills,可编辑)。
 async function refreshSkillLists() {
   availableSkills.value = await fetchSkills();
   managedSkills.value = adminId.value ? await fetchManagedSkills(adminId.value) : [];
+}
+
+// 各库真实文档数(后端 /api/kb/stats);未入库的库显示 0。
+function knowledgeDocCount(kbName) {
+  return kbStats.value[kbName] || 0;
+}
+
+// 拉某库真实文档列表(进入"文件明细"时调用)。
+async function loadKnowledgeDocs(kbName) {
+  knowledgeDocError.value = "";
+  knowledgeDocsLoading.value = true;
+  try {
+    knowledgeDocs.value = await fetchKbDocuments(adminId.value, kbName);
+  } finally {
+    knowledgeDocsLoading.value = false;
+  }
+}
+
+// 上传文档入当前查看的库(真实 multipart → 后端解析/切块/建索引)。
+async function onKnowledgeDocUpload(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  const kbName = selectedKnowledgeName.value;
+  if (!files.length || !kbName) return;
+  knowledgeDocError.value = "";
+  knowledgeDocBusy.value = true;
+  try {
+    for (const file of files) {
+      const r = await uploadKbDocument(adminId.value, kbName, file);
+      pushLog("知识库文档已入库", `${kbName} · ${file.name} · ${r.chunks || 0} 个分段`);
+    }
+    await loadKnowledgeDocs(kbName);
+    kbStats.value = await fetchKbStats();
+  } catch (err) {
+    knowledgeDocError.value = String((err && err.message) || err);
+  } finally {
+    knowledgeDocBusy.value = false;
+  }
+}
+
+// 删一篇真实文档及其索引块。
+async function removeKnowledgeDoc(doc) {
+  const kbName = selectedKnowledgeName.value;
+  if (!kbName || !doc) return;
+  knowledgeDocError.value = "";
+  knowledgeDocBusy.value = true;
+  try {
+    await deleteKbDocument(adminId.value, kbName, doc.id);
+    await loadKnowledgeDocs(kbName);
+    kbStats.value = await fetchKbStats();
+    pushLog("知识库文档已删除", `${kbName} · ${doc.filename}`);
+  } catch (err) {
+    knowledgeDocError.value = String((err && err.message) || err);
+  } finally {
+    knowledgeDocBusy.value = false;
+  }
+}
+
+// 重建该库的语义向量(回填老文档/换 embedding 模型后重嵌)。
+async function reindexKnowledge() {
+  const kbName = selectedKnowledgeName.value;
+  if (!kbName) return;
+  knowledgeDocError.value = "";
+  knowledgeDocBusy.value = true;
+  try {
+    const r = await reindexKb(adminId.value, kbName);
+    if (r && r.skipped) {
+      knowledgeDocError.value = `未重建：${r.skipped}`;
+    } else {
+      pushLog("知识库已重建语义索引", `${kbName} · ${(r && r.reindexed) || 0} 个分段已向量化`);
+    }
+  } catch (err) {
+    knowledgeDocError.value = String((err && err.message) || err);
+  } finally {
+    knowledgeDocBusy.value = false;
+  }
 }
 
 function openToolAdd() {
@@ -701,6 +791,20 @@ const filteredExpertSkills = computed(() => {
   );
 });
 
+// 专家知识库选择器(阶段3a):勾选该专家可检索的库,召唤时随 run 透传授权范围。
+const expertKnowledgeSearch = ref("");
+const filteredExpertKnowledge = computed(() => {
+  const kw = expertKnowledgeSearch.value.trim().toLowerCase();
+  if (!kw) return knowledgeBases.value;
+  return knowledgeBases.value.filter((kb) =>
+    `${kb.name} ${kb.description || ""} ${kb.category || ""}`.toLowerCase().includes(kw)
+  );
+});
+function toggleExpertKnowledge(name) {
+  const arr = Array.isArray(expertForm.value.knowledgeBases) ? expertForm.value.knowledgeBases : [];
+  expertForm.value.knowledgeBases = arr.includes(name) ? arr.filter((n) => n !== name) : [...arr, name];
+}
+
 function setAdminId(value) {
   adminId.value = String(value || "").trim();
   if (adminId.value) localStorage.setItem("hermes_admin_uid", adminId.value);
@@ -754,15 +858,35 @@ const brandForm = ref({ ...adminCatalog.value.brand });
 const skillForm = ref(createEmptySkill());
 const expertForm = ref(createEmptyExpert());
 const knowledgeForm = ref(createEmptyKnowledgeBase());
+const knowledgeCreateFile = ref(null);    // 新建流程里选中的真实文件(待上传)
+const knowledgeCreateBusy = ref(false);   // 创建+上传进行中
+const knowledgeCreateError = ref("");     // 创建/上传错误提示
+const knowledgeCreateResult = ref(null);  // 入库结果 {doc_id, chunks, vectors}
 
 const skills = computed(() => mergeByName([...adminCatalog.value.skills, ...sharedSeedSkills]));
 const experts = computed(() => mergeByName([...adminCatalog.value.experts, ...sharedSeedExperts]));
-const knowledgeBases = computed(() => mergeByName([...adminCatalog.value.knowledgeBases, ...sharedSeedKnowledgeBases]));
+// 后台 KB 列表 = catalog 卡片 ∪ 服务器中真实有文档的库(/api/kb/stats)。
+// 即便某库只有服务器文档、没有目录卡片(后端直灌 / 卡片被整本覆盖等),也一定显示、可管理 → 杜绝"有文档没卡片"的隐形库。
+// 仍不混入演示种子;catalog 卡片优先(mergeByName 取首个),server-only 库合成临时卡片(编辑保存后即落 catalog)。
+const knowledgeBases = computed(() => {
+  const fromCatalog = adminCatalog.value.knowledgeBases || [];
+  const catalogNames = new Set(fromCatalog.map((k) => String(k.name || "").trim().toLowerCase()));
+  const serverOnly = Object.keys(kbStats.value || {})
+    .filter((name) => name && !catalogNames.has(name.trim().toLowerCase()))
+    .map((name) =>
+      normalizeKnowledgeBase({
+        name,
+        category: "通用知识",
+        description: "（服务器中存在文档、尚无目录卡片；点「编辑」可补全分类与描述）",
+        owner: "服务器",
+        source: "server"
+      })
+    )
+    .filter(Boolean);
+  return mergeByName([...fromCatalog, ...serverOnly]);
+});
 const selectedKnowledgeForFiles = computed(
   () => knowledgeBases.value.find((knowledgeBase) => sameName(knowledgeBase.name, selectedKnowledgeName.value)) || null
-);
-const selectedKnowledgeFiles = computed(() =>
-  selectedKnowledgeForFiles.value ? buildKnowledgeFileRows(selectedKnowledgeForFiles.value) : []
 );
 
 // 统一技能分类表(来自全局目录);后台建技能/筛选与前台市场共用同一套。
@@ -884,36 +1008,6 @@ function cloneKnowledgeBase(knowledgeBase) {
 
 function sameName(left, right) {
   return String(left || "").trim().toLowerCase() === String(right || "").trim().toLowerCase();
-}
-
-function buildKnowledgeFileRows(knowledgeBase) {
-  const uploadedFileName = knowledgeBase.uploadedFile?.split(" · ")[0];
-  const filePools = {
-    运行台账: ["进出水日报汇总.xlsx", "中控值班记录.docx", "班组交接记录.pdf", "工艺调整复盘.md", "异常处置清单.xlsx"],
-    化验记录: ["COD氨氮检测记录.xlsx", "总磷总氮复测单.pdf", "过程水样质控说明.docx", "水质异常追踪表.xlsx", "化验室质控规范.md"],
-    环保合规: ["排污许可执行报告.pdf", "污泥转运联单.xlsx", "自行监测方案.docx", "环保检查整改闭环.pdf", "达标排放自查表.xlsx"],
-    设备档案: ["鼓风机维保记录.xlsx", "提升泵巡检台账.pdf", "在线仪表校准记录.docx", "脱泥机检修复盘.md", "备件更换清单.xlsx"],
-    运维手册: ["污水管网巡检手册.pdf", "泵站液位报警处置.docx", "格栅堵塞处理记录.xlsx", "有限空间作业指引.pdf", "溢流风险排查表.xlsx"],
-    数据报表: ["运行月报模板.xlsx", "能耗药耗分析.pdf", "吨水成本口径说明.docx", "达标率趋势图表.xlsx", "经营分析摘要.md"],
-    项目资料: ["提标改造调试方案.pdf", "扩容改造验收资料.docx", "设备更新招采清单.xlsx", "项目会议纪要.md", "调试问题闭环表.xlsx"]
-  };
-  const fallbackPool = ["知识库导入资料.txt", "资料索引说明.md", "检索问答样例.xlsx", "文件清洗记录.pdf", "资料更新日志.docx"];
-  const names = [uploadedFileName, ...(filePools[knowledgeBase.category] || fallbackPool)].filter(Boolean);
-  const visibleCount = Math.min(Math.max(knowledgeBase.documentCount || names.length, 1), 6);
-
-  return Array.from({ length: visibleCount }, (_, index) => {
-    const name = names[index % names.length];
-    const extension = name.includes(".") ? name.split(".").pop().toUpperCase() : "TXT";
-    return {
-      name,
-      type: extension,
-      size: formatFileSize((index + 3) * 384 * 1024),
-      chunks: 18 + index * 7,
-      updatedAt: index === 0 ? knowledgeBase.updatedAt || todayLabel() : `06/${String(15 + (index % 3)).padStart(2, "0")} ${10 + index}:2${index}`,
-      status: "已索引",
-      summary: `${knowledgeBase.category} · ${knowledgeBase.scope || "用于后台知识库检索与问答。"}`
-    };
-  });
 }
 
 function isManagedSkill(name) {
@@ -1238,6 +1332,10 @@ function openKnowledgeCreator() {
   openKnowledgeMenuName.value = "";
   knowledgeCreateStep.value = "upload";
   knowledgeUploadSource.value = "file";
+  knowledgeCreateFile.value = null;
+  knowledgeCreateError.value = "";
+  knowledgeCreateResult.value = null;
+  knowledgeCreateBusy.value = false;
   activeEditorDialog.value = "knowledgeCreate";
 }
 
@@ -1283,13 +1381,33 @@ function saveKnowledgeBase() {
   closeEditorDialog();
 }
 
-function createKnowledgeFromUpload() {
+// 新建知识库:先建目录卡片(kb_name),再把选中的文件真正上传入库(解析→切块→建索引+向量)。
+async function createKnowledgeFromUpload() {
   if (!knowledgeForm.value.name.trim()) return;
-  const saved = persistKnowledgeBase();
-  if (!saved) return;
-
-  pushLog("知识库已创建", `${saved.name} · ${saved.uploadedFile || "已创建空知识库"}`);
-  knowledgeCreateStep.value = "success";
+  if (knowledgeCreateFile.value && !adminId.value) {
+    knowledgeCreateError.value = "未登录管理员工号，无法上传文档。";
+    return;
+  }
+  knowledgeCreateError.value = "";
+  knowledgeCreateBusy.value = true;
+  try {
+    const saved = persistKnowledgeBase(); // 建/更新目录卡片
+    if (!saved) {
+      knowledgeCreateBusy.value = false;
+      return;
+    }
+    if (knowledgeCreateFile.value) {
+      knowledgeCreateResult.value = await uploadKbDocument(adminId.value, saved.name, knowledgeCreateFile.value);
+      kbStats.value = await fetchKbStats();
+    }
+    const chunks = knowledgeCreateResult.value && knowledgeCreateResult.value.chunks;
+    pushLog("知识库已创建", `${saved.name} · ${chunks ? chunks + " 个分段已入库" : "空库（可在文件明细补传）"}`);
+    knowledgeCreateStep.value = "success";
+  } catch (err) {
+    knowledgeCreateError.value = `创建/上传失败：${String((err && err.message) || err)}`;
+  } finally {
+    knowledgeCreateBusy.value = false;
+  }
 }
 
 function openKnowledgeMenu(knowledgeBase) {
@@ -1300,6 +1418,7 @@ function openKnowledgeFiles(knowledgeBase) {
   selectedKnowledgeName.value = knowledgeBase.name;
   openKnowledgeMenuName.value = "";
   activeEditorDialog.value = "knowledgeFiles";
+  loadKnowledgeDocs(knowledgeBase.name); // 拉真实入库文档
 }
 
 function toggleKnowledgeBase(knowledgeBase) {
@@ -1317,15 +1436,28 @@ function toggleKnowledgeBase(knowledgeBase) {
   pushLog(updated.enabled ? "知识库已启用" : "知识库已停用", updated.name);
 }
 
-function removeKnowledgeBase(knowledgeBase) {
-  const wasManaged = isManagedKnowledgeBase(knowledgeBase.name);
-  const nextKnowledgeBases = adminCatalog.value.knowledgeBases.filter((item) => !sameName(item.name, knowledgeBase.name));
-  saveCatalog({
-    knowledgeBases: nextKnowledgeBases
-  });
-  if (sameName(selectedKnowledgeName.value, knowledgeBase.name)) resetKnowledgeForm();
+// 删除知识库:先清服务器上该库的文档/FTS5/向量(DELETE /api/kb/{kb}),再移除目录定义。带二次确认。
+async function removeKnowledgeBase(knowledgeBase) {
+  const name = knowledgeBase.name;
   openKnowledgeMenuName.value = "";
-  pushLog(wasManaged ? "知识库已删除" : "知识库已还原", knowledgeBase.name);
+  if (!adminId.value) {
+    window.alert("未登录管理员工号，无法删除。");
+    return;
+  }
+  if (!window.confirm(`确定删除知识库「${name}」？将同时删除该库已上传的全部文档与向量索引，不可恢复。`)) return;
+  try {
+    await purgeKb(adminId.value, name); // 清服务器内容
+  } catch (err) {
+    window.alert(`删除失败：${String((err && err.message) || err)}`);
+    return;
+  }
+  const nextKnowledgeBases = adminCatalog.value.knowledgeBases.filter((item) => !sameName(item.name, name));
+  saveCatalog({ knowledgeBases: nextKnowledgeBases }); // 移除目录定义(乐观更新 + 持久化)
+  if (sameName(selectedKnowledgeName.value, name)) resetKnowledgeForm();
+  try {
+    kbStats.value = await fetchKbStats();
+  } catch (_) { /* 统计刷新失败不影响删除结果 */ }
+  pushLog("知识库已删除", `${name}（含服务器文档/向量）`);
 }
 
 function applyKnowledgeFile(file) {
@@ -1346,6 +1478,8 @@ function onKnowledgeUpload(event) {
   if (!file) return;
 
   applyKnowledgeFile(file);
+  knowledgeCreateFile.value = file; // 记住真实文件,创建后真正入库
+  knowledgeCreateError.value = "";
   event.target.value = "";
 }
 
@@ -1354,6 +1488,8 @@ function onKnowledgeDrop(event) {
   if (!file) return;
 
   applyKnowledgeFile(file);
+  knowledgeCreateFile.value = file;
+  knowledgeCreateError.value = "";
 }
 
 function editExpert(expert) {
@@ -1874,19 +2010,12 @@ function iconPath(name) {
 
               <p class="admin-knowledge-description">{{ knowledgeBase.description }}</p>
 
-              <button class="admin-knowledge-tag-button" type="button">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('tag')" :key="path" :d="path" />
-                </svg>
-                添加标签
-              </button>
-
               <footer class="admin-knowledge-card-foot">
                 <button class="admin-knowledge-file-button" type="button" @click="openKnowledgeFiles(knowledgeBase)">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('file')" :key="path" :d="path" />
                   </svg>
-                  {{ knowledgeBase.documentCount }}
+                  {{ knowledgeDocCount(knowledgeBase.name) }}
                 </button>
                 <span>
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2209,6 +2338,39 @@ function iconPath(name) {
             <p v-else-if="!filteredExpertSkills.length" class="admin-field-hint">没有匹配的技能，换个关键词。</p>
           </div>
 
+          <label class="admin-field">
+            <span>知识库 <em>（勾选该专家可检索的知识库；召唤时随任务授权 kb_search 的检索范围）</em></span>
+          </label>
+          <div class="admin-skill-picker-bar">
+            <label class="admin-search admin-skill-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('search')" :key="path" :d="path" />
+              </svg>
+              <input v-model="expertKnowledgeSearch" type="search" placeholder="搜索知识库名称 / 描述快速定位" />
+            </label>
+            <span class="admin-skill-selected-count">已选 {{ (expertForm.knowledgeBases || []).length }} 个</span>
+          </div>
+          <div class="admin-toolset-grid">
+            <label
+              v-for="kb in filteredExpertKnowledge"
+              :key="kb.name"
+              class="admin-toolset-item"
+              :class="{ active: (expertForm.knowledgeBases || []).includes(kb.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(expertForm.knowledgeBases || []).includes(kb.name)"
+                @change="toggleExpertKnowledge(kb.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>{{ kb.name }}</strong>
+                <em v-if="kb.description">{{ kb.description }}</em>
+              </span>
+            </label>
+            <p v-if="!knowledgeBases.length" class="admin-field-hint">还没有知识库，先到「知识库」页创建并上传文档。</p>
+            <p v-else-if="!filteredExpertKnowledge.length" class="admin-field-hint">没有匹配的知识库，换个关键词。</p>
+          </div>
+
           <div class="admin-field-grid">
             <label class="admin-field">
               <span>分类</span>
@@ -2340,7 +2502,7 @@ function iconPath(name) {
             <div>
               <h2 id="knowledge-files-title">文件明细</h2>
               <p v-if="selectedKnowledgeForFiles">
-                {{ selectedKnowledgeForFiles.name }} · 共 {{ selectedKnowledgeForFiles.documentCount }} 份资料，当前展示最近 {{ selectedKnowledgeFiles.length }} 份
+                {{ selectedKnowledgeForFiles.name }} · 共 {{ knowledgeDocs.length }} 份资料
               </p>
             </div>
             <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
@@ -2355,24 +2517,52 @@ function iconPath(name) {
               {{ selectedKnowledgeForFiles.initials }}
             </span>
             <div>
-              <strong>{{ selectedKnowledgeForFiles.owner }}</strong>
-              <p>{{ selectedKnowledgeForFiles.category }} · 经济 · 倒排索引 · 更新于 {{ selectedKnowledgeForFiles.updatedAt || "刚刚" }}</p>
+              <strong>{{ selectedKnowledgeForFiles.name }}</strong>
+              <p>{{ selectedKnowledgeForFiles.category }} · 关键词 + 向量语义混合检索 · 支持 txt / md / pdf / docx / xlsx</p>
             </div>
+            <button
+              class="admin-cancel-button"
+              type="button"
+              :disabled="knowledgeDocBusy || !adminId || !knowledgeDocs.length"
+              title="对本库已有文档重建语义向量（导入旧文档后或更换 embedding 模型后用）"
+              @click="reindexKnowledge"
+            >
+              {{ knowledgeDocBusy ? "处理中…" : "重建索引" }}
+            </button>
+            <label class="admin-save-button admin-knowledge-upload-button">
+              {{ knowledgeDocBusy ? "处理中…" : "上传文档" }}
+              <input
+                type="file"
+                accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx"
+                multiple
+                hidden
+                :disabled="knowledgeDocBusy || !adminId"
+                @change="onKnowledgeDocUpload"
+              />
+            </label>
           </div>
 
+          <p v-if="!adminId" class="admin-field-hint">未登录管理员工号，无法上传 / 删除文档。</p>
+          <p v-if="knowledgeDocError" class="admin-field-hint" style="color:#c0392b">{{ knowledgeDocError }}</p>
+
           <div class="admin-knowledge-file-list">
-            <article v-for="file in selectedKnowledgeFiles" :key="`${selectedKnowledgeName}-${file.name}`" class="admin-knowledge-file-row">
+            <p v-if="knowledgeDocsLoading" class="admin-field-hint">加载中…</p>
+            <p v-else-if="!knowledgeDocs.length" class="admin-field-hint">还没有文档，点右上角「上传文档」导入资料即可被检索。</p>
+            <article v-for="doc in knowledgeDocs" :key="doc.id" class="admin-knowledge-file-row">
               <span class="admin-knowledge-file-icon">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('file')" :key="path" :d="path" />
                 </svg>
               </span>
               <div>
-                <h3>{{ file.name }}</h3>
-                <p>{{ file.summary }}</p>
-                <small>{{ file.type }} · {{ file.size }} · {{ file.chunks }} 个分段 · 更新于 {{ file.updatedAt }}</small>
+                <h3>{{ doc.filename }}</h3>
+                <small>{{ formatFileSize(doc.bytes || 0) }} · {{ doc.chunk_count }} 个分段 · {{ doc.uploaded_by || "—" }} · {{ doc.uploaded_at }}</small>
               </div>
-              <strong>{{ file.status }}</strong>
+              <button class="admin-icon-button danger" type="button" aria-label="删除文档" :disabled="knowledgeDocBusy" @click="removeKnowledgeDoc(doc)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                </svg>
+              </button>
             </article>
           </div>
         </div>
@@ -2444,28 +2634,6 @@ function iconPath(name) {
                 </span>
                 导入已有文本
               </button>
-              <button
-                type="button"
-                class="admin-source-card"
-                :class="{ active: knowledgeUploadSource === 'notion' }"
-                @click="knowledgeUploadSource = 'notion'"
-              >
-                <span>N</span>
-                同步自 Notion 内容
-              </button>
-              <button
-                type="button"
-                class="admin-source-card"
-                :class="{ active: knowledgeUploadSource === 'web' }"
-                @click="knowledgeUploadSource = 'web'"
-              >
-                <span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path v-for="path in iconPath('globe')" :key="path" :d="path" />
-                  </svg>
-                </span>
-                同步自 Web 站点
-              </button>
             </div>
 
             <section class="admin-upload-section">
@@ -2484,8 +2652,9 @@ function iconPath(name) {
                 </p>
               </label>
               <div v-if="knowledgeForm.uploadedFile" class="admin-file-line">{{ knowledgeForm.uploadedFile }}</div>
-              <button class="admin-next-button" type="button" :disabled="!knowledgeForm.uploadedFile" @click="createKnowledgeFromUpload">
-                下一步
+              <p v-if="knowledgeCreateError" class="admin-field-hint" style="color:#c0392b">{{ knowledgeCreateError }}</p>
+              <button class="admin-next-button" type="button" :disabled="!knowledgeForm.uploadedFile || knowledgeCreateBusy" @click="createKnowledgeFromUpload">
+                {{ knowledgeCreateBusy ? "正在解析并入库…" : "创建并上传" }}
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('arrowRight')" :key="path" :d="path" />
                 </svg>
@@ -2530,16 +2699,12 @@ function iconPath(name) {
               </div>
 
               <dl class="admin-success-meta">
-                <dt>分段模式</dt>
-                <dd>自定义</dd>
-                <dt>最大分段长度</dt>
-                <dd>1024</dd>
-                <dt>文本预处理规则</dt>
-                <dd>替换掉连续的空格、换行符和制表符</dd>
-                <dt>索引方式</dt>
-                <dd>经济</dd>
-                <dt>检索设置</dt>
-                <dd>倒排索引</dd>
+                <dt>已入库分段</dt>
+                <dd>{{ (knowledgeCreateResult && knowledgeCreateResult.chunks) || 0 }} 段<template v-if="knowledgeCreateResult && knowledgeCreateResult.vectors">（已向量化 {{ knowledgeCreateResult.vectors }} 段）</template></dd>
+                <dt>切块方式</dt>
+                <dd>按句段聚合，约 500 字一段、相邻重叠</dd>
+                <dt>检索方式</dt>
+                <dd>关键词（FTS5）+ 向量语义 混合召回 + 重排</dd>
               </dl>
             </section>
           </template>
