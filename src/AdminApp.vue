@@ -1655,7 +1655,6 @@ function iconPath(name) {
         <div class="admin-topbar-right">
           <span class="admin-id-badge">管理员：{{ adminId }}</span>
           <button class="admin-logout-btn" type="button" @click="adminLogout">退出</button>
-          <a class="admin-port-link" href="http://127.0.0.1:5173/">前台端 5173</a>
         </div>
       </header>
       <p v-if="catalogError" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
@@ -2035,7 +2034,12 @@ function iconPath(name) {
         <article v-for="log in publishLogs" :key="`${log.title}-${log.time}`" class="admin-log-row">
           <span>
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('clock')" :key="path" :d="path" />
+              <path
+                d="M7 4.75h7.5L19 9.25v9.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.75V6.25a1.5 1.5 0 0 1 2-1.5Z"
+              />
+              <path d="M14 4.75v4.5h4.5" />
+              <path d="M8.5 13h7" />
+              <path d="M8.5 16h4.5" />
             </svg>
           </span>
           <div>
