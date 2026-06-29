@@ -60,7 +60,8 @@ svg {
   background: var(--shell);
 }
 
-.app-shell[data-theme="dark"] {
+.app-shell[data-theme="dark"],
+.support-overlay[data-theme="dark"] {
   color-scheme: dark;
   --bg: #111318;
   --shell: #171a20;
@@ -643,6 +644,369 @@ button.account-menu-item:hover {
 
 .account-logout:hover {
   background: var(--surface-soft);
+}
+
+/* 账号语言、帮助与反馈 */
+.support-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  padding: 28px;
+  place-items: center;
+  background: rgba(20, 28, 35, 0.46);
+  backdrop-filter: blur(5px);
+}
+
+.support-modal {
+  width: min(820px, calc(100vw - 48px));
+  max-height: min(760px, calc(100vh - 56px));
+  overflow: hidden;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgba(14, 23, 31, 0.22);
+}
+
+.support-header {
+  display: grid;
+  grid-template-columns: minmax(84px, 1fr) auto minmax(84px, 1fr);
+  align-items: center;
+  min-height: 76px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.support-header h2 {
+  grid-column: 2;
+  margin: 0;
+  font-size: 22px;
+  text-align: center;
+}
+
+.support-header > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--muted);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.support-header > button:hover {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+.support-header > button svg {
+  width: 19px;
+  height: 19px;
+}
+
+.support-header .support-back {
+  grid-column: 1;
+  justify-self: start;
+}
+
+.support-header .support-close,
+.support-header > button:last-child {
+  grid-column: 3;
+  justify-self: end;
+}
+
+.support-menu {
+  display: grid;
+  gap: 12px;
+  padding: 22px 26px 30px;
+}
+
+.support-menu > button {
+  display: grid;
+  grid-template-columns: 24px 1fr 20px;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 0 18px;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  text-align: left;
+  font-size: 16px;
+}
+
+.support-menu > button:hover {
+  border-color: rgba(25, 164, 132, 0.28);
+  background: rgba(25, 164, 132, 0.08);
+}
+
+.support-menu svg {
+  width: 21px;
+  height: 21px;
+  color: var(--muted);
+}
+
+.support-menu .support-trailing {
+  width: 17px;
+  height: 17px;
+  justify-self: end;
+}
+
+.language-modal {
+  width: min(460px, calc(100vw - 40px));
+}
+
+.language-options {
+  display: grid;
+  gap: 10px;
+  padding: 22px 24px 12px;
+}
+
+.language-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 54px;
+  padding: 0 16px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 15px;
+}
+
+.language-options button.active {
+  color: #087f67;
+  border-color: rgba(25, 164, 132, 0.5);
+  background: rgba(25, 164, 132, 0.08);
+}
+
+.language-options svg {
+  width: 20px;
+  height: 20px;
+}
+
+.support-inline-message {
+  margin: 0;
+  padding: 0 24px 22px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.support-docs,
+.feedback-form,
+.support-contact {
+  max-height: calc(min(760px, 100vh - 56px) - 77px);
+  overflow-y: auto;
+  padding: 30px 42px 38px;
+}
+
+.support-docs h1 {
+  margin: 0 0 12px;
+  font-size: 30px;
+}
+
+.support-docs > p,
+.support-docs section p,
+.support-docs li {
+  color: var(--text);
+  line-height: 1.8;
+}
+
+.support-docs > p {
+  margin: 0 0 26px;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.support-docs section {
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+}
+
+.support-docs section h3 {
+  margin: 0 0 14px;
+  font-size: 21px;
+}
+
+.support-docs ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.feedback-form {
+  display: grid;
+  gap: 20px;
+}
+
+.support-view-intro h3,
+.support-contact h3 {
+  margin: 0 0 8px;
+  font-size: 24px;
+}
+
+.support-view-intro p,
+.support-contact p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.feedback-form label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.feedback-form select,
+.feedback-form textarea,
+.feedback-form input {
+  width: 100%;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  outline: 0;
+  font: inherit;
+  font-weight: 400;
+}
+
+.feedback-form select,
+.feedback-form input {
+  height: 44px;
+  padding: 0 12px;
+}
+
+.feedback-form textarea {
+  resize: vertical;
+  min-height: 140px;
+  padding: 12px;
+  line-height: 1.6;
+}
+
+.feedback-form select:focus,
+.feedback-form textarea:focus,
+.feedback-form input:focus {
+  border-color: #19a484;
+  box-shadow: 0 0 0 3px rgba(25, 164, 132, 0.12);
+}
+
+.feedback-form label em {
+  justify-self: end;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.feedback-submit,
+.support-email-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 22px;
+  color: white;
+  border: 0;
+  border-radius: 10px;
+  background: #159b7d;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.feedback-submit {
+  justify-self: end;
+}
+
+.feedback-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.feedback-success,
+.feedback-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+.feedback-success {
+  color: #087f67;
+  background: rgba(25, 164, 132, 0.1);
+}
+
+.feedback-error {
+  color: #c43d3d;
+  background: rgba(196, 61, 61, 0.1);
+}
+
+.support-contact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 350px;
+  justify-content: center;
+  text-align: center;
+}
+
+.support-contact-icon {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 18px;
+  color: #159b7d;
+  border-radius: 18px;
+  place-items: center;
+  background: rgba(25, 164, 132, 0.1);
+}
+
+.support-contact-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.support-contact > a:not(.support-email-button) {
+  margin: 18px 0;
+  color: #087f67;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .support-overlay {
+    padding: 12px;
+  }
+
+  .support-modal {
+    width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    border-radius: 16px;
+  }
+
+  .support-header {
+    min-height: 64px;
+    padding: 0 12px;
+  }
+
+  .support-header h2 {
+    font-size: 18px;
+  }
+
+  .support-docs,
+  .feedback-form,
+  .support-contact {
+    max-height: calc(100vh - 89px);
+    padding: 24px 20px 30px;
+  }
 }
 
 .workspace {

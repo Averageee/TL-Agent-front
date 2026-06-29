@@ -37,6 +37,7 @@ import {
   fetchPublishLogs,
   fetchSkills,
   fetchToolsets,
+  fetchUserFeedback,
   purgeKb,
   reindexKb,
   reloadPlugins,
@@ -509,7 +510,8 @@ const tabs = [
   { key: "tools", label: "工具管理", icon: "bot" },
   { key: "experts", label: "专家管理", icon: "user" },
   { key: "teams", label: "专家团", icon: "user" },
-  { key: "knowledge", label: "知识库", icon: "database" }
+  { key: "knowledge", label: "知识库", icon: "database" },
+  { key: "feedback", label: "意见反馈", icon: "message" }
 ];
 
 const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
@@ -557,6 +559,7 @@ onMounted(async () => {
   availablePlugins.value = await fetchPlugins();
   publishLogs.value = await fetchPublishLogs();
   kbStats.value = await fetchKbStats();
+  if (adminId.value) await refreshFeedbackList();
 });
 
 // 刷新技能两份数据:全部真实技能(/v1/skills,只读展示) + 网页建技能(/api/skills,可编辑)。
@@ -947,6 +950,8 @@ function setAdminId(value) {
   if (adminId.value) localStorage.setItem("hermes_admin_uid", adminId.value);
   else localStorage.removeItem("hermes_admin_uid");
   refreshSkillLists(); // 登录/登出后刷新可编辑技能(/api/skills 需管理员)
+  if (adminId.value) refreshFeedbackList();
+  else feedbackItems.value = [];
 }
 
 const adminLoginInput = ref("");
@@ -985,6 +990,76 @@ const knowledgeCreateStep = ref("upload");
 const knowledgeUploadSource = ref("file");
 const brandNotice = ref("");
 const publishLogs = ref([]);
+const feedbackItems = ref([]);
+const feedbackLoading = ref(false);
+const feedbackError = ref("");
+const feedbackSearch = ref("");
+const feedbackCategory = ref("all");
+const selectedFeedbackId = ref("");
+
+const feedbackCategoryLabels = {
+  issue: "问题反馈",
+  suggestion: "功能建议",
+  other: "其他"
+};
+
+const feedbackCounts = computed(() => ({
+  all: feedbackItems.value.length,
+  issue: feedbackItems.value.filter((item) => item.category === "issue").length,
+  suggestion: feedbackItems.value.filter((item) => item.category === "suggestion").length,
+  other: feedbackItems.value.filter((item) => item.category === "other").length
+}));
+
+const filteredFeedbackItems = computed(() => {
+  const keyword = feedbackSearch.value.trim().toLowerCase();
+  return feedbackItems.value.filter((item) => {
+    if (feedbackCategory.value !== "all" && item.category !== feedbackCategory.value) return false;
+    if (!keyword) return true;
+    return `${item.id || ""} ${item.user_id || ""} ${item.message || ""} ${item.contact || ""}`
+      .toLowerCase()
+      .includes(keyword);
+  });
+});
+
+const selectedFeedback = computed(() =>
+  filteredFeedbackItems.value.find((item) => item.id === selectedFeedbackId.value)
+    || filteredFeedbackItems.value[0]
+    || null
+);
+
+async function refreshFeedbackList() {
+  if (!adminId.value) return;
+  feedbackLoading.value = true;
+  feedbackError.value = "";
+  try {
+    feedbackItems.value = await fetchUserFeedback(adminId.value);
+    if (!feedbackItems.value.some((item) => item.id === selectedFeedbackId.value)) {
+      selectedFeedbackId.value = feedbackItems.value[0]?.id || "";
+    }
+  } catch (error) {
+    feedbackItems.value = [];
+    selectedFeedbackId.value = "";
+    feedbackError.value = String((error && error.message) || error);
+  } finally {
+    feedbackLoading.value = false;
+  }
+}
+
+function feedbackCategoryLabel(category) {
+  return feedbackCategoryLabels[category] || "其他";
+}
+
+function formatFeedbackTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || "—";
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(date);
+}
 
 const brandForm = ref({ ...adminCatalog.value.brand });
 const skillForm = ref(createEmptySkill());
@@ -1220,6 +1295,7 @@ const activeTitle = computed(() => {
   if (activeTab.value === "experts") return "专家管理";
   if (activeTab.value === "teams") return "专家团";
   if (activeTab.value === "knowledge") return "知识库";
+  if (activeTab.value === "feedback") return "意见反馈";
   return "概览";
 });
 
@@ -1365,6 +1441,7 @@ function switchAdminTab(tab) {
   activeEditorDialog.value = "";
   if (tab === "tools") refreshToolLists();
   if (tab === "models") refreshModelList();
+  if (tab === "feedback") refreshFeedbackList();
 }
 
 function closeEditorDialog() {
@@ -1894,7 +1971,8 @@ function iconPath(name) {
     globe: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M3 12h18", "M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"],
     arrowRight: ["M5 12h14", "m13 6 6 6-6 6"],
     spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
-    check: ["M5 12l4 4 10-10"]
+    check: ["M5 12l4 4 10-10"],
+    message: ["M4 5h16v12H8l-4 4V5Z", "M8 9h8M8 13h5"]
   };
   return paths[name] || paths.box;
 }
@@ -2730,6 +2808,131 @@ function iconPath(name) {
               </footer>
             </article>
           </div>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'feedback'" class="admin-workarea admin-feedback-page">
+        <header class="admin-feedback-header">
+          <div>
+            <span>USER VOICE</span>
+            <h1>意见反馈</h1>
+            <p>查看用户在前台提交的问题、建议和其他反馈。</p>
+          </div>
+          <button class="admin-save-button" type="button" :disabled="feedbackLoading" @click="refreshFeedbackList">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-for="path in iconPath('spark')" :key="path" :d="path" />
+            </svg>
+            {{ feedbackLoading ? "刷新中…" : "刷新反馈" }}
+          </button>
+        </header>
+
+        <section class="admin-feedback-metrics" aria-label="反馈统计">
+          <article>
+            <span>全部反馈</span>
+            <strong>{{ feedbackCounts.all }}</strong>
+          </article>
+          <article>
+            <span>问题反馈</span>
+            <strong>{{ feedbackCounts.issue }}</strong>
+          </article>
+          <article>
+            <span>功能建议</span>
+            <strong>{{ feedbackCounts.suggestion }}</strong>
+          </article>
+          <article>
+            <span>其他</span>
+            <strong>{{ feedbackCounts.other }}</strong>
+          </article>
+        </section>
+
+        <div class="admin-feedback-toolbar">
+          <label class="admin-search admin-feedback-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-for="path in iconPath('search')" :key="path" :d="path" />
+            </svg>
+            <input v-model="feedbackSearch" type="search" placeholder="搜索工号、反馈内容或联系方式" />
+          </label>
+          <div class="admin-feedback-filters" aria-label="反馈类型">
+            <button
+              v-for="category in ['all', 'issue', 'suggestion', 'other']"
+              :key="category"
+              type="button"
+              :class="{ active: feedbackCategory === category }"
+              @click="feedbackCategory = category"
+            >
+              {{ category === "all" ? "全部" : feedbackCategoryLabel(category) }}
+              <span>{{ feedbackCounts[category] }}</span>
+            </button>
+          </div>
+        </div>
+
+        <p v-if="feedbackError" class="admin-catalog-error" role="alert">{{ feedbackError }}</p>
+
+        <div class="admin-feedback-layout">
+          <section class="admin-feedback-list" aria-label="反馈列表">
+            <p v-if="feedbackLoading" class="admin-feedback-empty">正在加载反馈…</p>
+            <template v-else>
+              <button
+                v-for="item in filteredFeedbackItems"
+                :key="item.id"
+                type="button"
+                :class="{ active: selectedFeedback?.id === item.id }"
+                @click="selectedFeedbackId = item.id"
+              >
+                <span class="admin-feedback-list-head">
+                  <em :class="`is-${item.category}`">{{ feedbackCategoryLabel(item.category) }}</em>
+                  <time>{{ formatFeedbackTime(item.created_at) }}</time>
+                </span>
+                <strong>{{ item.message }}</strong>
+                <span class="admin-feedback-list-meta">
+                  <span>工号 {{ item.user_id }}</span>
+                  <span v-if="item.contact">已留联系方式</span>
+                </span>
+              </button>
+            </template>
+            <p v-if="!feedbackLoading && !filteredFeedbackItems.length" class="admin-feedback-empty">
+              {{ feedbackItems.length ? "没有匹配的反馈" : "暂时还没有用户反馈" }}
+            </p>
+          </section>
+
+          <article v-if="selectedFeedback" class="admin-feedback-detail">
+            <header>
+              <div>
+                <em :class="`is-${selectedFeedback.category}`">{{ feedbackCategoryLabel(selectedFeedback.category) }}</em>
+                <span>新反馈</span>
+              </div>
+              <time>{{ formatFeedbackTime(selectedFeedback.created_at) }}</time>
+            </header>
+            <section>
+              <h2>反馈内容</h2>
+              <p>{{ selectedFeedback.message }}</p>
+            </section>
+            <dl>
+              <div>
+                <dt>提交工号</dt>
+                <dd>{{ selectedFeedback.user_id || "—" }}</dd>
+              </div>
+              <div>
+                <dt>界面语言</dt>
+                <dd>{{ selectedFeedback.locale || "—" }}</dd>
+              </div>
+              <div>
+                <dt>联系方式</dt>
+                <dd>{{ selectedFeedback.contact || "未填写" }}</dd>
+              </div>
+              <div>
+                <dt>反馈 ID</dt>
+                <dd>{{ selectedFeedback.id }}</dd>
+              </div>
+            </dl>
+          </article>
+          <article v-else class="admin-feedback-detail admin-feedback-detail-empty">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-for="path in iconPath('message')" :key="path" :d="path" />
+            </svg>
+            <strong>选择一条反馈查看详情</strong>
+            <p>反馈正文、工号、语言和联系方式会显示在这里。</p>
+          </article>
         </div>
       </section>
 

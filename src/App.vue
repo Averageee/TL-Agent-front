@@ -8,6 +8,9 @@ import {
   fetchSkills,
   fetchMySkills,
   saveMySkills,
+  fetchUserPreferences,
+  saveUserPreferences,
+  submitUserFeedback,
   fetchModels,
   listJobs,
   createJob,
@@ -21,52 +24,96 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
 import { seedExperts, seedKnowledgeBases } from "./catalogSeeds";
+import { SUPPORTED_LOCALES, translate } from "./i18n";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 
-const sections = [
-  { key: "home", label: "新建任务", icon: "checkSquare" },
-  { key: "experts", label: "专家", icon: "expert" },
-  { key: "skills", label: "技能", icon: "skills" },
-  { key: "automation", label: "自动化", icon: "automation" }
-];
+const storedLocale = localStorage.getItem("hermes_locale");
+const currentLocale = ref(SUPPORTED_LOCALES.some((item) => item.code === storedLocale) ? storedLocale : "zh-CN");
+const t = (key, params) => translate(currentLocale.value, key, params);
+const currentLocaleLabel = computed(
+  () => SUPPORTED_LOCALES.find((item) => item.code === currentLocale.value)?.nativeLabel || "简体中文"
+);
+
+const sections = computed(() => [
+  { key: "home", label: t("newTask"), icon: "checkSquare" },
+  { key: "experts", label: t("experts"), icon: "expert" },
+  { key: "skills", label: t("skills"), icon: "skills" },
+  { key: "automation", label: t("automation"), icon: "automation" }
+]);
 
 const scenarios = [
   {
     title: "运行日报",
     description: "生成污水厂日报",
+    titleEn: "Operating report",
+    descriptionEn: "Generate a daily plant report",
     tone: "cyan",
     icon: "book",
-    template: "汇总今日进出水指标、设备运行、药剂投加、污泥处置和异常事项，生成污水厂运行日报。"
+    template: "汇总今日进出水指标、设备运行、药剂投加、污泥处置和异常事项，生成污水厂运行日报。",
+    templateEn: "Summarize today's influent and effluent indicators, equipment operation, chemical dosing, sludge disposal, and exceptions into a daily wastewater plant report."
   },
   {
     title: "化验分析",
     description: "识别水质异常",
+    titleEn: "Lab analysis",
+    descriptionEn: "Identify water-quality anomalies",
     tone: "amber",
     icon: "chart",
-    template: "分析本周 COD、氨氮、总氮、总磷、SS 和 pH 数据，找出异常波动并给出处置建议。"
+    template: "分析本周 COD、氨氮、总氮、总磷、SS 和 pH 数据，找出异常波动并给出处置建议。",
+    templateEn: "Analyze this week's COD, ammonia nitrogen, total nitrogen, total phosphorus, SS, and pH data, identify anomalies, and recommend actions."
   },
   {
     title: "设备巡检",
     description: "整理维保计划",
+    titleEn: "Equipment inspection",
+    descriptionEn: "Prepare a maintenance plan",
     tone: "blue",
     icon: "file",
-    template: "整理提升泵、鼓风机、脱泥机、加药系统和在线仪表巡检记录，输出维保计划和风险清单。"
+    template: "整理提升泵、鼓风机、脱泥机、加药系统和在线仪表巡检记录，输出维保计划和风险清单。",
+    templateEn: "Review inspection records for lift pumps, blowers, dewatering machines, dosing systems, and online instruments, then produce a maintenance plan and risk list."
   },
   {
     title: "合规自查",
     description: "排污许可检查",
+    titleEn: "Compliance review",
+    descriptionEn: "Check discharge-permit compliance",
     tone: "rose",
     icon: "checklist",
-    template: "根据排污许可证、自行监测和在线监测要求，生成本月环保合规自查清单。"
+    template: "根据排污许可证、自行监测和在线监测要求，生成本月环保合规自查清单。",
+    templateEn: "Create this month's environmental compliance checklist based on discharge permits, self-monitoring, and online-monitoring requirements."
   },
   {
     title: "污泥台账",
     description: "核对处置联单",
+    titleEn: "Sludge ledger",
+    descriptionEn: "Reconcile disposal manifests",
     tone: "green",
     icon: "clipboard",
-    template: "核对本月污泥产量、含水率、药耗、转运联单和处置去向，生成污泥处置台账摘要。"
+    template: "核对本月污泥产量、含水率、药耗、转运联单和处置去向，生成污泥处置台账摘要。",
+    templateEn: "Reconcile this month's sludge output, moisture content, chemical use, transfer manifests, and disposal destinations, then summarize the sludge ledger."
   }
 ];
+
+function localizedField(item, field) {
+  if (currentLocale.value === "en-US") return item[`${field}En`] || item[field];
+  return item[field];
+}
+
+const categoryTranslationKeys = {
+  "全部": "all",
+  "污水运营": "categoryOperations",
+  "污水管网": "categoryNetwork",
+  "水质化验": "categoryLaboratory",
+  "设备维保": "categoryMaintenance",
+  "环保合规": "categoryCompliance",
+  "综合办公": "categoryOffice",
+  "数据分析": "categoryAnalytics",
+  "系统/内置": "categoryBuiltIn"
+};
+
+function localizedCategory(category) {
+  return categoryTranslationKeys[category] ? t(categoryTranslationKeys[category]) : category;
+}
 
 const initialTasks = [
   {
@@ -101,15 +148,15 @@ const initialTasks = [
   }
 ];
 
-const taskFilterOptions = [
-  { key: "all", label: "全部任务" },
-  { key: "processing", label: "进行中" },
-  { key: "done", label: "已完成" },
-  { key: "paused", label: "已暂停" },
-  { key: "recent", label: "今日任务" },
-  { key: "yesterday", label: "昨天" },
-  { key: "earlier", label: "更早" }
-];
+const taskFilterOptions = computed(() => [
+  { key: "all", label: t("allTasks") },
+  { key: "processing", label: t("processing") },
+  { key: "done", label: t("completed") },
+  { key: "paused", label: t("paused") },
+  { key: "recent", label: t("todayTasks") },
+  { key: "yesterday", label: t("yesterday") },
+  { key: "earlier", label: t("earlier") }
+]);
 
 const taskConversations = {
   "污水厂运行日报": {
@@ -409,7 +456,7 @@ function onGlobalClick() {
 function doLogin() {
   const uid = loginInput.value.uid.trim();
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(uid)) {
-    loginError.value = "工号格式不对:仅限字母、数字、下划线、连字符(1-64 位)";
+    loginError.value = t("invalidEmployeeId");
     return;
   }
   const name = loginInput.value.name.trim() || uid;
@@ -420,6 +467,7 @@ function doLogin() {
   loadUserTasks(); // 加载该工号自己的任务列表
   loadJobs(); // 加载该工号自己的定时任务
   refreshMySkills(); // 加载该工号已安装的技能
+  refreshUserPreferences(); // 加载该工号的界面语言
   loginError.value = "";
 }
 
@@ -442,6 +490,8 @@ async function doLogout() {
   mySkillNames.value = []; // 清已安装技能,避免跨工号串
   selectedSkillNames.value = []; // 清聊天已选技能
   accountMenuOpen.value = false;
+  languageDialogOpen.value = false;
+  supportDialogOpen.value = false;
 }
 
 onMounted(() => {
@@ -564,75 +614,111 @@ const automationTemplates = [
   {
     title: "每日运行日报",
     description: "每天汇总污水厂运行数据、设备状态和异常事项。",
+    titleEn: "Daily operating report",
+    descriptionEn: "Summarize plant data, equipment status, and exceptions each day.",
     icon: "newspaper",
     prompt:
-      "每天 09:00 汇总昨日污水厂进出水指标、工艺参数、设备运行、药剂投加、污泥处置和异常事项，生成运行日报。"
+      "每天 09:00 汇总昨日污水厂进出水指标、工艺参数、设备运行、药剂投加、污泥处置和异常事项，生成运行日报。",
+    promptEn: "At 09:00 every day, summarize yesterday's influent and effluent indicators, process parameters, equipment operation, chemical dosing, sludge disposal, and exceptions into an operating report."
   },
   {
     title: "在线监测复核",
     description: "每日复核 COD、氨氮、总氮、总磷在线监测异常。",
+    titleEn: "Online monitoring review",
+    descriptionEn: "Review COD, ammonia, TN, and TP monitoring anomalies each day.",
     icon: "chart",
-    prompt: "每天 08:30 检查在线监测平台 COD、氨氮、总氮、总磷、流量和 pH 数据，识别异常波动并生成复核清单。"
+    prompt: "每天 08:30 检查在线监测平台 COD、氨氮、总氮、总磷、流量和 pH 数据，识别异常波动并生成复核清单。",
+    promptEn: "At 08:30 every day, review online COD, ammonia, TN, TP, flow, and pH data, identify anomalies, and create a verification checklist."
   },
   {
     title: "每周污泥台账",
     description: "每周核对污泥产量、含水率、联单和处置去向。",
+    titleEn: "Weekly sludge ledger",
+    descriptionEn: "Reconcile sludge output, moisture, manifests, and destinations weekly.",
     icon: "clipboard",
-    prompt: "每周五汇总污泥产量、含水率、药耗、转运联单和处置去向，标记缺失联单和异常单耗。"
+    prompt: "每周五汇总污泥产量、含水率、药耗、转运联单和处置去向，标记缺失联单和异常单耗。",
+    promptEn: "Every Friday, summarize sludge output, moisture content, chemical use, transfer manifests, and disposal destinations, highlighting missing manifests and abnormal consumption."
   },
   {
     title: "每周设备巡检复盘",
     description: "复盘鼓风机、提升泵、脱泥机和在线仪表巡检记录。",
+    titleEn: "Weekly inspection review",
+    descriptionEn: "Review inspection records for major equipment each week.",
     icon: "clipboard",
-    prompt: "每周五汇总设备巡检、维修工单、备件更换和报警记录，输出设备维保复盘和下周点检重点。"
+    prompt: "每周五汇总设备巡检、维修工单、备件更换和报警记录，输出设备维保复盘和下周点检重点。",
+    promptEn: "Every Friday, summarize inspections, maintenance orders, spare-part replacements, and alarms, then identify next week's inspection priorities."
   },
   {
     title: "月度合规自查",
     description: "每月核对排污许可、自行监测和环保台账要求。",
+    titleEn: "Monthly compliance review",
+    descriptionEn: "Review permit, monitoring, and environmental ledger requirements monthly.",
     icon: "checklist",
-    prompt: "每月 25 日根据排污许可证、自行监测、在线监测比对和环保检查要求，生成合规自查清单。"
+    prompt: "每月 25 日根据排污许可证、自行监测、在线监测比对和环保检查要求，生成合规自查清单。",
+    promptEn: "On the 25th of each month, create a compliance checklist covering discharge permits, self-monitoring, online-monitoring comparison, and environmental inspections."
   },
   {
     title: "暴雨前泵站巡检",
     description: "降雨预警前提醒检查泵站液位、格栅和备用泵。",
+    titleEn: "Pre-storm pump-station inspection",
+    descriptionEn: "Check levels, screens, and standby pumps before heavy rain.",
     icon: "alarm",
-    prompt: "收到暴雨预警时提醒班组检查泵站液位、格栅堵塞、备用泵状态和应急发电设备，并生成巡检清单。"
+    prompt: "收到暴雨预警时提醒班组检查泵站液位、格栅堵塞、备用泵状态和应急发电设备，并生成巡检清单。",
+    promptEn: "When a heavy-rain warning arrives, remind the team to inspect pump-station levels, screen blockage, standby pumps, and emergency generators, then create a checklist."
   },
   {
     title: "药剂库存提醒",
     description: "跟踪 PAC、PAM、碳源库存和单耗变化。",
+    titleEn: "Chemical inventory reminder",
+    descriptionEn: "Track PAC, PAM, carbon-source inventory, and consumption.",
     icon: "alarm",
-    prompt: "每天检查 PAC、PAM、碳源库存和近 7 天单耗，低于安全库存时提醒采购和运营负责人。"
+    prompt: "每天检查 PAC、PAM、碳源库存和近 7 天单耗，低于安全库存时提醒采购和运营负责人。",
+    promptEn: "Check PAC, PAM, and carbon-source inventory plus seven-day consumption each day, and alert procurement and operations when stock is below the safety level."
   },
   {
     title: "除臭系统巡检",
     description: "定期检查除臭设备、硫化氢监测和投诉记录。",
+    titleEn: "Odor-control inspection",
+    descriptionEn: "Review odor-control equipment, H2S monitoring, and complaints.",
     icon: "hospital",
-    prompt: "每周一提醒检查除臭设备运行、药剂更换、硫化氢监测和厂界投诉记录，输出治理建议。"
+    prompt: "每周一提醒检查除臭设备运行、药剂更换、硫化氢监测和厂界投诉记录，输出治理建议。",
+    promptEn: "Every Monday, review odor-control operation, chemical replacement, H2S monitoring, and boundary complaints, then recommend actions."
   },
   {
     title: "提标改造周报",
     description: "每周汇总提标改造施工、调试、验收和风险事项。",
+    titleEn: "Upgrade project weekly report",
+    descriptionEn: "Summarize construction, commissioning, acceptance, and risks weekly.",
     icon: "calendar",
-    prompt: "每周五汇总提标改造项目施工进展、设备到货、调试数据、验收资料和待协调事项，生成项目周报。"
+    prompt: "每周五汇总提标改造项目施工进展、设备到货、调试数据、验收资料和待协调事项，生成项目周报。",
+    promptEn: "Every Friday, summarize upgrade-project progress, equipment delivery, commissioning data, acceptance materials, and coordination items into a weekly report."
   },
   {
     title: "化验复测提醒",
     description: "对异常化验数据自动生成复测和留样提醒。",
+    titleEn: "Lab retest reminder",
+    descriptionEn: "Create retest and sample-retention reminders for abnormal results.",
     icon: "message",
-    prompt: "当 COD、氨氮、总氮、总磷、SS 或 pH 数据超出内控范围时，提醒化验室复测并记录留样信息。"
+    prompt: "当 COD、氨氮、总氮、总磷、SS 或 pH 数据超出内控范围时，提醒化验室复测并记录留样信息。",
+    promptEn: "When COD, ammonia, TN, TP, SS, or pH exceeds internal limits, remind the laboratory to retest and record retained-sample information."
   },
   {
     title: "班组交接提醒",
     description: "交接班前整理未闭环报警、维修工单和运行注意事项。",
+    titleEn: "Shift handover reminder",
+    descriptionEn: "Collect open alarms, maintenance orders, and operating notes before handover.",
     icon: "checklist",
-    prompt: "每天交接班前汇总未闭环报警、设备维修工单、药剂库存、化验复测和重点关注事项。"
+    prompt: "每天交接班前汇总未闭环报警、设备维修工单、药剂库存、化验复测和重点关注事项。",
+    promptEn: "Before each daily shift handover, summarize open alarms, maintenance orders, chemical inventory, lab retests, and priority items."
   },
   {
     title: "环保报送提醒",
     description: "提醒整理月度环保报送材料和整改闭环证明。",
+    titleEn: "Environmental reporting reminder",
+    descriptionEn: "Prepare monthly environmental submissions and corrective-action evidence.",
     icon: "file",
-    prompt: "每月提醒整理环保报送材料、在线监测比对、自行监测报告、整改闭环证明和排污许可执行记录。"
+    prompt: "每月提醒整理环保报送材料、在线监测比对、自行监测报告、整改闭环证明和排污许可执行记录。",
+    promptEn: "Each month, prepare environmental submissions, online-monitoring comparisons, self-monitoring reports, corrective-action evidence, and discharge-permit implementation records."
   }
 ];
 
@@ -698,6 +784,104 @@ const currentUserId = ref(localStorage.getItem("hermes_uid") || "");
 const currentUserName = ref(localStorage.getItem("hermes_uname") || "");
 const loginInput = ref({ uid: "", name: "" });
 const loginError = ref("");
+const languageDialogOpen = ref(false);
+const preferenceMessage = ref("");
+const supportDialogOpen = ref(false);
+const supportView = ref("menu");
+const supportEmail = "tsingluo@163.com";
+const feedbackForm = ref({ category: "suggestion", message: "", contact: "" });
+const feedbackSubmitting = ref(false);
+const feedbackError = ref("");
+const feedbackSuccess = ref(false);
+const mailtoUrl = computed(() => {
+  const subject = currentLocale.value === "en-US" ? "TL-Agent support" : "TL-Agent 使用咨询";
+  return `mailto:${supportEmail}?subject=${encodeURIComponent(subject)}`;
+});
+
+watch(
+  currentLocale,
+  (locale) => {
+    localStorage.setItem("hermes_locale", locale);
+    document.documentElement.lang = locale;
+  },
+  { immediate: true }
+);
+
+async function refreshUserPreferences() {
+  if (!currentUserId.value) return;
+  try {
+    const preferences = await fetchUserPreferences(currentUserId.value);
+    if (SUPPORTED_LOCALES.some((item) => item.code === preferences.locale)) {
+      currentLocale.value = preferences.locale;
+    }
+  } catch {
+    // 服务端暂不可用时保留本机语言，不阻塞登录。
+  }
+}
+
+function openLanguageDialog() {
+  preferenceMessage.value = "";
+  accountMenuOpen.value = false;
+  languageDialogOpen.value = true;
+}
+
+async function chooseLocale(locale) {
+  if (!SUPPORTED_LOCALES.some((item) => item.code === locale)) return;
+  currentLocale.value = locale;
+  preferenceMessage.value = "";
+  if (!currentUserId.value) return;
+  try {
+    await saveUserPreferences(currentUserId.value, { locale });
+    preferenceMessage.value = t("languageSaved");
+  } catch {
+    preferenceMessage.value = t("preferenceSaveFailed");
+  }
+}
+
+async function copyAccountId() {
+  if (!currentUserId.value) return;
+  try {
+    await navigator.clipboard.writeText(currentUserId.value);
+    preferenceMessage.value = t("copied");
+  } catch {
+    preferenceMessage.value = currentUserId.value;
+  }
+}
+
+function openSupportDialog(view = "menu") {
+  accountMenuOpen.value = false;
+  supportView.value = view;
+  feedbackError.value = "";
+  feedbackSuccess.value = false;
+  supportDialogOpen.value = true;
+}
+
+function closeSupportDialog() {
+  supportDialogOpen.value = false;
+  supportView.value = "menu";
+}
+
+async function sendFeedback() {
+  const message = feedbackForm.value.message.trim();
+  if (!message || feedbackSubmitting.value || !currentUserId.value) return;
+  feedbackSubmitting.value = true;
+  feedbackError.value = "";
+  feedbackSuccess.value = false;
+  try {
+    await submitUserFeedback(currentUserId.value, {
+      category: feedbackForm.value.category,
+      message,
+      contact: feedbackForm.value.contact.trim(),
+      locale: currentLocale.value
+    });
+    feedbackForm.value = { category: "suggestion", message: "", contact: "" };
+    feedbackSuccess.value = true;
+  } catch {
+    feedbackError.value = t("feedbackSubmitFailed");
+  } finally {
+    feedbackSubmitting.value = false;
+  }
+}
 
 // 任务列表按工号隔离,持久化到【服务端】(换设备也能看到自己的历史)。
 // 收尾历史里残留的"进行中"状态(流早已结束,避免一直显示"正在执行")。
@@ -760,6 +944,7 @@ try {
 if (currentUserId.value) {
   loadUserTasks();
   refreshMySkills();
+  refreshUserPreferences();
 }
 // 任务台追问输入框
 const followupPrompt = ref("");
@@ -810,7 +995,7 @@ const expertForm = ref({
 });
 
 const activeTaskFilterLabel = computed(() => {
-  return taskFilterOptions.find((option) => option.key === activeTaskFilter.value)?.label || "全部任务";
+  return taskFilterOptions.value.find((option) => option.key === activeTaskFilter.value)?.label || t("allTasks");
 });
 
 function matchesTaskFilter(task) {
@@ -1372,9 +1557,9 @@ function clearTeam() {
 
 function openAutomationForm(template = automationTemplates[0]) {
   automationForm.value = {
-    name: template.title,
+    name: localizedField(template, "title"),
     workspace: "",
-    prompt: template.prompt,
+    prompt: localizedField(template, "prompt"),
     frequency: "每天",
     time: template.title === "在线监测复核" ? "08:30" : "09:00",
     days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
@@ -1421,12 +1606,40 @@ function parseAutomationDateRange(text) {
 
 // 把前端"频率 + 时间 + 周几/间隔"转成后端 schedule 字符串
 const WEEKDAY_CRON = { 周日: 0, 周一: 1, 周二: 2, 周三: 3, 周四: 4, 周五: 5, 周六: 6 };
+const MIN_AUTOMATION_INTERVAL_MINUTES = 30;
+const automationFrequencyOptions = computed(() => [
+  { value: "每天", label: t("daily") },
+  { value: "按间隔", label: t("byInterval") },
+  { value: "单次", label: t("once") }
+]);
+const automationDayOptions = computed(() => [
+  { value: "周一", label: t("monday") },
+  { value: "周二", label: t("tuesday") },
+  { value: "周三", label: t("wednesday") },
+  { value: "周四", label: t("thursday") },
+  { value: "周五", label: t("friday") },
+  { value: "周六", label: t("saturday") },
+  { value: "周日", label: t("sunday") }
+]);
+
+function normalizeAutomationInterval() {
+  const minimum = automationForm.value.intervalUnit === "分钟" ? MIN_AUTOMATION_INTERVAL_MINUTES : 1;
+  const value = parseInt(automationForm.value.intervalValue, 10);
+  if (!Number.isInteger(value) || value < minimum) {
+    automationForm.value.intervalValue = minimum;
+  }
+}
+
 function buildSchedule(f) {
   const [hh, mm] = String(f.time || "09:00").split(":");
   const H = String(parseInt(hh, 10) || 0);
   const M = String(parseInt(mm, 10) || 0);
   if (f.frequency === "按间隔") {
-    const n = Math.max(1, parseInt(f.intervalValue, 10) || 1);
+    const n = parseInt(f.intervalValue, 10);
+    const minimum = f.intervalUnit === "分钟" ? MIN_AUTOMATION_INTERVAL_MINUTES : 1;
+    if (!Number.isInteger(n) || n < minimum) {
+      throw new Error("自动化任务最短执行间隔为 30 分钟");
+    }
     return f.intervalUnit === "分钟" ? `every ${n}m` : `every ${n}h`;
   }
   if (f.frequency === "单次") {
@@ -1457,13 +1670,15 @@ async function submitAutomationForm() {
     return;
   }
   let activeRange = {};
+  let schedule = "";
   try {
     activeRange = parseAutomationDateRange(f.dateRange);
+    schedule = buildSchedule(f);
   } catch (e) {
     automationError.value = String((e && e.message) || e);
     return;
   }
-  const payload = { name: f.name.trim(), prompt: f.prompt, schedule: buildSchedule(f), ...activeRange };
+  const payload = { name: f.name.trim(), prompt: f.prompt, schedule, ...activeRange };
   if (f.frequency === "单次") payload.repeat = 1;
   try {
     await createJob(currentUserId.value, payload);
@@ -1777,18 +1992,18 @@ function iconPath(name) {
     <form class="login-card" @submit.prevent="doLogin">
       <img class="login-logo" :src="brandSettings.logoDataUrl || workbuddyMark" alt="" />
       <h1>{{ brandSettings.companyName || 'TL-Agent' }}</h1>
-      <p class="login-sub">请输入工号登录</p>
+      <p class="login-sub">{{ t("loginSubtitle") }}</p>
       <label class="login-field">
-        <span>工号</span>
-        <input v-model="loginInput.uid" type="text" placeholder="如 u1001" autocomplete="username" />
+        <span>{{ t("employeeId") }}</span>
+        <input v-model="loginInput.uid" type="text" :placeholder="t('employeeIdPlaceholder')" autocomplete="username" />
       </label>
       <label class="login-field">
-        <span>显示名（可选）</span>
-        <input v-model="loginInput.name" type="text" placeholder="如 张三" />
+        <span>{{ t("displayNameOptional") }}</span>
+        <input v-model="loginInput.name" type="text" :placeholder="t('displayNamePlaceholder')" />
       </label>
       <p v-if="loginError" class="login-error">{{ loginError }}</p>
-      <button class="login-button" type="submit">登 录</button>
-      <p class="login-hint">工号将作为你的独立工作空间标识，仅限字母 / 数字 / 下划线 / 连字符</p>
+      <button class="login-button" type="submit">{{ t("login") }}</button>
+      <p class="login-hint">{{ t("loginHint") }}</p>
     </form>
   </div>
 
@@ -1805,14 +2020,14 @@ function iconPath(name) {
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path v-for="path in iconPath('search')" :key="path" :d="path" />
           </svg>
-          <input v-model="taskSearch" type="search" placeholder="搜索任务" autocomplete="off" />
+          <input v-model="taskSearch" type="search" :placeholder="t('searchTasks')" autocomplete="off" />
         </label>
         <div class="task-filter">
           <button
             class="icon-button filter-button"
             :class="{ active: taskFilterOpen || activeTaskFilter !== 'all' }"
             type="button"
-            :aria-label="`筛选任务：${activeTaskFilterLabel}`"
+            :aria-label="t('filterTasks', { filter: activeTaskFilterLabel })"
             :aria-expanded="taskFilterOpen"
             @click="taskFilterOpen = !taskFilterOpen"
           >
@@ -1837,7 +2052,7 @@ function iconPath(name) {
         </div>
       </div>
 
-      <nav class="sidebar-nav" aria-label="主导航">
+      <nav class="sidebar-nav" :aria-label="t('mainNavigation')">
         <button
           v-for="section in sections"
           :key="section.key"
@@ -1853,8 +2068,8 @@ function iconPath(name) {
         </button>
       </nav>
 
-      <div v-if="filteredTasks.length" class="history-section" aria-label="历史任务">
-        <h2>任务</h2>
+      <div v-if="filteredTasks.length" class="history-section" :aria-label="t('taskHistory')">
+        <h2>{{ t("tasks") }}</h2>
         <div class="history-list">
           <div
             v-for="task in filteredTasks"
@@ -1883,7 +2098,7 @@ function iconPath(name) {
             <button
               class="history-more"
               type="button"
-              aria-label="更多操作"
+              :aria-label="t('moreActions')"
               @click.stop="toggleTaskMenu(task, $event)"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1893,17 +2108,17 @@ function iconPath(name) {
               </svg>
             </button>
             <div v-if="taskMenuFor === task" class="history-menu" @click.stop>
-              <button type="button" @click="startRename(task)">重命名</button>
-              <button type="button" @click="pinTask(task)">置顶</button>
-              <button type="button" class="danger" @click="deleteTask(task)">删除</button>
+              <button type="button" @click="startRename(task)">{{ t("rename") }}</button>
+              <button type="button" @click="pinTask(task)">{{ t("pin") }}</button>
+              <button type="button" class="danger" @click="deleteTask(task)">{{ t("delete") }}</button>
             </div>
           </div>
         </div>
       </div>
 
       <div v-else class="empty-state">
-        <span>暂无任务</span>
-        <p>点击上方按钮开始新任务</p>
+        <span>{{ t("noTasks") }}</span>
+        <p>{{ t("startTaskHint") }}</p>
       </div>
 
       <div class="account-control">
@@ -1911,7 +2126,7 @@ function iconPath(name) {
           <div class="account-menu-header">
             <img :src="workbuddyMark" alt="" />
             <span>{{ currentUserName || currentUserId }}</span>
-            <button class="account-copy" type="button" aria-label="复制账号">
+            <button class="account-copy" type="button" :aria-label="t('copyAccount')" @click="copyAccountId">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('copy')" :key="path" :d="path" />
               </svg>
@@ -1919,10 +2134,10 @@ function iconPath(name) {
           </div>
 
           <div class="account-menu-list">
-            <button class="account-menu-item" type="button" role="menuitem">
-              <span>语言</span>
+            <button class="account-menu-item" type="button" role="menuitem" @click="openLanguageDialog">
+              <span>{{ t("language") }}</span>
               <span class="account-menu-value">
-                中文
+                {{ currentLocaleLabel }}
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
                 </svg>
@@ -1930,27 +2145,27 @@ function iconPath(name) {
             </button>
 
             <div class="account-menu-item">
-              <span>深色主题</span>
-              <label class="switch" aria-label="深色主题开关">
+              <span>{{ t("darkTheme") }}</span>
+              <label class="switch" :aria-label="t('darkTheme')">
                 <input v-model="isDark" type="checkbox" />
                 <span></span>
               </label>
             </div>
 
-            <button class="account-menu-item" type="button" role="menuitem">
-              <span>帮助与反馈</span>
+            <button class="account-menu-item" type="button" role="menuitem" @click="openSupportDialog()">
+              <span>{{ t("helpFeedback") }}</span>
             </button>
           </div>
 
           <button class="account-logout" type="button" @click="doLogout">
-            退出登录
+            {{ t("logout") }}
           </button>
         </div>
 
         <button
           class="account-card"
           type="button"
-          aria-label="账号"
+          :aria-label="t('account')"
           :aria-expanded="accountMenuOpen"
           @click="accountMenuOpen = !accountMenuOpen"
         >
@@ -1967,17 +2182,17 @@ function iconPath(name) {
       <section v-show="activeSection === 'home'" class="screen home-screen active">
         <div class="home-hero">
           <img class="hero-mark" :src="workbuddyMark" alt="" />
-          <p class="hello">你好，nding</p>
-          <h2>开始描述你想要完成的任务</h2>
+          <p class="hello">{{ t("hello", { name: currentUserName || currentUserId }) }}</p>
+          <h2>{{ t("describeTask") }}</h2>
         </div>
 
-        <div class="scenario-grid" aria-label="推荐场景">
+        <div class="scenario-grid" :aria-label="t('recommendedScenarios')">
           <button
             v-for="scenario in scenarios"
             :key="scenario.title"
             class="scenario-card"
             type="button"
-            @click="useTemplate(scenario.template)"
+            @click="useTemplate(localizedField(scenario, 'template'))"
           >
             <span class="scenario-icon" :class="scenario.tone">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1985,21 +2200,21 @@ function iconPath(name) {
               </svg>
             </span>
             <span class="scenario-body">
-              <strong>{{ scenario.title }}</strong>
-              <span class="scenario-desc">{{ scenario.description }}</span>
+              <strong>{{ localizedField(scenario, "title") }}</strong>
+              <span class="scenario-desc">{{ localizedField(scenario, "description") }}</span>
             </span>
           </button>
         </div>
 
-        <section class="composer-panel" aria-label="任务输入">
+        <section class="composer-panel" :aria-label="t('taskInput')">
           <textarea
             id="promptInput"
             v-model="prompt"
             rows="3"
-            placeholder="输入消息，描述你的任务"
+            :placeholder="t('promptPlaceholder')"
             @keydown="onPromptKeydown"
           ></textarea>
-          <div v-if="selectedSkillObjects.length" class="composer-selected-skills" aria-label="已选择技能">
+          <div v-if="selectedSkillObjects.length" class="composer-selected-skills" :aria-label="t('selectedSkills')">
             <button
               v-for="skill in selectedSkillObjects"
               :key="skill.name"
@@ -2041,7 +2256,7 @@ function iconPath(name) {
                 </button>
 
                 <div v-if="modelSelectOpen" class="model-select-popover">
-                  <header class="model-select-header">可选模型</header>
+                  <header class="model-select-header">{{ t("availableModels") }}</header>
                   <div class="model-select-list">
                     <button
                       v-for="model in modelOptions"
@@ -2076,12 +2291,12 @@ function iconPath(name) {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('cap')" :key="path" :d="path" />
                 </svg>
-                <span>{{ selectedTeam ? `团队：${selectedTeam.name}` : (selectedExpert ? selectedExpert.role : "选择专家") }}</span>
+                <span>{{ selectedTeam ? t("teamPrefix", { name: selectedTeam.name }) : (selectedExpert ? selectedExpert.role : t("selectExpert")) }}</span>
                 <span
                   v-if="selectedExpert || selectedTeam"
                   class="expert-pick-clear"
                   role="button"
-                  aria-label="清除"
+                  :aria-label="t('clear')"
                   @click.stop="selectedTeam ? clearTeam() : clearExpert()"
                 >✕</span>
               </button>
@@ -2096,7 +2311,7 @@ function iconPath(name) {
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('skills')" :key="path" :d="path" />
                   </svg>
-                  <span>{{ selectedSkillNames.length ? `已选 ${selectedSkillNames.length} 个技能` : "选择技能" }}</span>
+                  <span>{{ selectedSkillNames.length ? t("selectedSkillCount", { count: selectedSkillNames.length }) : t("selectSkill") }}</span>
                   <svg class="skill-select-caret" viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('chevronDown')" :key="path" :d="path" />
                   </svg>
@@ -2106,7 +2321,7 @@ function iconPath(name) {
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('search')" :key="path" :d="path" />
                     </svg>
-                    <input v-model="skillSelectSearch" type="search" placeholder="搜索已安装技能" />
+                    <input v-model="skillSelectSearch" type="search" :placeholder="t('searchInstalledSkills')" />
                   </label>
                   <div class="skill-select-list">
                     <button
@@ -2125,7 +2340,7 @@ function iconPath(name) {
                       <span v-if="selectedSkillNames.includes(skill.name)" class="skill-select-tick">✓</span>
                     </button>
                     <p v-if="!skillSelectItems.length" class="skill-select-empty">
-                      还没有已安装技能,去技能市场安装
+                      {{ t("noInstalledSkillsShort") }}
                     </p>
                   </div>
                   <button
@@ -2136,7 +2351,7 @@ function iconPath(name) {
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('download')" :key="path" :d="path" />
                     </svg>
-                    管理技能
+                    {{ t("manageSkills") }}
                   </button>
                 </div>
               </div>
@@ -2150,7 +2365,7 @@ function iconPath(name) {
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('database')" :key="path" :d="path" />
                   </svg>
-                  <span>{{ selectedKnowledgeBase ? selectedKnowledgeBase.name : "知识库" }}</span>
+                  <span>{{ selectedKnowledgeBase ? selectedKnowledgeBase.name : t("knowledgeBase") }}</span>
                   <svg class="knowledge-select-caret" viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('chevronDown')" :key="path" :d="path" />
                   </svg>
@@ -2160,7 +2375,7 @@ function iconPath(name) {
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('search')" :key="path" :d="path" />
                     </svg>
-                    <input v-model="knowledgeSelectSearch" type="search" placeholder="搜索知识库" />
+                    <input v-model="knowledgeSelectSearch" type="search" :placeholder="t('searchKnowledgeBase')" />
                   </label>
                   <div class="knowledge-select-list">
                     <button
@@ -2174,17 +2389,17 @@ function iconPath(name) {
                       <span class="skill-logo" :class="knowledgeBase.color">{{ knowledgeBase.initials }}</span>
                       <span class="knowledge-select-meta">
                         <strong>{{ knowledgeBase.name }}</strong>
-                        <span>{{ knowledgeBase.category }} · {{ knowledgeBase.documentCount }} 份资料 · {{ knowledgeBase.owner }}</span>
+                        <span>{{ knowledgeBase.category }} · {{ t("sourceCount", { count: knowledgeBase.documentCount }) }} · {{ knowledgeBase.owner }}</span>
                         <em>{{ knowledgeBase.description }}</em>
                       </span>
                     </button>
-                    <p v-if="!knowledgeSelectItems.length" class="knowledge-select-empty">没有匹配的知识库</p>
+                    <p v-if="!knowledgeSelectItems.length" class="knowledge-select-empty">{{ t("noKnowledgeBase") }}</p>
                   </div>
                   <button class="knowledge-refresh-button" type="button" @click="refreshManagedCatalog">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('switch')" :key="path" :d="path" />
                     </svg>
-                    刷新后台知识库
+                    {{ t("refreshKnowledgeBase") }}
                   </button>
                 </div>
               </div>
@@ -2193,7 +2408,7 @@ function iconPath(name) {
                   class="icon-button workspace-toggle"
                   :class="{ active: workspacePanelOpen }"
                   type="button"
-                  aria-label="工作目录"
+                  :aria-label="t('workspace')"
                   :aria-expanded="workspacePanelOpen"
                   @click="workspacePanelOpen = !workspacePanelOpen; modelSelectOpen = false; skillSelectOpen = false; knowledgeSelectOpen = false"
                 >
@@ -2210,18 +2425,18 @@ function iconPath(name) {
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('switch')" :key="path" :d="path" />
                     </svg>
-                    切换
+                    {{ t("switch") }}
                   </button>
                 </div>
               </div>
-              <label class="icon-button file-button" aria-label="选择文件">
+              <label class="icon-button file-button" :aria-label="t('selectFile')">
                 <input type="file" multiple @change="onFilesChange" />
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('paperclip')" :key="path" :d="path" />
                 </svg>
               </label>
             </div>
-            <button class="send-button" type="button" aria-label="发送" @click="submitPrompt">
+            <button class="send-button" type="button" :aria-label="t('send')" @click="submitPrompt">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('send')" :key="path" :d="path" />
               </svg>
@@ -2233,12 +2448,12 @@ function iconPath(name) {
       <section v-show="activeSection === 'task'" class="screen task-screen active">
         <header class="workspace-header">
           <div>
-            <span class="eyebrow">任务执行台</span>
+            <span class="eyebrow">{{ t("taskConsole") }}</span>
             <h1>{{ activeTask }}</h1>
           </div>
           <div class="header-actions">
-            <button class="ghost-button" type="button">暂停</button>
-            <button class="solid-button" type="button">导出结果</button>
+            <button class="ghost-button" type="button">{{ t("pause") }}</button>
+            <button class="solid-button" type="button">{{ t("exportResult") }}</button>
           </div>
         </header>
 
@@ -2276,8 +2491,8 @@ function iconPath(name) {
                       <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
                     </svg>
                     <span>
-                      <strong>{{ turn.process.filter((s) => s.kind === 'step').length }}</strong> 个工具调用，
-                      <strong>{{ turn.process.length }}</strong> 条过程消息
+                      {{ t("toolCalls", { count: turn.process.filter((s) => s.kind === 'step').length }) }}，
+                      {{ t("processMessages", { count: turn.process.length }) }}
                     </span>
                   </button>
 
@@ -2299,9 +2514,9 @@ function iconPath(name) {
                   </div>
 
                   <div class="answer">
-                    <p v-if="turn.status === 'failed'" class="answer-intro">执行失败：{{ turn.error || "未知错误" }}</p>
+                    <p v-if="turn.status === 'failed'" class="answer-intro">{{ t("executionFailed", { error: turn.error || t("unknownError") }) }}</p>
                     <div v-else-if="turn.answer" class="answer-md" v-html="renderMarkdown(turn.answer)"></div>
-                    <p v-else class="answer-intro">正在执行，请稍候…</p>
+                    <p v-else class="answer-intro">{{ t("executingWait") }}</p>
                   </div>
                 </article>
               </template>
@@ -2329,8 +2544,8 @@ function iconPath(name) {
                     <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
                   </svg>
                   <span>
-                    <strong>{{ activeConversation.tools }}</strong> 个工具调用，
-                    <strong>{{ activeConversation.messages }}</strong> 条过程消息
+                    {{ t("toolCalls", { count: activeConversation.tools }) }}，
+                    {{ t("processMessages", { count: activeConversation.messages }) }}
                   </span>
                 </button>
 
@@ -2370,10 +2585,10 @@ function iconPath(name) {
             v-model="followupPrompt"
             class="followup-input"
             rows="1"
-            placeholder="继续追问…（Ctrl+Enter 发送）"
+            :placeholder="t('followupPlaceholder')"
             @keydown="onFollowupKeydown"
           ></textarea>
-          <button class="send-button followup-send" type="button" aria-label="发送" @click="sendFollowup">
+          <button class="send-button followup-send" type="button" :aria-label="t('send')" @click="sendFollowup">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path v-for="path in iconPath('send')" :key="path" :d="path" />
             </svg>
@@ -2385,12 +2600,12 @@ function iconPath(name) {
         <div class="experts-layout">
           <section class="experts-main">
             <div class="experts-topbar">
-              <nav class="experts-mode-tabs" aria-label="能力类型">
+              <nav class="experts-mode-tabs" :aria-label="t('capabilityType')">
                 <button class="active" type="button">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('expert')" :key="path" :d="path" />
                   </svg>
-                  专家
+                  {{ t("experts") }}
                 </button>
               </nav>
 
@@ -2402,10 +2617,10 @@ function iconPath(name) {
                   <input
                     v-model="expertSearch"
                     type="search"
-                    :placeholder="activeExpertView === 'teams' ? '搜索专家团名称或描述' : '搜索专家职称或描述'"
+                    :placeholder="activeExpertView === 'teams' ? t('searchTeam') : t('searchExpert')"
                   />
                 </label>
-                <span class="catalog-readonly-badge">后台发布</span>
+                <span class="catalog-readonly-badge">{{ t("publishedByAdmin") }}</span>
               </div>
             </div>
 
@@ -2417,21 +2632,21 @@ function iconPath(name) {
                     :class="{ active: activeExpertView === 'experts' }"
                     @click="activeExpertView = 'experts'"
                   >
-                    专家
+                    {{ t("experts") }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: activeExpertView === 'teams' }"
                     @click="activeExpertView = 'teams'"
                   >
-                    专家团
+                    {{ t("expertTeams") }}
                   </button>
                 </h1>
               </div>
             </header>
 
             <div class="expert-filter-row">
-              <nav class="expert-tabs" aria-label="专家分类">
+              <nav class="expert-tabs" :aria-label="t('expertCategory')">
                 <button
                   v-for="category in expertCategories"
                   :key="category.key"
@@ -2439,13 +2654,13 @@ function iconPath(name) {
                   :class="{ active: activeExpertCategory === category.key }"
                   @click="activeExpertCategory = category.key"
                 >
-                  {{ category.key }}
+                  {{ localizedCategory(category.key) }}
                   <span v-if="category.count">({{ category.count }})</span>
                 </button>
               </nav>
-              <div class="expert-sort-tabs" aria-label="专家排序">
-                <button class="active" type="button">最热</button>
-                <button type="button">最新</button>
+              <div class="expert-sort-tabs" :aria-label="t('expertSort')">
+                <button class="active" type="button">{{ t("hottest") }}</button>
+                <button type="button">{{ t("latest") }}</button>
               </div>
             </div>
 
@@ -2466,11 +2681,11 @@ function iconPath(name) {
                     type="button"
                     @click="summonExpert(expert)"
                   >
-                    {{ selectedExpert && selectedExpert.name === expert.name ? "已召唤" : "召唤" }}
+                    {{ selectedExpert && selectedExpert.name === expert.name ? t("summoned") : t("summon") }}
                   </button>
                 </header>
                 <p>{{ expert.description }}</p>
-                <div class="expert-tag-row" aria-label="专家标签">
+                <div class="expert-tag-row" :aria-label="t('expertTags')">
                   <span v-for="tag in expert.tags ?? [expert.category, expert.role]" :key="tag">{{ tag }}</span>
                 </div>
               </article>
@@ -2492,18 +2707,18 @@ function iconPath(name) {
                     type="button"
                     @click="summonTeam(team)"
                   >
-                    {{ selectedTeam && selectedTeam.name === team.name ? "已召唤" : "召唤" }}
+                    {{ selectedTeam && selectedTeam.name === team.name ? t("summoned") : t("summon") }}
                   </button>
                 </header>
                 <p>{{ team.description }}</p>
-                <div class="expert-member-line">成员：{{ team.members.join("、") }}</div>
-                <div class="expert-tag-row" aria-label="专家团标签">
+                <div class="expert-member-line">{{ t("members", { members: team.members.join(currentLocale === 'en-US' ? ', ' : '、') }) }}</div>
+                <div class="expert-tag-row" :aria-label="t('teamTags')">
                   <span v-for="tag in team.tags" :key="tag">{{ tag }}</span>
                 </div>
               </article>
             </div>
             <div v-else class="expert-empty">
-              <p>{{ activeExpertView === "teams" ? "没有匹配的专家团，换个关键词或分类试试。" : "没有匹配的专家，换个关键词试试。" }}</p>
+              <p>{{ activeExpertView === "teams" ? t("noTeamMatch") : t("noExpertMatch") }}</p>
             </div>
           </section>
 
@@ -2513,8 +2728,8 @@ function iconPath(name) {
                 <path v-for="path in iconPath('trophy')" :key="path" :d="path" />
               </svg>
               <div>
-                <h2>专家排行榜</h2>
-                <p>基于专家使用频率与好评率排名</p>
+                <h2>{{ t("expertRanking") }}</h2>
+                <p>{{ t("expertRankingDesc") }}</p>
               </div>
             </div>
 
@@ -2540,8 +2755,8 @@ function iconPath(name) {
       <section v-show="activeSection === 'skills'" class="screen skill-screen active">
         <header class="skill-page-header">
           <div>
-            <h1>技能</h1>
-            <p>赋予 {{ brandSettings.companyName }} 更强大的能力</p>
+            <h1>{{ t("skills") }}</h1>
+            <p>{{ t("skillsSubtitle", { company: brandSettings.companyName }) }}</p>
           </div>
 
           <div class="skill-header-actions">
@@ -2549,14 +2764,14 @@ function iconPath(name) {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('search')" :key="path" :d="path" />
               </svg>
-              <input v-model="skillSearch" type="search" placeholder="搜索技能" />
+              <input v-model="skillSearch" type="search" :placeholder="t('searchSkills')" />
             </label>
           </div>
         </header>
 
-        <section class="skill-installed-block" aria-label="已安装技能">
+        <section class="skill-installed-block" :aria-label="t('installed')">
           <div class="skill-section-title">
-            <h2>已安装 <span>{{ installedCount }}</span></h2>
+            <h2>{{ t("installed") }} <span>{{ installedCount }}</span></h2>
           </div>
 
           <div v-if="installedSkills.length" class="installed-skill-grid">
@@ -2574,12 +2789,12 @@ function iconPath(name) {
                 <p>{{ skill.description }}</p>
               </div>
               <button class="skill-uninstall-btn" type="button" @click="toggleInstallSkill(skill.name)">
-                移除
+                {{ t("remove") }}
               </button>
             </article>
           </div>
           <p v-else class="skill-empty-hint">
-            还没有安装技能。在下方「技能市场」挑选并安装，安装后即可在聊天框「选择技能」里随时调用。
+            {{ t("noInstalledSkills") }}
           </p>
 
           <button
@@ -2588,17 +2803,17 @@ function iconPath(name) {
             type="button"
             @click="showAllInstalled = !showAllInstalled"
           >
-            {{ showAllInstalled ? "收起" : "显示更多" }}
+            {{ showAllInstalled ? t("collapse") : t("showMore") }}
           </button>
         </section>
 
-        <section class="skill-market-block" aria-label="技能市场">
+        <section class="skill-market-block" :aria-label="t('skillMarket')">
           <div class="skill-section-title">
-            <h2>技能市场 <span>{{ allSkills.length }}</span></h2>
+            <h2>{{ t("skillMarket") }} <span>{{ allSkills.length }}</span></h2>
           </div>
 
           <div class="skill-filter-panel">
-            <div class="skill-category-row" aria-label="技能分类">
+            <div class="skill-category-row" :aria-label="t('skillCategories')">
               <button
                 v-for="category in skillMarketCategories"
                 :key="category"
@@ -2606,7 +2821,7 @@ function iconPath(name) {
                 :class="{ active: activeSkillCategory === category }"
                 @click="activeSkillCategory = category"
               >
-                {{ category }}
+                {{ localizedCategory(category) }}
               </button>
             </div>
           </div>
@@ -2617,7 +2832,7 @@ function iconPath(name) {
               <div>
                 <h3>{{ skill.name }}</h3>
                 <p>{{ skill.description }}</p>
-                <span class="skill-cat-tag">{{ skillDisplayCat(skill) }}</span>
+                <span class="skill-cat-tag">{{ localizedCategory(skillDisplayCat(skill)) }}</span>
               </div>
               <button
                 class="skill-install-btn"
@@ -2625,10 +2840,10 @@ function iconPath(name) {
                 :class="{ installed: isSkillInstalled(skill.name) }"
                 @click="toggleInstallSkill(skill.name)"
               >
-                {{ isSkillInstalled(skill.name) ? "已安装" : "安装" }}
+                {{ isSkillInstalled(skill.name) ? t("installed") : t("install") }}
               </button>
             </article>
-            <p v-if="!currentSkillItems.length" class="skill-empty-hint">没有匹配的技能</p>
+            <p v-if="!currentSkillItems.length" class="skill-empty-hint">{{ t("noSkillMatch") }}</p>
           </div>
         </section>
       </section>
@@ -2637,15 +2852,15 @@ function iconPath(name) {
         <header class="workspace-header">
           <div>
             <span class="eyebrow">Connectors</span>
-            <h1>插件</h1>
+            <h1>{{ t("plugins") }}</h1>
           </div>
-          <button class="solid-button" type="button">添加插件</button>
+          <button class="solid-button" type="button">{{ t("addPlugin") }}</button>
         </header>
         <div class="integration-grid">
           <article v-for="[name, description, connected] in integrations" :key="name" class="integration-card">
             <strong>{{ name }}</strong>
             <p>{{ description }}</p>
-            <span :class="{ connected }">{{ connected ? "已连接" : "未连接" }}</span>
+            <span :class="{ connected }">{{ connected ? t("connected") : t("disconnected") }}</span>
           </article>
         </div>
       </section>
@@ -2653,19 +2868,19 @@ function iconPath(name) {
       <section v-show="activeSection === 'automation'" class="screen automation-screen active">
         <header class="automation-header">
           <div>
-            <h1>自动化</h1>
-            <p>管理自动化任务并查看近期运行记录。</p>
+            <h1>{{ t("automation") }}</h1>
+            <p>{{ t("automationSubtitle") }}</p>
           </div>
           <button class="automation-add-button" type="button" @click="openAutomationForm()">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path v-for="path in iconPath('plus')" :key="path" :d="path" />
             </svg>
-            添加
+            {{ t("add") }}
           </button>
         </header>
 
-        <section v-if="jobs.length" class="automation-jobs-section" aria-label="我的定时任务">
-          <h2>我的定时任务</h2>
+        <section v-if="jobs.length" class="automation-jobs-section" :aria-label="t('myScheduledTasks')">
+          <h2>{{ t("myScheduledTasks") }}</h2>
           <div class="automation-jobs-list">
             <div
               v-for="job in jobs"
@@ -2676,22 +2891,22 @@ function iconPath(name) {
               <div class="automation-job-main">
                 <strong>{{ job.name }}</strong>
                 <span class="automation-job-sched">{{ job.schedule_display || job.schedule }}</span>
-                <em v-if="jobIsPaused(job)" class="automation-job-paused">已暂停</em>
+                <em v-if="jobIsPaused(job)" class="automation-job-paused">{{ t("paused") }}</em>
               </div>
               <div class="automation-job-actions">
-                <button type="button" @click="openJobOutput(job)">查看记录</button>
+                <button type="button" @click="openJobOutput(job)">{{ t("viewRecords") }}</button>
                 <button type="button" :disabled="jobRunningId === job.id" @click="triggerJob(job)">
-                  {{ jobRunningId === job.id ? "执行中…" : "立即运行" }}
+                  {{ jobRunningId === job.id ? t("running") : t("runNow") }}
                 </button>
-                <button type="button" @click="toggleJobPaused(job)">{{ jobIsPaused(job) ? "恢复" : "暂停" }}</button>
-                <button type="button" class="danger" @click="removeJob(job)">删除</button>
+                <button type="button" @click="toggleJobPaused(job)">{{ jobIsPaused(job) ? t("resume") : t("pause") }}</button>
+                <button type="button" class="danger" @click="removeJob(job)">{{ t("delete") }}</button>
               </div>
             </div>
           </div>
         </section>
 
-        <section class="automation-template-section" aria-label="自动化模板">
-          <h2>从模板入手</h2>
+        <section class="automation-template-section" :aria-label="t('automation')">
+          <h2>{{ t("startFromTemplate") }}</h2>
           <div class="automation-template-grid">
             <button
               v-for="template in automationTemplates"
@@ -2706,8 +2921,8 @@ function iconPath(name) {
                 </svg>
               </span>
               <span>
-                <strong>{{ template.title }}</strong>
-                <em>{{ template.description }}</em>
+                <strong>{{ localizedField(template, "title") }}</strong>
+                <em>{{ localizedField(template, "description") }}</em>
               </span>
             </button>
           </div>
@@ -2725,16 +2940,16 @@ function iconPath(name) {
               </svg>
             </span>
             <div>
-              <h2 id="mcpTitle">MCP 服务管理</h2>
-              <p>安装 MCP 服务，为 AI 扩展更多工具能力</p>
+              <h2 id="mcpTitle">{{ t("mcpManagement") }}</h2>
+              <p>{{ t("mcpDescription") }}</p>
             </div>
             <button v-if="mcpMode === 'list'" class="mcp-config-button" type="button" @click="openMcpPanel('editor')">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('gear')" :key="path" :d="path" />
               </svg>
-              配置 MCP
+              {{ t("configureMcp") }}
             </button>
-            <button class="mcp-close-button" type="button" aria-label="关闭 MCP 服务管理" @click="closeMcpPanel">
+            <button class="mcp-close-button" type="button" :aria-label="t('close')" @click="closeMcpPanel">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
               </svg>
@@ -2747,7 +2962,7 @@ function iconPath(name) {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('search')" :key="path" :d="path" />
                 </svg>
-                <input type="search" placeholder="搜索服务器..." />
+                <input type="search" :placeholder="t('searchServers')" />
               </label>
               <button class="mcp-hub-button" type="button">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2761,9 +2976,9 @@ function iconPath(name) {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('server')" :key="path" :d="path" />
               </svg>
-              <h3>暂无 MCP 服务器</h3>
-              <p>点击配置按钮添加 MCP 服务器</p>
-              <button type="button" @click="openMcpPanel('editor')">配置</button>
+              <h3>{{ t("noMcpServers") }}</h3>
+              <p>{{ t("noMcpServersHint") }}</p>
+              <button type="button" @click="openMcpPanel('editor')">{{ t("configure") }}</button>
             </div>
           </div>
 
@@ -2773,16 +2988,16 @@ function iconPath(name) {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('arrowLeft')" :key="path" :d="path" />
                 </svg>
-                返回 MCP 列表
+                {{ t("backToMcp") }}
               </button>
               <div>
-                <button class="mcp-cancel-button" type="button" @click="openMcpPanel('list')">取消</button>
-                <button class="mcp-save-button" type="button">保存</button>
+                <button class="mcp-cancel-button" type="button" @click="openMcpPanel('list')">{{ t("cancel") }}</button>
+                <button class="mcp-save-button" type="button">{{ t("save") }}</button>
               </div>
             </div>
 
-            <div class="mcp-config-path">配置文件路径：C:\Users\15475\.workbuddy\mcp.json</div>
-            <div class="mcp-code-editor" aria-label="MCP 配置预览">
+            <div class="mcp-config-path">{{ t("configFilePath") }}C:\Users\15475\.workbuddy\mcp.json</div>
+            <div class="mcp-code-editor" :aria-label="t('mcpPreview')">
               <ol>
                 <li><span>{</span></li>
                 <li><span>  "mcpServers": {}</span></li>
@@ -2797,83 +3012,90 @@ function iconPath(name) {
     <Teleport to="body">
       <div v-if="automationFormOpen" class="automation-form-overlay" @click.self="closeAutomationForm">
         <section class="automation-form-modal" role="dialog" aria-modal="true" aria-labelledby="automationFormTitle">
-          <h2 id="automationFormTitle">添加自动化任务</h2>
+          <h2 id="automationFormTitle">{{ t("addAutomation") }}</h2>
 
           <div class="automation-form-body">
             <label class="automation-field">
-              <span>名称</span>
-              <input v-model="automationForm.name" type="text" placeholder="自动化任务名称" />
+              <span>{{ t("name") }}</span>
+              <input v-model="automationForm.name" type="text" :placeholder="t('automationNamePlaceholder')" />
             </label>
 
             <label class="automation-field">
-              <span>提示词</span>
+              <span>{{ t("prompt") }}</span>
               <div class="automation-prompt-box">
-                <textarea v-model="automationForm.prompt" rows="6" placeholder="输入自动化任务提示词"></textarea>
+                <textarea v-model="automationForm.prompt" rows="6" :placeholder="t('automationPromptPlaceholder')"></textarea>
               </div>
             </label>
 
             <div class="automation-field">
-              <span>执行频率</span>
+              <span>{{ t("executionFrequency") }}</span>
               <div class="automation-frequency-tabs">
                 <button
-                  v-for="frequency in ['每天', '按间隔', '单次']"
-                  :key="frequency"
+                  v-for="frequency in automationFrequencyOptions"
+                  :key="frequency.value"
                   type="button"
-                  :class="{ active: automationForm.frequency === frequency }"
-                  @click="automationForm.frequency = frequency"
+                  :class="{ active: automationForm.frequency === frequency.value }"
+                  @click="automationForm.frequency = frequency.value"
                 >
-                  {{ frequency }}
+                  {{ frequency.label }}
                 </button>
               </div>
             </div>
 
             <div class="automation-schedule-row">
-              <label v-if="automationForm.frequency !== '按间隔'" class="automation-time-input" aria-label="执行时间">
+              <label v-if="automationForm.frequency !== '按间隔'" class="automation-time-input" :aria-label="t('executionTime')">
                 <input v-model="automationForm.time" type="time" />
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
                 </svg>
               </label>
-              <div v-if="automationForm.frequency === '每天'" class="automation-day-buttons" aria-label="执行日期">
+              <div v-if="automationForm.frequency === '每天'" class="automation-day-buttons" :aria-label="t('executionDays')">
                 <button
-                  v-for="day in ['周一', '周二', '周三', '周四', '周五', '周六', '周日']"
-                  :key="day"
+                  v-for="day in automationDayOptions"
+                  :key="day.value"
                   type="button"
-                  :class="{ active: automationForm.days.includes(day) }"
-                  @click="toggleAutomationDay(day)"
+                  :class="{ active: automationForm.days.includes(day.value) }"
+                  @click="toggleAutomationDay(day.value)"
                 >
-                  {{ day }}
+                  {{ day.label }}
                 </button>
               </div>
               <div v-else-if="automationForm.frequency === '按间隔'" class="automation-interval-input">
-                <span>每隔</span>
-                <input v-model.number="automationForm.intervalValue" type="number" min="1" />
-                <select v-model="automationForm.intervalUnit">
-                  <option value="分钟">分钟</option>
-                  <option value="小时">小时</option>
+                <span>{{ t("every") }}</span>
+                <input
+                  v-model.number="automationForm.intervalValue"
+                  type="number"
+                  :min="automationForm.intervalUnit === '分钟' ? MIN_AUTOMATION_INTERVAL_MINUTES : 1"
+                  step="1"
+                  @blur="normalizeAutomationInterval"
+                />
+                <select v-model="automationForm.intervalUnit" @change="normalizeAutomationInterval">
+                  <option value="分钟">{{ t("minute") }}</option>
+                  <option value="小时">{{ t("hour") }}</option>
                 </select>
-                <span>执行一次</span>
+                <span>{{ t("runOnce") }}</span>
+                <small>{{ t("minimum30Minutes") }}</small>
               </div>
-              <span v-else-if="automationForm.frequency === '单次'" class="automation-once-hint">将在下一个该时刻执行一次</span>
+              <span v-else-if="automationForm.frequency === '单次'" class="automation-once-hint">{{ t("nextTimeOnce") }}</span>
             </div>
 
             <label class="automation-field">
-              <span>生效日期区间 <em>（可选，留空表示始终生效。）</em></span>
-              <input v-model="automationForm.dateRange" type="text" placeholder="例：2026-07-01 至 2026-12-31" />
+              <span>{{ t("activeDateRange") }} <em>{{ t("optionalAlwaysActive") }}</em></span>
+              <input v-model="automationForm.dateRange" type="text" :placeholder="t('dateRangePlaceholder')" />
             </label>
           </div>
 
           <p v-if="automationError" class="automation-error">{{ automationError }}</p>
 
           <footer class="automation-form-footer">
-            <button class="automation-cancel-button" type="button" @click="closeAutomationForm">取消</button>
+            <button class="automation-cancel-button" type="button" @click="closeAutomationForm">{{ t("cancel") }}</button>
             <button
               class="automation-submit-button"
               type="button"
               :disabled="!automationForm.name.trim() || !automationForm.prompt.trim()"
               @click="submitAutomationForm"
             >
-              添加
+              {{ t("add") }}
             </button>
           </footer>
         </section>
@@ -2884,15 +3106,15 @@ function iconPath(name) {
       <div v-if="jobOutputOpen" class="automation-form-overlay" @click.self="closeJobOutput">
         <section class="job-output-modal" role="dialog" aria-modal="true">
           <header class="job-output-header">
-            <h2>运行记录 · {{ jobOutputJob ? jobOutputJob.name : "" }}</h2>
-            <button class="job-output-close" type="button" aria-label="关闭" @click="closeJobOutput">✕</button>
+            <h2>{{ t("runRecords", { name: jobOutputJob ? jobOutputJob.name : "" }) }}</h2>
+            <button class="job-output-close" type="button" :aria-label="t('close')" @click="closeJobOutput">✕</button>
           </header>
           <div class="job-output-body">
             <!-- 实时执行区(点「立即运行」后,经 /v1/runs/{run_id}/events 流式渲染) -->
             <div v-if="jobLiveStatus !== 'idle'" class="job-live" :class="jobLiveStatus">
               <div class="job-live-status">
                 <span v-if="jobLiveRunning" class="job-live-dot" aria-hidden="true"></span>
-                <span>{{ jobLiveRunning ? `执行中…（已 ${jobLiveElapsed}s）` : (jobLiveStatus === "done" ? "本次完成" : "本次失败") }}</span>
+                <span>{{ jobLiveRunning ? t("currentRunElapsed", { seconds: jobLiveElapsed }) : (jobLiveStatus === "done" ? t("runCompleted") : t("runFailed")) }}</span>
               </div>
               <div v-if="jobLiveProcess.length" class="job-live-process">
                 <div v-for="(p, i) in jobLiveProcess" :key="i" class="job-live-step" :class="p.kind">{{ p.text }}</div>
@@ -2900,15 +3122,15 @@ function iconPath(name) {
               <div v-if="jobLiveAnswer" class="job-live-answer answer-md" v-html="renderMarkdown(jobLiveAnswer)"></div>
               <p v-if="jobLiveError" class="job-live-error">{{ jobLiveError }}</p>
               <p v-else-if="jobLiveRunning && !jobLiveProcess.length && !jobLiveAnswer" class="job-output-empty">
-                已提交，正在执行…（已 {{ jobLiveElapsed }} 秒；首步要等模型首个响应，复杂任务可能 1–2 分钟）
+                {{ t("runSubmitted", { seconds: jobLiveElapsed }) }}
               </p>
             </div>
 
             <!-- 历史记录(点「查看记录」时显示) -->
             <template v-if="jobLiveStatus === 'idle'">
-              <p v-if="jobOutputLoading" class="job-output-empty">加载中…</p>
+              <p v-if="jobOutputLoading" class="job-output-empty">{{ t("loading") }}</p>
               <p v-else-if="!jobOutputRuns.length" class="job-output-empty">
-                还没有运行记录。任务到点、或点「立即运行」后会产生记录。
+                {{ t("noRunRecords") }}
               </p>
               <div v-for="(run, i) in jobOutputRuns" :key="i" class="job-output-run">
                 <div class="job-output-time">{{ formatRunTime(run.timestamp) }}</div>
@@ -2925,13 +3147,13 @@ function iconPath(name) {
         <section class="expert-modal" role="dialog" aria-modal="true" aria-labelledby="expertFormTitle">
           <header class="expert-modal-header">
             <span class="expert-avatar preview" :class="expertForm.color">
-              {{ expertForm.name.trim().slice(0, 1) || "新" }}
+              {{ expertForm.name.trim().slice(0, 1) || "+" }}
             </span>
             <div>
-              <h2 id="expertFormTitle">新增专家</h2>
-              <p>为团队添加一个新的智能体专家</p>
+              <h2 id="expertFormTitle">{{ t("addExpert") }}</h2>
+              <p>{{ t("addExpertDescription") }}</p>
             </div>
-            <button class="mcp-close-button" type="button" aria-label="关闭新增专家" @click="closeExpertForm">
+            <button class="mcp-close-button" type="button" :aria-label="t('close')" @click="closeExpertForm">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
               </svg>
@@ -2940,30 +3162,30 @@ function iconPath(name) {
 
           <div class="expert-form">
             <label class="expert-field">
-              <span>专家昵称 <em>*</em></span>
-              <input v-model="expertForm.name" type="text" maxlength="12" placeholder="例如：工艺管家" />
+              <span>{{ t("expertNickname") }} <em>*</em></span>
+              <input v-model="expertForm.name" type="text" maxlength="12" :placeholder="t('expertNicknamePlaceholder')" />
             </label>
             <label class="expert-field">
-              <span>职位 / 角色 <em>*</em></span>
-              <input v-model="expertForm.role" type="text" maxlength="20" placeholder="例如：污水工艺专家" />
+              <span>{{ t("expertRole") }} <em>*</em></span>
+              <input v-model="expertForm.role" type="text" maxlength="20" :placeholder="t('expertRolePlaceholder')" />
             </label>
             <label class="expert-field">
-              <span>所属分类</span>
+              <span>{{ t("category") }}</span>
               <select v-model="expertForm.category">
                 <option v-for="key in expertCategoryKeys.slice(1)" :key="key" :value="key">{{ key }}</option>
               </select>
             </label>
             <label class="expert-field">
-              <span>一句话描述</span>
+              <span>{{ t("shortDescription") }}</span>
               <textarea
                 v-model="expertForm.description"
                 rows="3"
                 maxlength="80"
-                placeholder="描述这位专家擅长的工作..."
+                :placeholder="t('expertDescriptionPlaceholder')"
               ></textarea>
             </label>
             <div class="expert-field">
-              <span>头像配色</span>
+              <span>{{ t("avatarColor") }}</span>
               <div class="expert-color-picker">
                 <button
                   v-for="color in expertColors"
@@ -2971,7 +3193,7 @@ function iconPath(name) {
                   type="button"
                   class="expert-color-dot"
                   :class="[color, { active: expertForm.color === color }]"
-                  :aria-label="`配色 ${color}`"
+                  :aria-label="t('colorLabel', { color })"
                   @click="expertForm.color = color"
                 ></button>
               </div>
@@ -2979,16 +3201,175 @@ function iconPath(name) {
           </div>
 
           <footer class="expert-modal-footer">
-            <button class="mcp-cancel-button" type="button" @click="closeExpertForm">取消</button>
+            <button class="mcp-cancel-button" type="button" @click="closeExpertForm">{{ t("cancel") }}</button>
             <button
               class="expert-save-button"
               type="button"
               :disabled="!expertForm.name.trim() || !expertForm.role.trim()"
               @click="submitExpertForm"
             >
-              添加专家
+              {{ t("addExpert") }}
             </button>
           </footer>
+        </section>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div
+        v-if="languageDialogOpen"
+        class="support-overlay"
+        :data-theme="isDark ? 'dark' : 'light'"
+        @click.self="languageDialogOpen = false"
+      >
+        <section class="support-modal language-modal" role="dialog" aria-modal="true" aria-labelledby="languageDialogTitle">
+          <header class="support-header">
+            <h2 id="languageDialogTitle">{{ t("chooseLanguage") }}</h2>
+            <button type="button" :aria-label="t('close')" @click="languageDialogOpen = false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+          <div class="language-options">
+            <button
+              v-for="locale in SUPPORTED_LOCALES"
+              :key="locale.code"
+              type="button"
+              :class="{ active: currentLocale === locale.code }"
+              @click="chooseLocale(locale.code)"
+            >
+              <span>{{ locale.nativeLabel }}</span>
+              <svg v-if="currentLocale === locale.code" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </div>
+          <p v-if="preferenceMessage" class="support-inline-message">{{ preferenceMessage }}</p>
+        </section>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div
+        v-if="supportDialogOpen"
+        class="support-overlay"
+        :data-theme="isDark ? 'dark' : 'light'"
+        @click.self="closeSupportDialog"
+      >
+        <section class="support-modal" role="dialog" aria-modal="true" aria-labelledby="supportDialogTitle">
+          <header class="support-header">
+            <button v-if="supportView !== 'menu'" class="support-back" type="button" @click="supportView = 'menu'">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('arrowLeft')" :key="path" :d="path" />
+              </svg>
+              {{ t("back") }}
+            </button>
+            <h2 id="supportDialogTitle">{{ t("helpTitle") }}</h2>
+            <button class="support-close" type="button" :aria-label="t('close')" @click="closeSupportDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+
+          <div v-if="supportView === 'menu'" class="support-menu">
+            <button type="button" @click="supportView = 'docs'">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('clipboard')" :key="path" :d="path" />
+              </svg>
+              <span>{{ t("helpDocs") }}</span>
+              <svg class="support-trailing" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
+              </svg>
+            </button>
+            <button type="button" @click="supportView = 'feedback'; feedbackSuccess = false; feedbackError = ''">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('message')" :key="path" :d="path" />
+              </svg>
+              <span>{{ t("feedback") }}</span>
+              <svg class="support-trailing" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
+              </svg>
+            </button>
+            <button type="button" @click="supportView = 'contact'">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('link')" :key="path" :d="path" />
+              </svg>
+              <span>{{ t("contactUs") }}</span>
+              <svg class="support-trailing" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </div>
+
+          <article v-else-if="supportView === 'docs'" class="support-docs">
+            <h1>{{ t("helpIntroTitle") }}</h1>
+            <p>{{ t("helpIntro") }}</p>
+            <section>
+              <h3>{{ t("coreCapabilities") }}</h3>
+              <ul>
+                <li>{{ t("capabilityNaturalLanguage") }}</li>
+                <li>{{ t("capabilityPlanning") }}</li>
+                <li>{{ t("capabilityKnowledge") }}</li>
+                <li>{{ t("capabilityAutomation") }}</li>
+              </ul>
+            </section>
+            <section>
+              <h3>{{ t("commonScenarios") }}</h3>
+              <ul>
+                <li>{{ t("scenarioDocs") }}</li>
+                <li>{{ t("scenarioAnalysis") }}</li>
+                <li>{{ t("scenarioCompliance") }}</li>
+                <li>{{ t("scenarioMaintenance") }}</li>
+              </ul>
+            </section>
+            <section>
+              <h3>{{ t("gettingStarted") }}</h3>
+              <p>{{ t("gettingStartedText") }}</p>
+            </section>
+          </article>
+
+          <form v-else-if="supportView === 'feedback'" class="feedback-form" @submit.prevent="sendFeedback">
+            <div class="support-view-intro">
+              <h3>{{ t("feedbackTitle") }}</h3>
+              <p>{{ t("feedbackDescription") }}</p>
+            </div>
+            <label>
+              <span>{{ t("feedbackCategory") }}</span>
+              <select v-model="feedbackForm.category">
+                <option value="issue">{{ t("issue") }}</option>
+                <option value="suggestion">{{ t("suggestion") }}</option>
+                <option value="other">{{ t("other") }}</option>
+              </select>
+            </label>
+            <label>
+              <span>{{ t("feedbackContent") }}</span>
+              <textarea v-model="feedbackForm.message" rows="7" maxlength="4000" :placeholder="t('feedbackPlaceholder')"></textarea>
+              <em>{{ feedbackForm.message.length }} / 4000</em>
+            </label>
+            <label>
+              <span>{{ t("contactOptional") }}</span>
+              <input v-model="feedbackForm.contact" type="text" maxlength="200" :placeholder="t('contactPlaceholder')" />
+            </label>
+            <p v-if="feedbackSuccess" class="feedback-success">{{ t("feedbackSuccess") }}</p>
+            <p v-if="feedbackError" class="feedback-error">{{ feedbackError }}</p>
+            <button class="feedback-submit" type="submit" :disabled="!feedbackForm.message.trim() || feedbackSubmitting">
+              {{ feedbackSubmitting ? t("submitting") : t("submitFeedback") }}
+            </button>
+          </form>
+
+          <div v-else class="support-contact">
+            <span class="support-contact-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('message')" :key="path" :d="path" />
+              </svg>
+            </span>
+            <h3>{{ t("contactTitle") }}</h3>
+            <p>{{ t("contactDescription") }}</p>
+            <a :href="mailtoUrl">{{ supportEmail }}</a>
+            <a class="support-email-button" :href="mailtoUrl">{{ t("emailUs") }}</a>
+          </div>
         </section>
       </div>
     </Teleport>

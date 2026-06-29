@@ -102,6 +102,64 @@ export async function saveMySkills(sessionKey, skills) {
   return json;
 }
 
+// ── 用户账号偏好 / 帮助与反馈 ─────────────────────────────────────
+
+/** 拉取当前工号的界面偏好。 */
+export async function fetchUserPreferences(sessionKey) {
+  const res = await fetch("/api/user-preferences", {
+    headers: {
+      Accept: "application/json",
+      ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {})
+    }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载偏好失败 ${res.status}`);
+  return json.data || { locale: "zh-CN" };
+}
+
+/** 保存当前工号的界面语言。 */
+export async function saveUserPreferences(sessionKey, preferences) {
+  const res = await fetch("/api/user-preferences", {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {})
+    },
+    body: JSON.stringify(preferences || {})
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `保存偏好失败 ${res.status}`);
+  return json.data || preferences;
+}
+
+/** 提交站内意见反馈，后端按当前工号记录。 */
+export async function submitUserFeedback(sessionKey, feedback) {
+  const res = await fetch("/api/feedback", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {})
+    },
+    body: JSON.stringify(feedback || {})
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `提交反馈失败 ${res.status}`);
+  return json;
+}
+
+/** 管理员读取站内反馈列表。 */
+export async function fetchUserFeedback(adminId) {
+  const res = await fetch("/api/feedback", {
+    headers: {
+      Accept: "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载反馈失败 ${res.status}`);
+  return Array.isArray(json.data) ? json.data : [];
+}
+
 // ── 网页建"文本 SOP 技能"(仅管理员;含正文,供编辑/删除) ──────────────
 
 /** 列网页建技能含正文(GET /api/skills,仅管理员)。返回 [{name,description,category,version,content}]。 */

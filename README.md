@@ -59,6 +59,8 @@ flowchart LR
 - 支持专家与专家团调用，将专家人设、方法论、输出格式、技能和工具链组合后发送给后端。
 - 支持技能市场与“我的技能”安装状态，用户可按需启用技能。
 - 支持自动化任务：创建、暂停、恢复、删除、立即运行和查看运行记录。
+- 支持简体中文 / English 用户界面，语言偏好按工号保存并可跨设备恢复。
+- 账号菜单提供帮助文档、站内意见反馈和邮件联系入口。
 - Agent 回复使用 Markdown 渲染，并通过 DOMPurify 做 XSS 防护。
 
 ### 管理端
@@ -66,6 +68,7 @@ flowchart LR
 - 配置品牌信息，包括公司名、页面标题、Logo 与 favicon。
 - 管理 Web 创建的文本 SOP 技能，支持新增、编辑、删除和刷新。
 - 管理专家、专家团、知识库目录，并发布到全局 Catalog。
+- 查看用户意见反馈，支持数量统计、类型筛选、关键词搜索和反馈详情。
 - 接入 MCP 服务，支持管理端添加 URL 型 MCP Server。
 - 支持重载服务端插件目录，让自写插件进入可选工具列表。
 
@@ -223,6 +226,9 @@ sequenceDiagram
 | `POST /api/web-conversations` | 保存当前工号的会话列表 |
 | `GET /api/my-skills` | 获取当前工号已安装技能 |
 | `PUT /api/my-skills` | 保存当前工号已安装技能 |
+| `GET/PUT /api/user-preferences` | 读取 / 保存当前工号界面语言 |
+| `POST /api/feedback` | 提交当前工号的站内意见反馈 |
+| `GET /api/feedback` | 管理员读取用户意见反馈列表 |
 | `GET /api/jobs` | 获取当前工号自动化任务 |
 | `POST /api/jobs` | 创建自动化任务 |
 | `POST /api/jobs/{id}/run-now` | 立即执行一次自动化任务 |
@@ -295,4 +301,3 @@ flowchart TD
 ### 技能市场为空
 
 用户端技能市场来自 `GET /v1/skills`。先确认 Hermes 后端是否已暴露真实技能列表；接口失败时前端会兜底为空数组。
-
