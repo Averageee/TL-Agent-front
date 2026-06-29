@@ -643,14 +643,7 @@ const workspaces = [
 ];
 
 const defaultModelOptions = [
-  { id: "auto", name: "Auto", model: "", rate: "", icon: "layers", tone: "neutral", enabled: true },
-  { id: "hy3-preview", name: "Hy3 preview", model: "Hy3 preview", rate: "0.04x", icon: "spark", tone: "blue", badge: "限时折扣", enabled: true },
-  { id: "glm-5.1", name: "GLM-5.1", model: "GLM-5.1", rate: "1.06x", icon: "square", tone: "slate", enabled: true },
-  { id: "glm-5v-turbo", name: "GLM-5v-Turbo", model: "GLM-5v-Turbo", rate: "0.95x", icon: "square", tone: "slate", enabled: true },
-  { id: "minimax-m3", name: "MiniMax-M3", model: "MiniMax-M3", rate: "0.25x", icon: "wave", tone: "rose", enabled: true },
-  { id: "kimi-k2.6", name: "Kimi-K2.6", model: "Kimi-K2.6", rate: "0.59x", icon: "kimi", tone: "gray", enabled: true },
-  { id: "deepseek-v4-flash", name: "Deepseek-V4-Flash", model: "Deepseek-V4-Flash", rate: "0.06x", icon: "deepseek", tone: "sky", enabled: true },
-  { id: "deepseek-v4-pro", name: "Deepseek-V4-Pro", model: "Deepseek-V4-Pro", rate: "0.16x", icon: "deepseek", tone: "sky", enabled: true }
+  { id: "auto", name: "Auto", model: "", rate: "", icon: "layers", tone: "neutral", enabled: true }
 ];
 
 function normalizeModelOption(model) {

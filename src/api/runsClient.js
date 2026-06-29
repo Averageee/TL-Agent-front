@@ -17,7 +17,7 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
     session_id: sessionId,
     conversation_history: conversationHistory || [],
   };
-  // 前台只选择模型；具体 provider/base_url/api_key 由后台模型管理保存，后端按 id 映射。
+  // 前台只选择模型；后端按 id 映射到服务器已配置的 provider 凭据。
   if (model) body.model = model;
   // 专家人设/方法论合成的 system prompt(可选)。后端 /v1/runs 已支持 instructions。
   if (instructions) body.instructions = instructions;
@@ -255,7 +255,7 @@ export async function createPublishLog(adminId, payload) {
 
 // ── 模型管理:后台配置,前台只读选择 ─────────────────────────────
 
-/** 读取可选模型清单(GET /api/models)。不返回 api_key 明文。 */
+/** 读取可选模型清单(GET /api/models)。模型目录不包含密钥。 */
 export async function fetchModels() {
   try {
     const res = await fetch("/api/models", { headers: { Accept: "application/json" } });
@@ -267,7 +267,7 @@ export async function fetchModels() {
   }
 }
 
-/** 新增模型配置(仅管理员)。payload: {id,name,model,provider,base_url,api_key,rate,badge,enabled}。 */
+/** 新增模型配置(仅管理员)。payload: {id,name,model,provider,rate,badge,enabled}。 */
 export async function createModel(adminId, payload) {
   const res = await fetch("/api/models", {
     method: "POST",
@@ -282,7 +282,7 @@ export async function createModel(adminId, payload) {
   return json;
 }
 
-/** 更新模型配置(仅管理员)。api_key 省略时后端保留原密钥,传空字符串则清除。 */
+/** 更新模型配置(仅管理员)。Provider 凭据由服务器 config.yaml/.env 管理。 */
 export async function updateModel(adminId, id, payload) {
   const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
     method: "PUT",

@@ -580,10 +580,7 @@ function createEmptyModel() {
     id: "",
     name: "",
     model: "",
-    provider: "openai",
-    base_url: "",
-    api_key: "",
-    clear_api_key: false,
+    provider: "",
     rate: "",
     badge: "",
     icon: "square",
@@ -604,17 +601,13 @@ function openModelEditor(model) {
     id: model.id || "",
     name: model.name || "",
     model: model.model || "",
-    provider: model.provider || "openai",
-    base_url: model.base_url || "",
-    api_key: "",
-    clear_api_key: false,
+    provider: model.provider || "",
     rate: model.rate || "",
     badge: model.badge || "",
     icon: model.icon || "square",
     tone: model.tone || "slate",
     enabled: model.enabled !== false,
-    source: model.source || "custom",
-    has_api_key: !!model.has_api_key
+    source: model.source || "custom"
   };
   modelEditingId.value = model.id || "";
   modelError.value = "";
@@ -635,7 +628,6 @@ async function submitModelForm() {
     name: form.name.trim(),
     model: form.model.trim(),
     provider: form.provider.trim(),
-    base_url: form.base_url.trim(),
     rate: form.rate.trim(),
     badge: form.badge.trim(),
     icon: form.icon,
@@ -648,8 +640,10 @@ async function submitModelForm() {
   }
   if (!payload.name) payload.name = payload.id;
   if (!payload.model && payload.id !== "auto") payload.model = payload.id;
-  if (form.clear_api_key) payload.api_key = "";
-  else if (form.api_key.trim()) payload.api_key = form.api_key.trim();
+  if (payload.id !== "auto" && !payload.provider) {
+    modelError.value = "请填写服务器已经配置凭据的 Provider";
+    return;
+  }
   modelSaving.value = true;
   try {
     const res = modelEditingId.value
@@ -1205,7 +1199,7 @@ const filteredModels = computed(() => {
   const items = availableModels.value || [];
   if (!keyword) return items;
   return items.filter((model) =>
-    `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.base_url || ""} ${model.badge || ""}`
+    `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.badge || ""}`
       .toLowerCase()
       .includes(keyword)
   );
@@ -2186,19 +2180,11 @@ function iconPath(name) {
                 <input v-model="modelForm.model" type="text" maxlength="128" placeholder="如 qwen-plus" />
               </label>
               <label class="admin-field">
-                <span>Provider</span>
-                <input v-model="modelForm.provider" type="text" maxlength="64" placeholder="openai / anthropic / ..." />
+                <span>Provider <em>必须已在服务器配置凭据</em></span>
+                <input v-model="modelForm.provider" type="text" maxlength="64" placeholder="如 zai / anthropic / openrouter" />
               </label>
             </div>
             <div class="admin-field-grid">
-              <label class="admin-field">
-                <span>Base URL</span>
-                <input v-model="modelForm.base_url" type="text" maxlength="240" placeholder="https://api.example.com/v1" />
-              </label>
-              <label class="admin-field">
-                <span>API Key <em>{{ modelForm.has_api_key ? '留空保持原密钥' : '可选' }}</em></span>
-                <input v-model="modelForm.api_key" type="password" maxlength="400" placeholder="sk-..." autocomplete="new-password" />
-              </label>
               <label class="admin-field">
                 <span>倍率 / 角标</span>
                 <input v-model="modelForm.rate" type="text" maxlength="24" placeholder="0.16x" />
@@ -2208,14 +2194,13 @@ function iconPath(name) {
                 <input v-model="modelForm.badge" type="text" maxlength="24" placeholder="限时折扣" />
               </label>
             </div>
+            <p class="admin-field-hint admin-model-provider-hint">
+              Provider 的 API Key、Base URL 和认证方式由运维在服务器 config.yaml / .env 中维护。
+            </p>
             <div class="admin-model-form-footer">
               <label class="admin-model-check">
                 <input v-model="modelForm.enabled" type="checkbox" />
                 启用
-              </label>
-              <label v-if="modelForm.has_api_key" class="admin-model-check danger">
-                <input v-model="modelForm.clear_api_key" type="checkbox" />
-                清除已保存密钥
               </label>
               <p v-if="modelError" class="admin-catalog-error">{{ modelError }}</p>
               <div>
@@ -2249,12 +2234,11 @@ function iconPath(name) {
                 </span>
               </header>
               <p class="admin-catalog-description">
-                {{ model.id === 'auto' ? 'Auto 会沿用服务器当前默认模型配置。' : (model.base_url || '未配置 Base URL，将沿用当前网关 provider/base_url。') }}
+                {{ model.id === 'auto' ? '沿用服务器当前默认模型配置。' : (model.provider ? `使用服务器 Provider：${model.provider}` : '尚未绑定服务器 Provider，当前不可启用。') }}
               </p>
               <div class="admin-catalog-tags">
-                <span>{{ model.provider || "默认 provider" }}</span>
+                <span>{{ model.provider || "待配置 provider" }}</span>
                 <span>{{ model.rate || "未设倍率" }}</span>
-                <span>{{ model.has_api_key ? "已保存密钥" : "未保存密钥" }}</span>
                 <span v-if="model.badge">{{ model.badge }}</span>
               </div>
               <footer class="admin-catalog-foot">
