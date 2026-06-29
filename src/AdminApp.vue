@@ -21,19 +21,26 @@ import {
 import { seedExperts as sharedSeedExperts, seedKnowledgeBases as sharedSeedKnowledgeBases, seedSkills as sharedSeedSkills } from "./catalogSeeds";
 import {
   addMcpServer,
+  createModel,
+  createPublishLog,
   createSkill,
   deleteKbDocument,
   deleteMcpServer,
+  deleteModel,
   deleteSkill,
   fetchKbDocuments,
   fetchKbStats,
   fetchManagedSkills,
   fetchMcpServers,
+  fetchModels,
+  fetchPlugins,
+  fetchPublishLogs,
   fetchSkills,
   fetchToolsets,
   purgeKb,
   reindexKb,
   reloadPlugins,
+  updateModel,
   updateSkill,
   uploadKbDocument
 } from "./api/runsClient";
@@ -495,12 +502,14 @@ const seedKnowledgeBases = [
 const skillColors = ["purple", "orange", "rose", "green", "blue", "teal", "amber", "indigo"];
 const expertColors = ["teal", "blue", "violet", "green", "amber", "rose"];
 const tabs = [
+  { key: "overview", label: "概览", icon: "spark" },
   { key: "brand", label: "基础设置", icon: "palette" },
+  { key: "models", label: "模型管理", icon: "bot" },
   { key: "skills", label: "技能管理", icon: "box" },
+  { key: "tools", label: "工具管理", icon: "bot" },
   { key: "experts", label: "专家管理", icon: "user" },
   { key: "teams", label: "专家团", icon: "user" },
-  { key: "knowledge", label: "知识库", icon: "database" },
-  { key: "logs", label: "发布记录", icon: "clock" }
+  { key: "knowledge", label: "知识库", icon: "database" }
 ];
 
 const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
@@ -513,6 +522,14 @@ const managedSkills = ref([]); // 网页建技能(web_managed,含正文),可编�
 const webSkillSaving = ref(false); // 新建/编辑技能保存中
 const webSkillError = ref(""); // 技能表单错误提示
 const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择器)
+const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示)
+const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
+const modelSearch = ref("");
+const modelFormOpen = ref(false);
+const modelEditingId = ref("");
+const modelSaving = ref(false);
+const modelError = ref("");
+const modelForm = ref(createEmptyModel());
 
 // 新增工具(MCP / 自写插件)的内联 UI 状态
 const toolAddMode = ref(""); // "" | "choice" | "mcp" | "plugin"
@@ -535,7 +552,10 @@ onMounted(async () => {
   catalogLoading.value = false;
   availableToolsets.value = await fetchToolsets();
   await refreshSkillLists();
+  await refreshModelList();
   availableMcpServers.value = await fetchMcpServers();
+  availablePlugins.value = await fetchPlugins();
+  publishLogs.value = await fetchPublishLogs();
   kbStats.value = await fetchKbStats();
 });
 
@@ -543,6 +563,125 @@ onMounted(async () => {
 async function refreshSkillLists() {
   availableSkills.value = await fetchSkills();
   managedSkills.value = adminId.value ? await fetchManagedSkills(adminId.value) : [];
+}
+
+async function refreshToolLists() {
+  availableToolsets.value = await fetchToolsets();
+  availableMcpServers.value = await fetchMcpServers();
+  availablePlugins.value = await fetchPlugins();
+}
+
+async function refreshModelList() {
+  availableModels.value = await fetchModels();
+}
+
+function createEmptyModel() {
+  return {
+    id: "",
+    name: "",
+    model: "",
+    provider: "openai",
+    base_url: "",
+    api_key: "",
+    clear_api_key: false,
+    rate: "",
+    badge: "",
+    icon: "square",
+    tone: "slate",
+    enabled: true
+  };
+}
+
+function openModelCreator() {
+  modelForm.value = createEmptyModel();
+  modelEditingId.value = "";
+  modelError.value = "";
+  modelFormOpen.value = true;
+}
+
+function openModelEditor(model) {
+  modelForm.value = {
+    id: model.id || "",
+    name: model.name || "",
+    model: model.model || "",
+    provider: model.provider || "openai",
+    base_url: model.base_url || "",
+    api_key: "",
+    clear_api_key: false,
+    rate: model.rate || "",
+    badge: model.badge || "",
+    icon: model.icon || "square",
+    tone: model.tone || "slate",
+    enabled: model.enabled !== false,
+    source: model.source || "custom",
+    has_api_key: !!model.has_api_key
+  };
+  modelEditingId.value = model.id || "";
+  modelError.value = "";
+  modelFormOpen.value = true;
+}
+
+function closeModelForm() {
+  modelFormOpen.value = false;
+  modelEditingId.value = "";
+  modelError.value = "";
+}
+
+async function submitModelForm() {
+  modelError.value = "";
+  const form = modelForm.value;
+  const payload = {
+    id: form.id.trim(),
+    name: form.name.trim(),
+    model: form.model.trim(),
+    provider: form.provider.trim(),
+    base_url: form.base_url.trim(),
+    rate: form.rate.trim(),
+    badge: form.badge.trim(),
+    icon: form.icon,
+    tone: form.tone,
+    enabled: form.enabled
+  };
+  if (!/^[A-Za-z0-9_.:@+-]{1,96}$/.test(payload.id)) {
+    modelError.value = "模型 ID 仅限字母/数字/._:@+-，≤96";
+    return;
+  }
+  if (!payload.name) payload.name = payload.id;
+  if (!payload.model && payload.id !== "auto") payload.model = payload.id;
+  if (form.clear_api_key) payload.api_key = "";
+  else if (form.api_key.trim()) payload.api_key = form.api_key.trim();
+  modelSaving.value = true;
+  try {
+    const res = modelEditingId.value
+      ? await updateModel(adminId.value, modelEditingId.value, payload)
+      : await createModel(adminId.value, payload);
+    availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
+    pushLog(modelEditingId.value ? "模型配置已更新" : "模型配置已新增", `${payload.name} · ${payload.model || "Auto"}`);
+    closeModelForm();
+  } catch (e) {
+    modelError.value = String((e && e.message) || e);
+  } finally {
+    modelSaving.value = false;
+  }
+}
+
+async function toggleModelEnabled(model) {
+  try {
+    const res = await updateModel(adminId.value, model.id, { enabled: model.enabled === false });
+    availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
+  } catch (e) {
+    modelError.value = String((e && e.message) || e);
+  }
+}
+
+async function removeModel(model) {
+  try {
+    const res = await deleteModel(adminId.value, model.id);
+    availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
+    pushLog("模型配置已删除", model.name || model.id);
+  } catch (e) {
+    modelError.value = String((e && e.message) || e);
+  }
 }
 
 // 各库真实文档数(后端 /api/kb/stats);未入库的库显示 0。
@@ -627,6 +766,12 @@ function openToolAdd() {
   pluginReloadMsg.value = "";
   toolAddMode.value = "choice";
 }
+function openMcpCreator() {
+  mcpForm.value = { name: "", url: "", auth: "" };
+  mcpAddError.value = "";
+  pluginReloadMsg.value = "";
+  toolAddMode.value = "mcp";
+}
 function closeToolAdd() {
   toolAddMode.value = "";
 }
@@ -648,8 +793,7 @@ async function submitMcp() {
   mcpAdding.value = true;
   try {
     const res = await addMcpServer(adminId.value, payload);
-    availableMcpServers.value = await fetchMcpServers();
-    toggleExpertToolset(name); // 自动勾给当前专家
+    await refreshToolLists();
     toolAddMode.value = "";
     if (!res.tools_total) {
       pluginReloadMsg.value = `已接入「${name}」，但暂未发现工具（服务可能未就绪，可稍后在专家里确认）。`;
@@ -667,9 +811,8 @@ async function doReloadPlugins() {
   try {
     await reloadPlugins(adminId.value);
     // 重载后刷新可选项(插件可能注册了新工具集/技能)
-    availableToolsets.value = await fetchToolsets();
+    await refreshToolLists();
     availableSkills.value = await fetchSkills();
-    availableMcpServers.value = await fetchMcpServers();
     pluginReloadMsg.value = "已重载。若你的插件已放到 ~/.hermes/plugins/，其工具会出现在上方列表。";
   } catch (e) {
     pluginReloadMsg.value = `重载失败：${String((e && e.message) || e)}`;
@@ -681,7 +824,7 @@ async function doReloadPlugins() {
 async function removeMcp(name) {
   try {
     await deleteMcpServer(adminId.value, name);
-    availableMcpServers.value = await fetchMcpServers();
+    await refreshToolLists();
   } catch (e) {
     mcpAddError.value = String((e && e.message) || e);
   }
@@ -833,8 +976,10 @@ function adminLogout() {
   catalogError.value = "";
 }
 
-const activeTab = ref("brand");
+const activeTab = ref("overview");
 const skillSearch = ref("");
+const toolSearch = ref("");
+const activeToolModule = ref("system");
 const expertSearch = ref("");
 const knowledgeSearch = ref("");
 const selectedSkillName = ref("");
@@ -845,14 +990,7 @@ const openKnowledgeMenuName = ref("");
 const knowledgeCreateStep = ref("upload");
 const knowledgeUploadSource = ref("file");
 const brandNotice = ref("");
-const publishLogs = ref([
-  { title: "基础设置已更新", detail: "品牌名称、网页标题和图标配置已同步", time: "06/16 14:20" },
-  { title: "知识库资料同步完成", detail: "提标改造项目库新增 24 份调试资料", time: "06/16 13:48" },
-  { title: "技能已发布", detail: "process-daily-report · v1.0.8", time: "06/16 11:30" },
-  { title: "专家已启用", detail: "污泥管家 · 污泥处置专家", time: "06/16 11:05" },
-  { title: "知识库已发布", detail: "污水应急预案库 · 84 份资料", time: "06/16 10:42" },
-  { title: "后台端口已启用", detail: "127.0.0.1:5174", time: todayLabel() }
-]);
+const publishLogs = ref([]);
 
 const brandForm = ref({ ...adminCatalog.value.brand });
 const skillForm = ref(createEmptySkill());
@@ -898,23 +1036,121 @@ function adminSkillDisplayCat(skill) {
 }
 const adminSkillCategory = ref("全部"); // 技能管理列表的分类筛选
 const adminSkillCategoryTabs = computed(() => ["全部", ...managedSkillCategories.value, SYSTEM_SKILL_CATEGORY]);
+
+const ADMIN_SKILL_CN_DESCRIPTIONS = {
+  dogfood: "用于网页应用探索式验收：像真实用户一样试流程、截证据、整理缺陷报告。",
+  "software-engineering-methodology": "提供软件工程方法论：探索验证、测试先行、系统化定位根因后再修复。",
+  yuanbao: "用于元宝群组协作：按需 @ 成员、查询群信息与成员列表。",
+  "ai-coding-agents": "编排 Claude Code、Codex、OpenCode 等第三方 AI 编码助手完成开发任务。",
+  "cron-job-workflows": "编写可靠的 Hermes 定时任务提示词，处理 cron 场景下的工具限制与审批绕行。",
+  "hermes-agent": "配置、扩展和排查 Hermes Agent，本地开发与贡献时使用。",
+  "architecture-diagram": "生成深色风格的架构图、云资源图和基础设施流程图。",
+  "ascii-art": "制作 ASCII 字符画、终端横幅、字符盒子和图片转字符效果。",
+  "ascii-video": "把视频或音频转换为彩色 ASCII 风格的 MP4/GIF。",
+  "baoyu-infographic": "生成中文信息图和可视化版式，适合汇报、科普和运营材料。",
+  "claude-design": "快速制作单页 HTML 作品，如落地页、演示页、原型和视觉稿。",
+  comfyui: "使用 ComfyUI 生成图片、视频或音频，并管理节点、模型和工作流参数。",
+  "design-md": "编写、校验和导出 Google DESIGN.md 设计令牌规范文件。",
+  excalidraw: "生成手绘风格 Excalidraw 图，如架构图、流程图和时序图。",
+  humanizer: "把生硬文本改得更像真人表达，去掉 AI 腔和模板感。",
+  "manim-video": "用 Manim 制作数学、算法和工程逻辑动画视频。",
+  p5js: "生成 p5.js 创意编程草图，包括交互、3D、shader 和生成艺术。",
+  "popular-web-designs": "参考 Stripe、Linear、Vercel 等真实产品风格制作 HTML/CSS 界面。",
+  pretext: "制作基于文字排版和 ASCII 几何的浏览器创意演示。",
+  "songwriting-and-ai-music": "辅助歌词创作与 Suno 等 AI 音乐提示词编写。",
+  "touchdesigner-mcp": "通过 MCP 控制 TouchDesigner，搭建实时视觉、节点网络和参数联动。",
+  "jupyter-live-kernel": "连接实时 Jupyter 内核，迭代运行 Python 分析、绘图和实验代码。",
+  himalaya: "通过 Himalaya CLI 在终端处理 IMAP/SMTP 邮件收发。",
+  "codebase-inspection": "统计代码库语言、行数、文件占比和结构，用于快速摸底。",
+  "github-auth": "配置 GitHub 鉴权，包括 HTTPS token、SSH key 和 gh CLI 登录。",
+  "github-code-review": "审查 GitHub PR，读取 diff、提出问题并生成行内评论。",
+  "github-issues": "创建、分派、打标签和梳理 GitHub Issue。",
+  "github-pr-workflow": "处理 GitHub PR 全流程：分支、提交、开 PR、看 CI、合并。",
+  "github-repo-management": "管理 GitHub 仓库：克隆、创建、fork、远端与 release。",
+  "gif-search": "从 Tenor 搜索并下载 GIF，用于聊天、文档或演示素材。",
+  heartmula: "基于歌词和标签生成 Suno 类音乐作品。",
+  songsee: "提取音频频谱和特征，如 mel、chroma、MFCC。",
+  "youtube-content": "把 YouTube 字幕整理成摘要、长文、帖子或脚本。",
+  "audiocraft-audio-generation": "使用 AudioCraft/MusicGen 进行文本生成音乐和声音效果。",
+  "evaluating-llms-harness": "用 lm-eval-harness 评测大模型在 MMLU、GSM8K 等基准上的表现。",
+  "huggingface-hub": "通过 HuggingFace CLI 搜索、下载和上传模型或数据集。",
+  "llama-cpp": "运行 llama.cpp 本地 GGUF 推理，并查找 HuggingFace 模型。",
+  "segment-anything-model": "使用 SAM 按点、框或掩码做零样本图像分割。",
+  "serving-llms-vllm": "使用 vLLM 部署高吞吐大模型服务、OpenAI API 和量化推理。",
+  "weights-and-biases": "用 W&B 记录实验、参数扫描、模型注册和仪表盘。",
+  obsidian: "读取、搜索、创建和编辑 Obsidian 知识库笔记。",
+  airtable: "通过 Airtable REST API 进行记录增删改查、过滤和批量更新。",
+  "google-workspace": "对接 Gmail、日历、Drive、Docs、Sheets 等 Google Workspace 工具。",
+  maps: "进行地理编码、POI 查询、路线规划和时区查询。",
+  "nano-pdf": "用自然语言编辑 PDF 文本、标题和小错别字。",
+  notion: "通过 Notion API 管理页面、数据库、Markdown 和 Workers。",
+  "ocr-and-documents": "从 PDF、扫描件和图片中提取文字，辅助文档处理。",
+  powerpoint: "创建、读取和编辑 PPTX 演示文稿、幻灯片、备注与模板。",
+  "teams-meeting-pipeline": "运行 Teams 会议纪要流水线：摘要、状态检查、任务重放和订阅管理。",
+  arxiv: "按关键词、作者、分类或论文 ID 检索 arXiv 论文。",
+  blogwatcher: "监控博客和 RSS/Atom 订阅源，跟踪内容更新。",
+  "llm-wiki": "构建和查询 Karpathy LLM Wiki 风格的互链 Markdown 知识库。",
+  polymarket: "查询 Polymarket 市场、价格、订单簿和历史数据。",
+  "research-paper-writing": "辅助撰写机器学习论文，从实验设计到 NeurIPS/ICML/ICLR 投稿。",
+  openhue: "控制 Philips Hue 灯光、房间和场景。",
+  xurl: "通过 X/Twitter API 发帖、搜索、私信和管理媒体。",
+  "hermes-agent-skill-authoring": "编写 Hermes 仓库内 SKILL.md，处理 frontmatter、结构和校验。",
+  "node-inspect-debugger": "使用 Node.js inspect 与 Chrome DevTools Protocol 调试程序。",
+  plan: "进入计划模式，只写可执行 Markdown 计划，不直接动手执行。",
+  "python-debugpy": "使用 pdb 和 debugpy 远程调试 Python 程序。",
+  "requesting-code-review": "提交前做安全扫描、质量检查和自动修复建议。",
+  "simplify-code": "并行清理近期代码改动，压缩复杂度并去掉不必要实现。"
+};
+
+function adminSkillDescription(skill) {
+  const name = String(skill?.name || "").trim();
+  return ADMIN_SKILL_CN_DESCRIPTIONS[name] || String(skill?.description || "暂无中文简介，可稍后在技能正文中补充。").trim();
+}
+
+function adminSkillColor(skill) {
+  const name = String(skill?.name || "");
+  let sum = 0;
+  for (const ch of name) sum += ch.charCodeAt(0);
+  return skillColors[sum % skillColors.length] || "blue";
+}
+
+function adminSkillTags(skill) {
+  const tags = [isWebManagedSkill(skill.name) ? "网页技能" : "系统预置"];
+  const category = adminSkillDisplayCat(skill);
+  if (category) tags.push(category);
+  if (skill.version) tags.push(`v${skill.version}`);
+  return tags.slice(0, 3);
+}
+
 // 技能管理页:展示后端真实技能(/v1/skills),按分类 + 关键词筛选,不再一大坨。
 const filteredSkills = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
   return availableSkills.value.filter((skill) => {
     const inCat = adminSkillCategory.value === "全部" || adminSkillDisplayCat(skill) === adminSkillCategory.value;
     const inKw =
-      !keyword || `${skill.name} ${skill.description || ""} ${skill.category || ""}`.toLowerCase().includes(keyword);
+      !keyword ||
+      `${skill.name} ${skill.description || ""} ${adminSkillDescription(skill)} ${skill.category || ""}`
+        .toLowerCase()
+        .includes(keyword);
     return inCat && inKw;
   });
 });
 
+const adminExpertCategory = ref("全部");
+const adminExpertCategoryTabs = computed(() => ["全部", ...expertCategoryOptions]);
+function countExpertsInCategory(category) {
+  if (category === "全部") return experts.value.length;
+  return experts.value.filter((expert) => expert.category === category).length;
+}
 const filteredExperts = computed(() => {
   const keyword = expertSearch.value.trim().toLowerCase();
-  if (!keyword) return experts.value;
-  return experts.value.filter((expert) =>
-    `${expert.name} ${expert.role} ${expert.category} ${expert.description}`.toLowerCase().includes(keyword)
-  );
+  return experts.value.filter((expert) => {
+    const inCat = adminExpertCategory.value === "全部" || expert.category === adminExpertCategory.value;
+    const inKw =
+      !keyword ||
+      `${expert.name} ${expert.role} ${expert.category} ${expert.description}`.toLowerCase().includes(keyword);
+    return inCat && inKw;
+  });
 });
 
 const filteredKnowledgeBases = computed(() => {
@@ -927,16 +1163,70 @@ const filteredKnowledgeBases = computed(() => {
   );
 });
 
+const toolModuleTabs = [
+  { key: "system", label: "系统工具" },
+  { key: "mcp", label: "MCP 管理" },
+  { key: "plugin", label: "插件管理" }
+];
+
+const filteredToolsets = computed(() => {
+  const keyword = toolSearch.value.trim().toLowerCase();
+  const items = availableToolsets.value || [];
+  if (!keyword) return items;
+  return items.filter((toolset) =>
+    `${toolset.name} ${toolset.label || ""} ${toolset.description || ""} ${(toolset.tools || []).join(" ")}`
+      .toLowerCase()
+      .includes(keyword)
+  );
+});
+
+const filteredMcpServers = computed(() => {
+  const keyword = toolSearch.value.trim().toLowerCase();
+  const items = availableMcpServers.value || [];
+  if (!keyword) return items;
+  return items.filter((server) =>
+    `${server.name} ${server.url || ""} ${server.transport || ""}`.toLowerCase().includes(keyword)
+  );
+});
+
+const filteredPlugins = computed(() => {
+  const keyword = toolSearch.value.trim().toLowerCase();
+  const items = availablePlugins.value || [];
+  if (!keyword) return items;
+  return items.filter((plugin) =>
+    `${plugin.name} ${plugin.key || ""} ${plugin.kind || ""} ${plugin.version || ""} ${plugin.description || ""} ${plugin.error || ""}`
+      .toLowerCase()
+      .includes(keyword)
+  );
+});
+
+const filteredModels = computed(() => {
+  const keyword = modelSearch.value.trim().toLowerCase();
+  const items = availableModels.value || [];
+  if (!keyword) return items;
+  return items.filter((model) =>
+    `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.base_url || ""} ${model.badge || ""}`
+      .toLowerCase()
+      .includes(keyword)
+  );
+});
+
 const publishedSkillCount = computed(() => availableSkills.value.length); // 真实技能数(与技能页一致)
 const publishedExpertCount = computed(() => experts.value.filter((expert) => expert.enabled !== false).length);
 const publishedKnowledgeCount = computed(() => knowledgeBases.value.filter((knowledgeBase) => knowledgeBase.enabled !== false).length);
+const enabledToolsetCount = computed(() => availableToolsets.value.filter((toolset) => toolset.enabled).length);
+const enabledPluginCount = computed(() => availablePlugins.value.filter((plugin) => plugin.enabled).length);
+const knowledgeDocumentTotal = computed(() => Object.values(kbStats.value || {}).reduce((sum, count) => sum + (Number(count) || 0), 0));
 const activeTitle = computed(() => {
+  if (activeTab.value === "overview") return "概览";
   if (activeTab.value === "brand") return "基础设置";
+  if (activeTab.value === "models") return "模型管理";
   if (activeTab.value === "skills") return "技能管理";
+  if (activeTab.value === "tools") return "工具管理";
   if (activeTab.value === "experts") return "专家管理";
   if (activeTab.value === "teams") return "专家团";
   if (activeTab.value === "knowledge") return "知识库";
-  return "发布记录";
+  return "概览";
 });
 
 // 网页建技能(文本 SOP)表单形态:name/description/category/version + Markdown 正文。
@@ -1042,7 +1332,16 @@ function saveCatalog(nextCatalog) {
 }
 
 function pushLog(title, detail) {
-  publishLogs.value = [{ title, detail, time: todayLabel() }, ...publishLogs.value].slice(0, 10);
+  const log = { title, detail, time: todayLabel() };
+  publishLogs.value = [log, ...publishLogs.value].slice(0, 100);
+  if (!adminId.value) return;
+  createPublishLog(adminId.value, log)
+    .then((res) => {
+      if (Array.isArray(res.data)) publishLogs.value = res.data;
+    })
+    .catch((e) => {
+      catalogError.value = `发布记录写入服务器失败：${String((e && e.message) || e)}`;
+    });
 }
 
 function saveBrandSettings() {
@@ -1070,6 +1369,8 @@ function clearBrandImage(field) {
 function switchAdminTab(tab) {
   activeTab.value = tab;
   activeEditorDialog.value = "";
+  if (tab === "tools") refreshToolLists();
+  if (tab === "models") refreshModelList();
 }
 
 function closeEditorDialog() {
@@ -1647,11 +1948,8 @@ function iconPath(name) {
     </aside>
 
     <main class="admin-main">
-      <header class="admin-topbar">
-        <div>
-          <span>Admin Console</span>
-          <h1>{{ activeTitle }}</h1>
-        </div>
+      <header class="admin-topbar admin-global-topbar">
+        <span class="admin-current-title">{{ activeTitle }}</span>
         <div class="admin-topbar-right">
           <span class="admin-id-badge">管理员：{{ adminId }}</span>
           <button class="admin-logout-btn" type="button" @click="adminLogout">退出</button>
@@ -1659,22 +1957,109 @@ function iconPath(name) {
       </header>
       <p v-if="catalogError" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
 
-      <section class="admin-metrics" aria-label="发布概览">
-        <div>
-          <span>已发布技能</span>
-          <strong>{{ publishedSkillCount }}</strong>
+      <section v-if="activeTab === 'overview'" class="admin-overview-page">
+        <div class="admin-overview-hero">
+          <div>
+            <span>Admin Console</span>
+            <h1>概览</h1>
+            <p>集中查看技能、专家、知识库和工具接入状态。</p>
+          </div>
+          <button class="admin-save-button" type="button" @click="refreshToolLists">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-for="path in iconPath('spark')" :key="path" :d="path" />
+            </svg>
+            刷新工具状态
+          </button>
         </div>
-        <div>
-          <span>已发布专家</span>
-          <strong>{{ publishedExpertCount }}</strong>
-        </div>
-        <div>
-          <span>已发布知识库</span>
-          <strong>{{ publishedKnowledgeCount }}</strong>
-        </div>
+
+        <section class="admin-overview-metrics" aria-label="发布概览">
+          <article>
+            <span>已发布技能</span>
+            <strong>{{ publishedSkillCount }}</strong>
+            <em>系统与网页技能总数</em>
+          </article>
+          <article>
+            <span>已发布专家</span>
+            <strong>{{ publishedExpertCount }}</strong>
+            <em>启用中的专家配置</em>
+          </article>
+          <article>
+            <span>已发布知识库</span>
+            <strong>{{ publishedKnowledgeCount }}</strong>
+            <em>公共知识库定义</em>
+          </article>
+          <article>
+            <span>入库文档</span>
+            <strong>{{ knowledgeDocumentTotal }}</strong>
+            <em>可检索资料数量</em>
+          </article>
+        </section>
+
+        <section class="admin-overview-grid">
+          <article class="admin-overview-panel">
+            <header>
+              <h2>工具接入</h2>
+              <button type="button" @click="activeTab = 'tools'">查看工具</button>
+            </header>
+            <dl class="admin-overview-stats">
+              <div>
+                <dt>系统工具</dt>
+                <dd>{{ enabledToolsetCount }} / {{ availableToolsets.length }}</dd>
+              </div>
+              <div>
+                <dt>MCP 服务</dt>
+                <dd>{{ availableMcpServers.length }}</dd>
+              </div>
+              <div>
+                <dt>已启用插件</dt>
+                <dd>{{ enabledPluginCount }} / {{ availablePlugins.length }}</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="admin-overview-panel">
+            <header>
+              <h2>内容资产</h2>
+              <button type="button" @click="activeTab = 'skills'">管理技能</button>
+            </header>
+            <dl class="admin-overview-stats">
+              <div>
+                <dt>网页技能</dt>
+                <dd>{{ managedSkills.length }}</dd>
+              </div>
+              <div>
+                <dt>专家团</dt>
+                <dd>{{ teams.length }}</dd>
+              </div>
+              <div>
+                <dt>知识库文档</dt>
+                <dd>{{ knowledgeDocumentTotal }}</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="admin-overview-panel admin-overview-log-panel">
+            <header>
+              <h2>最近发布</h2>
+              <span>{{ publishLogs.length }} 条</span>
+            </header>
+            <div class="admin-overview-log-list">
+              <p v-for="log in publishLogs" :key="`${log.title}-${log.time}`">
+                <strong>{{ log.title }}</strong>
+                <span>{{ log.detail }}</span>
+                <time>{{ log.time }}</time>
+              </p>
+              <p v-if="!publishLogs.length" class="admin-overview-empty-log">
+                <strong>暂无发布记录</strong>
+                <span>后续保存技能、专家、知识库等操作会自动写入服务器记录。</span>
+                <time>—</time>
+              </p>
+            </div>
+          </article>
+        </section>
       </section>
 
-      <section v-if="activeTab === 'brand'" class="admin-brand-workarea">
+      <section v-else-if="activeTab === 'brand'" class="admin-brand-workarea">
         <form class="admin-editor-panel admin-brand-form" @submit.prevent="saveBrandSettings">
           <header>
             <h2>基础设置</h2>
@@ -1764,6 +2149,140 @@ function iconPath(name) {
         </section>
       </section>
 
+      <section v-else-if="activeTab === 'models'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header admin-expert-filter-header">
+            <div class="admin-model-headline">
+              <strong>模型管理</strong>
+              <span>{{ availableModels.filter((model) => model.enabled !== false).length }} / {{ availableModels.length }} 启用</span>
+            </div>
+            <div class="admin-expert-header-actions">
+              <label class="admin-search admin-expert-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('search')" :key="path" :d="path" />
+                </svg>
+                <input v-model="modelSearch" type="search" placeholder="搜索模型" />
+              </label>
+              <button class="admin-icon-button" type="button" aria-label="新增模型" @click="openModelCreator">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <form v-if="modelFormOpen" class="admin-model-form" @submit.prevent="submitModelForm">
+            <div class="admin-field-grid">
+              <label class="admin-field">
+                <span>模型 ID <em>前台选择时提交</em></span>
+                <input v-model="modelForm.id" type="text" maxlength="96" :readonly="!!modelEditingId" placeholder="如 qwen-plus" />
+              </label>
+              <label class="admin-field">
+                <span>展示名称</span>
+                <input v-model="modelForm.name" type="text" maxlength="80" placeholder="如 通义千问 Plus" />
+              </label>
+              <label class="admin-field">
+                <span>真实模型名 <em>传给后端 provider</em></span>
+                <input v-model="modelForm.model" type="text" maxlength="128" placeholder="如 qwen-plus" />
+              </label>
+              <label class="admin-field">
+                <span>Provider</span>
+                <input v-model="modelForm.provider" type="text" maxlength="64" placeholder="openai / anthropic / ..." />
+              </label>
+            </div>
+            <div class="admin-field-grid">
+              <label class="admin-field">
+                <span>Base URL</span>
+                <input v-model="modelForm.base_url" type="text" maxlength="240" placeholder="https://api.example.com/v1" />
+              </label>
+              <label class="admin-field">
+                <span>API Key <em>{{ modelForm.has_api_key ? '留空保持原密钥' : '可选' }}</em></span>
+                <input v-model="modelForm.api_key" type="password" maxlength="400" placeholder="sk-..." autocomplete="new-password" />
+              </label>
+              <label class="admin-field">
+                <span>倍率 / 角标</span>
+                <input v-model="modelForm.rate" type="text" maxlength="24" placeholder="0.16x" />
+              </label>
+              <label class="admin-field">
+                <span>角标文字</span>
+                <input v-model="modelForm.badge" type="text" maxlength="24" placeholder="限时折扣" />
+              </label>
+            </div>
+            <div class="admin-model-form-footer">
+              <label class="admin-model-check">
+                <input v-model="modelForm.enabled" type="checkbox" />
+                启用
+              </label>
+              <label v-if="modelForm.has_api_key" class="admin-model-check danger">
+                <input v-model="modelForm.clear_api_key" type="checkbox" />
+                清除已保存密钥
+              </label>
+              <p v-if="modelError" class="admin-catalog-error">{{ modelError }}</p>
+              <div>
+                <button class="admin-upload-button" type="button" @click="closeModelForm">取消</button>
+                <button class="admin-save-button" type="submit" :disabled="modelSaving">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('save')" :key="path" :d="path" />
+                  </svg>
+                  {{ modelSaving ? "保存中..." : "保存模型" }}
+                </button>
+              </div>
+            </div>
+          </form>
+          <p v-else-if="modelError" class="admin-catalog-error admin-model-error">{{ modelError }}</p>
+
+          <div class="admin-catalog-grid admin-model-grid">
+            <article v-for="(model, index) in filteredModels" :key="model.id" class="admin-catalog-card admin-model-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-logo admin-catalog-logo" :class="skillColors[index % skillColors.length]">
+                  {{ (model.name || model.id || "?").slice(0, 1).toUpperCase() }}
+                </span>
+                <div class="admin-catalog-title">
+                  <h2>
+                    {{ model.name || model.id }}
+                    <em>{{ model.source === "system" ? "内置" : "自定义" }}</em>
+                  </h2>
+                  <p>{{ model.model || "沿用网关默认模型" }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: model.enabled === false }">
+                  {{ model.enabled === false ? "停用" : "启用" }}
+                </span>
+              </header>
+              <p class="admin-catalog-description">
+                {{ model.id === 'auto' ? 'Auto 会沿用服务器当前默认模型配置。' : (model.base_url || '未配置 Base URL，将沿用当前网关 provider/base_url。') }}
+              </p>
+              <div class="admin-catalog-tags">
+                <span>{{ model.provider || "默认 provider" }}</span>
+                <span>{{ model.rate || "未设倍率" }}</span>
+                <span>{{ model.has_api_key ? "已保存密钥" : "未保存密钥" }}</span>
+                <span v-if="model.badge">{{ model.badge }}</span>
+              </div>
+              <footer class="admin-catalog-foot">
+                <span>{{ model.id }}</span>
+                <div class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑模型" @click="openModelEditor(model)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('edit')" :key="path" />
+                    </svg>
+                  </button>
+                  <button v-if="model.id !== 'auto'" type="button" :aria-label="model.enabled === false ? '启用模型' : '停用模型'" @click="toggleModelEnabled(model)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('power')" :key="path" />
+                    </svg>
+                  </button>
+                  <button v-if="model.source !== 'system' && model.id !== 'auto'" type="button" aria-label="删除模型" @click="removeModel(model)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('trash')" :key="path" />
+                    </svg>
+                  </button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredModels.length" class="admin-field-hint">没有匹配的模型。</p>
+          </div>
+        </div>
+      </section>
+
       <section v-else-if="activeTab === 'skills'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header">
@@ -1791,20 +2310,34 @@ function iconPath(name) {
             </select>
           </label>
 
-          <div class="admin-catalog-grid admin-skill-grid">
-            <article v-for="skill in filteredSkills" :key="skill.name" class="admin-catalog-card">
+          <div v-if="activeEditorDialog === 'skill'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+
+          <div v-else class="admin-catalog-grid admin-skill-grid">
+            <article v-for="skill in filteredSkills" :key="skill.name" class="admin-catalog-card admin-skill-card">
               <header class="admin-catalog-card-head">
-                <span class="admin-logo admin-catalog-logo blue">{{ (skill.name || "?").slice(0, 1).toUpperCase() }}</span>
+                <span class="admin-logo admin-catalog-logo" :class="adminSkillColor(skill)">
+                  {{ (skill.name || "?").slice(0, 1).toUpperCase() }}
+                </span>
                 <div class="admin-catalog-title">
                   <h2>
                     {{ skill.name }}
                     <em>{{ isWebManagedSkill(skill.name) ? "网页" : "预置" }}</em>
                   </h2>
-                  <p>{{ skill.description || "（无描述）" }}</p>
+                  <p>{{ isWebManagedSkill(skill.name) ? "文本 SOP 技能" : "系统内置技能" }}</p>
                 </div>
+                <span class="admin-status" :class="{ off: !isWebManagedSkill(skill.name) }">
+                  {{ isWebManagedSkill(skill.name) ? "可编辑" : "只读" }}
+                </span>
               </header>
+
+              <p class="admin-catalog-description">{{ adminSkillDescription(skill) }}</p>
+
+              <div class="admin-catalog-tags">
+                <span v-for="tag in adminSkillTags(skill)" :key="`${skill.name}-${tag}`">{{ tag }}</span>
+              </div>
+
               <footer class="admin-catalog-foot">
-                <span>{{ adminSkillDisplayCat(skill) }}</span>
+                <span>{{ adminSkillDisplayCat(skill) }} · {{ skill.version ? `v${skill.version}` : "可用于专家/聊天" }}</span>
                 <div v-if="isWebManagedSkill(skill.name)" class="admin-row-actions admin-catalog-actions">
                   <button type="button" aria-label="编辑技能" @click="openSkillEditor(skill)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1824,23 +2357,207 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'experts'" class="admin-workarea">
+      <section v-else-if="activeTab === 'tools'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
-          <div class="admin-panel-header">
-            <label class="admin-search">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('search')" :key="path" :d="path" />
-              </svg>
-              <input v-model="expertSearch" type="search" placeholder="搜索专家" />
-            </label>
-            <button class="admin-icon-button" type="button" aria-label="新增专家" @click="openExpertCreator">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('plus')" :key="path" :d="path" />
-              </svg>
-            </button>
+          <div class="admin-panel-header admin-expert-filter-header">
+            <nav class="admin-expert-tabs" aria-label="工具管理子模块">
+              <button
+                v-for="item in toolModuleTabs"
+                :key="item.key"
+                type="button"
+                :class="{ active: activeToolModule === item.key }"
+                @click="activeToolModule = item.key"
+              >
+                {{ item.label }}
+                <span v-if="item.key === 'system'">({{ availableToolsets.length }})</span>
+                <span v-else-if="item.key === 'mcp'">({{ availableMcpServers.length }})</span>
+                <span v-else>({{ availablePlugins.length }})</span>
+              </button>
+            </nav>
+            <div class="admin-expert-header-actions">
+              <label class="admin-search admin-expert-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('search')" :key="path" :d="path" />
+                </svg>
+                <input v-model="toolSearch" type="search" placeholder="搜索工具" />
+              </label>
+              <button
+                v-if="activeToolModule === 'mcp'"
+                class="admin-icon-button"
+                type="button"
+                aria-label="接入 MCP"
+                @click="toolAddMode === 'mcp' ? closeToolAdd() : openMcpCreator()"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+                </svg>
+              </button>
+              <button
+                v-else-if="activeToolModule === 'plugin'"
+                class="admin-icon-button"
+                type="button"
+                aria-label="重载插件"
+                :disabled="pluginReloading"
+                @click="doReloadPlugins"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('spark')" :key="path" :d="path" />
+                </svg>
+              </button>
+            </div>
           </div>
 
-          <div class="admin-catalog-grid admin-expert-grid">
+          <div v-if="activeToolModule === 'system'" class="admin-catalog-grid admin-tool-grid">
+            <article v-for="(toolset, index) in filteredToolsets" :key="toolset.name" class="admin-catalog-card admin-tool-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-logo admin-catalog-logo" :class="skillColors[index % skillColors.length]">
+                  {{ (toolset.label || toolset.name || "?").slice(0, 1).toUpperCase() }}
+                </span>
+                <div class="admin-catalog-title">
+                  <h2>
+                    {{ toolset.label || toolset.name }}
+                    <em>{{ toolset.enabled ? "可用" : "未启用" }}</em>
+                  </h2>
+                  <p>{{ toolset.name }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: !toolset.enabled }">
+                  {{ toolset.enabled ? "启用" : "停用" }}
+                </span>
+              </header>
+              <p class="admin-catalog-description">{{ toolset.description || "系统工具集" }}</p>
+              <div class="admin-catalog-tags">
+                <span v-for="tool in (toolset.tools || []).slice(0, 4)" :key="`${toolset.name}-${tool}`">{{ tool }}</span>
+                <span v-if="(toolset.tools || []).length > 4">+{{ (toolset.tools || []).length - 4 }}</span>
+              </div>
+              <footer class="admin-catalog-foot">
+                <span>{{ toolset.configured ? "已配置密钥/环境" : "默认配置" }} · {{ (toolset.tools || []).length }} 个工具</span>
+              </footer>
+            </article>
+            <p v-if="!filteredToolsets.length" class="admin-field-hint">未获取到系统工具集。</p>
+          </div>
+
+          <div v-else-if="activeToolModule === 'mcp'" class="admin-tool-module">
+            <form v-if="toolAddMode === 'mcp'" class="admin-tool-manage-form" @submit.prevent="submitMcp">
+              <label class="admin-field">
+                <span>MCP 名称</span>
+                <input v-model="mcpForm.name" type="text" placeholder="如 plant-scada" maxlength="48" />
+              </label>
+              <label class="admin-field">
+                <span>服务地址 URL</span>
+                <input v-model="mcpForm.url" type="text" placeholder="https://host/mcp" />
+              </label>
+              <label class="admin-field">
+                <span>鉴权头 Authorization <em>（可选）</em></span>
+                <input v-model="mcpForm.auth" type="text" placeholder="Bearer xxxxx" />
+              </label>
+              <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
+              <div class="admin-tooladd-choices">
+                <button type="submit" :disabled="mcpAdding">{{ mcpAdding ? "接入中…" : "接入 MCP" }}</button>
+                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
+              </div>
+            </form>
+
+            <div class="admin-catalog-grid admin-tool-grid">
+              <article v-for="(mcp, index) in filteredMcpServers" :key="mcp.name" class="admin-catalog-card admin-tool-card">
+                <header class="admin-catalog-card-head">
+                  <span class="admin-logo admin-catalog-logo" :class="skillColors[(index + 2) % skillColors.length]">
+                    {{ (mcp.name || "?").slice(0, 1).toUpperCase() }}
+                  </span>
+                  <div class="admin-catalog-title">
+                    <h2>
+                      {{ mcp.name }}
+                      <em>MCP</em>
+                    </h2>
+                    <p>{{ mcp.transport || "url" }}</p>
+                  </div>
+                  <span class="admin-status" :class="{ off: mcp.enabled === false }">
+                    {{ mcp.enabled === false ? "停用" : "启用" }}
+                  </span>
+                </header>
+                <p class="admin-catalog-description">{{ mcp.url || "未配置 URL" }}</p>
+                <footer class="admin-catalog-foot">
+                  <span>外部 MCP 服务</span>
+                  <div class="admin-row-actions admin-catalog-actions">
+                    <button type="button" aria-label="删除 MCP" @click="removeMcp(mcp.name)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                      </svg>
+                    </button>
+                  </div>
+                </footer>
+              </article>
+              <p v-if="!filteredMcpServers.length" class="admin-field-hint">还没有接入 MCP。</p>
+            </div>
+          </div>
+
+          <div v-else class="admin-tool-module">
+            <p v-if="pluginReloadMsg" class="admin-field-hint admin-tool-notice">{{ pluginReloadMsg }}</p>
+            <div class="admin-catalog-grid admin-tool-grid">
+              <article v-for="(plugin, index) in filteredPlugins" :key="plugin.key || plugin.name" class="admin-catalog-card admin-tool-card">
+                <header class="admin-catalog-card-head">
+                  <span class="admin-logo admin-catalog-logo" :class="skillColors[(index + 4) % skillColors.length]">
+                    {{ (plugin.name || plugin.key || "?").slice(0, 1).toUpperCase() }}
+                  </span>
+                  <div class="admin-catalog-title">
+                    <h2>
+                      {{ plugin.name || plugin.key }}
+                      <em>{{ plugin.kind || "plugin" }}</em>
+                    </h2>
+                    <p>{{ plugin.key || plugin.source }}</p>
+                  </div>
+                  <span class="admin-status" :class="{ off: !plugin.enabled }">
+                    {{ plugin.enabled ? "启用" : "未启用" }}
+                  </span>
+                </header>
+                <p class="admin-catalog-description">{{ plugin.description || plugin.error || "暂无描述" }}</p>
+                <div class="admin-catalog-tags">
+                  <span>{{ plugin.source || "unknown" }}</span>
+                  <span>工具 {{ plugin.tools || 0 }}</span>
+                  <span v-if="plugin.version">v{{ plugin.version }}</span>
+                </div>
+                <footer class="admin-catalog-foot">
+                  <span>{{ plugin.error || "已被插件管理器发现" }}</span>
+                </footer>
+              </article>
+              <p v-if="!filteredPlugins.length" class="admin-field-hint">未发现插件。插件代码需先由运维放到服务器 ~/.hermes/plugins/，再重载。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'experts'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header admin-expert-filter-header">
+            <nav class="admin-expert-tabs" aria-label="专家分类">
+              <button
+                v-for="cat in adminExpertCategoryTabs"
+                :key="cat"
+                type="button"
+                :class="{ active: adminExpertCategory === cat }"
+                @click="adminExpertCategory = cat"
+              >
+                {{ cat }}
+                <span v-if="cat !== '全部'">({{ countExpertsInCategory(cat) }})</span>
+              </button>
+            </nav>
+            <div class="admin-expert-header-actions">
+              <label class="admin-search admin-expert-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('search')" :key="path" :d="path" />
+                </svg>
+                <input v-model="expertSearch" type="search" placeholder="搜索专家" />
+              </label>
+              <button class="admin-icon-button" type="button" aria-label="新增专家" @click="openExpertCreator">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="activeEditorDialog === 'expert'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+
+          <div v-else class="admin-catalog-grid admin-expert-grid">
             <article v-for="expert in filteredExperts" :key="expert.name" class="admin-catalog-card admin-expert-card">
               <header class="admin-catalog-card-head">
                 <span class="admin-logo admin-catalog-logo expert" :class="expert.color">{{ expert.initials }}</span>
@@ -1903,7 +2620,9 @@ function iconPath(name) {
             </button>
           </div>
 
-          <div class="admin-catalog-grid admin-expert-grid">
+          <div v-if="activeEditorDialog === 'team'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+
+          <div v-else class="admin-catalog-grid admin-expert-grid">
             <article v-for="team in filteredTeams" :key="team.name" class="admin-catalog-card admin-expert-card">
               <header class="admin-catalog-card-head">
                 <span class="admin-logo admin-catalog-logo expert" :class="team.color">{{ team.initials }}</span>
@@ -2030,26 +2749,6 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else class="admin-log-panel">
-        <article v-for="log in publishLogs" :key="`${log.title}-${log.time}`" class="admin-log-row">
-          <span>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M7 4.75h7.5L19 9.25v9.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.75V6.25a1.5 1.5 0 0 1 2-1.5Z"
-              />
-              <path d="M14 4.75v4.5h4.5" />
-              <path d="M8.5 13h7" />
-              <path d="M8.5 16h4.5" />
-            </svg>
-          </span>
-          <div>
-            <h2>{{ log.title }}</h2>
-            <p>{{ log.detail }}</p>
-          </div>
-          <time>{{ log.time }}</time>
-        </article>
-      </section>
-
       <div v-if="skillCatModalOpen" class="admin-modal-backdrop" style="z-index: 40;" @click.self="closeSkillCatManager">
         <div class="admin-editor-panel admin-modal-panel" role="dialog" aria-modal="true" aria-label="分类管理">
           <header>
@@ -2090,18 +2789,25 @@ function iconPath(name) {
         </div>
       </div>
 
-      <div v-if="activeEditorDialog" class="admin-modal-backdrop" @click.self="closeEditorDialog">
+      <Teleport
+        v-if="activeEditorDialog"
+        :to="['skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
+      >
+      <div
+        class="admin-modal-backdrop"
+        :class="{ 'admin-editor-page-backdrop': ['skill', 'expert', 'team'].includes(activeEditorDialog) }"
+        @click.self="closeEditorDialog"
+      >
         <form
           v-if="activeEditorDialog === 'skill'"
           class="admin-editor-panel admin-modal-panel"
-          role="dialog"
-          aria-modal="true"
+          role="region"
           aria-labelledby="skill-editor-title"
           @submit.prevent="saveSkill"
         >
           <header>
             <h2 id="skill-editor-title">{{ selectedSkillName ? "编辑技能" : "新建技能" }}</h2>
-            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+            <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
               </svg>
@@ -2166,14 +2872,13 @@ function iconPath(name) {
         <form
           v-else-if="activeEditorDialog === 'expert'"
           class="admin-editor-panel admin-modal-panel"
-          role="dialog"
-          aria-modal="true"
+          role="region"
           aria-labelledby="expert-editor-title"
           @submit.prevent="saveExpert"
         >
           <header>
             <h2 id="expert-editor-title">{{ selectedExpertName ? "编辑专家" : "新增专家" }}</h2>
-            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+            <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
               </svg>
@@ -2224,7 +2929,7 @@ function iconPath(name) {
           <label class="admin-field">
             <span>工具链 <em>（勾选该专家可用的工具集；不勾 = 用平台默认全部）</em></span>
           </label>
-          <div class="admin-toolset-grid">
+          <div class="admin-toolset-grid admin-expert-picker-grid">
             <label
               v-for="ts in expertToolsetOptions"
               :key="ts.name"
@@ -2245,7 +2950,7 @@ function iconPath(name) {
           </div>
 
           <!-- 已接入的 MCP 工具(和内置工具集一样可勾给专家) -->
-          <div v-if="availableMcpServers.length" class="admin-toolset-grid">
+          <div v-if="availableMcpServers.length" class="admin-toolset-grid admin-expert-picker-grid compact">
             <label
               v-for="m in availableMcpServers"
               :key="'mcp-' + m.name"
@@ -2265,50 +2970,6 @@ function iconPath(name) {
             </label>
           </div>
 
-          <!-- 新增工具入口 -->
-          <div class="admin-tooladd">
-            <button v-if="!toolAddMode" type="button" class="admin-tooladd-btn" @click="openToolAdd">＋ 新增工具</button>
-            <p v-if="pluginReloadMsg && !toolAddMode" class="admin-field-hint">{{ pluginReloadMsg }}</p>
-
-            <div v-else-if="toolAddMode === 'choice'" class="admin-tooladd-panel">
-              <p>新增哪种工具？</p>
-              <div class="admin-tooladd-choices">
-                <button type="button" @click="toolAddMode = 'mcp'">接入 MCP（外部服务 URL）</button>
-                <button type="button" @click="toolAddMode = 'plugin'">自己写插件</button>
-                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
-              </div>
-            </div>
-
-            <div v-else-if="toolAddMode === 'mcp'" class="admin-tooladd-panel">
-              <label class="admin-field"><span>MCP 名称</span>
-                <input v-model="mcpForm.name" type="text" placeholder="如 plant-scada" maxlength="48" />
-              </label>
-              <label class="admin-field"><span>服务地址 URL</span>
-                <input v-model="mcpForm.url" type="text" placeholder="https://host/mcp" />
-              </label>
-              <label class="admin-field"><span>鉴权头 Authorization <em>（可选）</em></span>
-                <input v-model="mcpForm.auth" type="text" placeholder="Bearer xxxxx" />
-              </label>
-              <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
-              <div class="admin-tooladd-choices">
-                <button type="button" :disabled="mcpAdding" @click="submitMcp">{{ mcpAdding ? "接入中…" : "接入" }}</button>
-                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
-              </div>
-            </div>
-
-            <div v-else-if="toolAddMode === 'plugin'" class="admin-tooladd-panel">
-              <p class="admin-field-hint">
-                自己写的工具（插件）属代码，<strong>不能在网页里写</strong>。请由开发/运维把插件放到服务器
-                <code>~/.hermes/plugins/&lt;名称&gt;/</code>，再点下面「重载」让它生效——其工具会出现在上方列表供勾选。
-              </p>
-              <p v-if="pluginReloadMsg" class="admin-field-hint">{{ pluginReloadMsg }}</p>
-              <div class="admin-tooladd-choices">
-                <button type="button" :disabled="pluginReloading" @click="doReloadPlugins">{{ pluginReloading ? "重载中…" : "重载插件目录" }}</button>
-                <button type="button" class="ghost" @click="closeToolAdd">取消</button>
-              </div>
-            </div>
-          </div>
-
           <label class="admin-field">
             <span>技能 <em>（勾选该专家加载的技能/SOP；召唤时随任务下发，让它按技能说明执行）</em></span>
           </label>
@@ -2321,7 +2982,7 @@ function iconPath(name) {
             </label>
             <span class="admin-skill-selected-count">已选 {{ (expertForm.skills || []).length }} 个</span>
           </div>
-          <div class="admin-toolset-grid">
+          <div class="admin-toolset-grid admin-expert-picker-grid">
             <label
               v-for="sk in filteredExpertSkills"
               :key="sk.name"
@@ -2354,7 +3015,7 @@ function iconPath(name) {
             </label>
             <span class="admin-skill-selected-count">已选 {{ (expertForm.knowledgeBases || []).length }} 个</span>
           </div>
-          <div class="admin-toolset-grid">
+          <div class="admin-toolset-grid admin-expert-picker-grid">
             <label
               v-for="kb in filteredExpertKnowledge"
               :key="kb.name"
@@ -2421,14 +3082,13 @@ function iconPath(name) {
         <form
           v-else-if="activeEditorDialog === 'team'"
           class="admin-editor-panel admin-modal-panel"
-          role="dialog"
-          aria-modal="true"
+          role="region"
           aria-labelledby="team-editor-title"
           @submit.prevent="saveTeam"
         >
           <header>
             <h2 id="team-editor-title">{{ selectedTeamName ? "编辑专家团" : "新增专家团" }}</h2>
-            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+            <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
               </svg>
@@ -2714,6 +3374,7 @@ function iconPath(name) {
           </template>
         </div>
       </div>
+      </Teleport>
     </main>
   </div>
 </template>

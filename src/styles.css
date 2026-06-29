@@ -993,6 +993,46 @@ h1 {
   color: var(--muted);
 }
 
+.composer-selected-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 12px;
+}
+
+.composer-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  min-height: 26px;
+  padding: 0 9px;
+  color: #3b3756;
+  border: 1px solid #d9d5f5;
+  border-radius: 5px;
+  background: #f1effb;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.composer-skill-chip:hover {
+  border-color: #b9aff0;
+  background: #e9e5fb;
+}
+
+.composer-skill-chip svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.composer-skill-chip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-inline-tools {
   gap: 12px;
   height: 24px;
@@ -1271,30 +1311,6 @@ h1 {
   width: 16px;
   height: 16px;
   color: #10b981;
-}
-
-.model-config-button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 43px;
-  padding: 0 18px;
-  color: #3f4650;
-  text-align: left;
-  border: 0;
-  border-top: 1px solid #e5e7eb;
-  background: #ffffff;
-  font-weight: 700;
-}
-
-.model-config-button:hover {
-  background: #f8fafc;
-}
-
-.model-config-button svg {
-  width: 15px;
-  height: 15px;
 }
 
 .skill-select {
@@ -1706,6 +1722,37 @@ h1 {
   align-self: flex-end;
   color: white;
   background: #242b35;
+}
+
+.message-skill-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.message-skill-strip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  min-height: 22px;
+  padding: 0 7px;
+  overflow: hidden;
+  color: #3f3a5f;
+  border: 1px solid #d8d2f3;
+  border-radius: 4px;
+  background: #efecfb;
+  font-size: 12px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-skill-strip svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
 }
 
 .message.assistant {

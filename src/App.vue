@@ -8,6 +8,7 @@ import {
   fetchSkills,
   fetchMySkills,
   saveMySkills,
+  fetchModels,
   listJobs,
   createJob,
   deleteJob,
@@ -379,12 +380,26 @@ async function refreshManagedCatalog() {
   applyBrowserBrand();
 }
 
+async function refreshModelOptions() {
+  const remoteModels = await fetchModels();
+  const enabledModels = (remoteModels.length ? remoteModels : defaultModelOptions)
+    .map(normalizeModelOption)
+    .filter((model) => model.enabled);
+  const nextModels = enabledModels.length ? enabledModels : defaultModelOptions.map(normalizeModelOption);
+  modelOptions.value = nextModels;
+  if (!nextModels.some((model) => model.id === selectedModel.value.id)) {
+    selectedModel.value = nextModels[0];
+  }
+}
+
 function refreshManagedCatalogOnFocus() {
   refreshManagedCatalog();
+  refreshModelOptions();
 }
 
 refreshManagedCatalog();
 refreshSkills(); // 真实技能(市场源),不依赖登录
+refreshModelOptions(); // 模型源来自后台模型管理;失败时用内置兜底
 
 function onGlobalClick() {
   if (taskMenuFor.value) taskMenuFor.value = null;
@@ -627,16 +642,34 @@ const workspaces = [
   "C:/Users/nding/Documents/Projects"
 ];
 
-const modelOptions = [
-  { name: "Auto", rate: "", icon: "layers", tone: "neutral" },
-  { name: "Hy3 preview", rate: "0.04x", icon: "spark", tone: "blue", badge: "限时折扣" },
-  { name: "GLM-5.1", rate: "1.06x", icon: "square", tone: "slate" },
-  { name: "GLM-5v-Turbo", rate: "0.95x", icon: "square", tone: "slate" },
-  { name: "MiniMax-M3", rate: "0.25x", icon: "wave", tone: "rose" },
-  { name: "Kimi-K2.6", rate: "0.59x", icon: "kimi", tone: "gray" },
-  { name: "Deepseek-V4-Flash", rate: "0.06x", icon: "deepseek", tone: "sky" },
-  { name: "Deepseek-V4-Pro", rate: "0.16x", icon: "deepseek", tone: "sky" }
+const defaultModelOptions = [
+  { id: "auto", name: "Auto", model: "", rate: "", icon: "layers", tone: "neutral", enabled: true },
+  { id: "hy3-preview", name: "Hy3 preview", model: "Hy3 preview", rate: "0.04x", icon: "spark", tone: "blue", badge: "限时折扣", enabled: true },
+  { id: "glm-5.1", name: "GLM-5.1", model: "GLM-5.1", rate: "1.06x", icon: "square", tone: "slate", enabled: true },
+  { id: "glm-5v-turbo", name: "GLM-5v-Turbo", model: "GLM-5v-Turbo", rate: "0.95x", icon: "square", tone: "slate", enabled: true },
+  { id: "minimax-m3", name: "MiniMax-M3", model: "MiniMax-M3", rate: "0.25x", icon: "wave", tone: "rose", enabled: true },
+  { id: "kimi-k2.6", name: "Kimi-K2.6", model: "Kimi-K2.6", rate: "0.59x", icon: "kimi", tone: "gray", enabled: true },
+  { id: "deepseek-v4-flash", name: "Deepseek-V4-Flash", model: "Deepseek-V4-Flash", rate: "0.06x", icon: "deepseek", tone: "sky", enabled: true },
+  { id: "deepseek-v4-pro", name: "Deepseek-V4-Pro", model: "Deepseek-V4-Pro", rate: "0.16x", icon: "deepseek", tone: "sky", enabled: true }
 ];
+
+function normalizeModelOption(model) {
+  const id = String(model.id || model.model || model.name || "").trim();
+  const name = String(model.name || id || "Auto").trim();
+  return {
+    id: id || "auto",
+    name,
+    model: String(model.model || "").trim(),
+    rate: String(model.rate || "").trim(),
+    icon: String(model.icon || (id === "auto" ? "layers" : "square")).trim(),
+    tone: String(model.tone || (id === "auto" ? "neutral" : "slate")).trim(),
+    badge: String(model.badge || "").trim(),
+    enabled: model.enabled !== false,
+    source: model.source || "system"
+  };
+}
+
+const modelOptions = ref(defaultModelOptions.map(normalizeModelOption));
 
 const activeSection = ref("home");
 const activeTask = ref("污水厂运行日报");
@@ -660,7 +693,7 @@ const skillSelectOpen = ref(false);
 const skillSelectSearch = ref("");
 const knowledgeSelectOpen = ref(false);
 const knowledgeSelectSearch = ref("");
-const selectedModel = ref(modelOptions[0]);
+const selectedModel = ref(modelOptions.value[0]);
 const selectedSkillNames = ref([]); // 聊天框手选的技能(多选,技能名);随 run 透传
 const selectedKnowledgeBase = ref(null);
 const selectedExpert = ref(null); // 当前召唤的专家(为新任务注入人设/方法论)
@@ -1052,6 +1085,11 @@ async function submitPrompt() {
   // 用户在聊天框手选的技能(从已安装),与专家技能合并去重,一并透传 /v1/runs。
   // 这样无专家的普通对话也能用上技能,有专家时叠加。
   const mergedSkills = Array.from(new Set([...agentSkills, ...selectedSkillNames.value]));
+  const mergedSkillObjects = mergedSkills.map((name) => {
+    const skill = installedSkills.value.find((item) => item.name === name) || allSkills.value.find((item) => item.name === name);
+    return skill ? { name: skill.name, description: skill.description, color: skill.color, initials: skill.initials } : { name, description: "", color: "purple", initials: String(name || "?").slice(0, 1).toUpperCase() };
+  });
+  const selectedRunModel = selectedModel.value?.id && selectedModel.value.id !== "auto" ? selectedModel.value.id : "";
   // 专家/团绑定的库 + 用户在聊天框手选的库,合并去重透传(后端据此授权 kb_search 检索范围)。
   const userKnowledgeBases = selectedKnowledgeBase.value ? [selectedKnowledgeBase.value.name] : [];
   const mergedKnowledgeBases = Array.from(new Set([...agentKnowledgeBases, ...userKnowledgeBases]));
@@ -1066,8 +1104,11 @@ async function submitPrompt() {
     knowledgeBase: knowledgeBaseForTask,
     expert: agentLabel, // 当前对话绑定的专家/团(展示用)
     instructions: agentInstructions, // 每轮透传给 /v1/runs 的 system prompt
+    model: selectedRunModel,
+    modelLabel: selectedModel.value?.name || "Auto",
     toolsets: agentToolsets, // 专家工具链(阶段2)
     skills: mergedSkills, // 专家技能 + 用户手选技能(合并去重)
+    skillObjects: mergedSkillObjects,
     teamMembers: agentTeamMembers, // 专家团成员完整配置(阶段4)
     knowledgeBases: mergedKnowledgeBases // 专家/团绑库 + 用户手选库(阶段3a)
   });
@@ -1139,6 +1180,7 @@ function runTurn(conversation, task, userMessage) {
         sessionId: conversation.sessionId,
         conversationHistory: conversation.history,
         sessionKey: currentUserId.value,
+        model: conversation.model,
         instructions: conversation.instructions, // 专家人设/方法论(无专家时为空,后端忽略)
         toolsets: conversation.toolsets, // 专家工具链(空则后端用平台默认)
         skills: conversation.skills, // 专家技能(空则后端忽略)
@@ -1363,6 +1405,27 @@ function toggleAutomationDay(day) {
     : [...selected, day];
 }
 
+function parseAutomationDateRange(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return {};
+  const parts = raw
+    .split(/\s*(?:至|到|~|—|-{2,})\s*/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (!parts.length || parts.length > 2 || parts.some((item) => !dateRe.test(item))) {
+    throw new Error("生效日期区间格式应为 2026-07-01 至 2026-12-31");
+  }
+  const [activeFrom, activeUntil] = parts;
+  if (activeUntil && activeFrom > activeUntil) {
+    throw new Error("生效日期区间的开始日期不能晚于结束日期");
+  }
+  return {
+    active_from: activeFrom,
+    ...(activeUntil ? { active_until: activeUntil } : {})
+  };
+}
+
 // 把前端"频率 + 时间 + 周几/间隔"转成后端 schedule 字符串
 const WEEKDAY_CRON = { 周日: 0, 周一: 1, 周二: 2, 周三: 3, 周四: 4, 周五: 5, 周六: 6 };
 function buildSchedule(f) {
@@ -1400,7 +1463,14 @@ async function submitAutomationForm() {
     automationError.value = "请先登录";
     return;
   }
-  const payload = { name: f.name.trim(), prompt: f.prompt, schedule: buildSchedule(f) };
+  let activeRange = {};
+  try {
+    activeRange = parseAutomationDateRange(f.dateRange);
+  } catch (e) {
+    automationError.value = String((e && e.message) || e);
+    return;
+  }
+  const payload = { name: f.name.trim(), prompt: f.prompt, schedule: buildSchedule(f), ...activeRange };
   if (f.frequency === "单次") payload.repeat = 1;
   try {
     await createJob(currentUserId.value, payload);
@@ -1936,6 +2006,21 @@ function iconPath(name) {
             placeholder="输入消息，描述你的任务"
             @keydown="onPromptKeydown"
           ></textarea>
+          <div v-if="selectedSkillObjects.length" class="composer-selected-skills" aria-label="已选择技能">
+            <button
+              v-for="skill in selectedSkillObjects"
+              :key="skill.name"
+              class="composer-skill-chip"
+              type="button"
+              :title="skill.description || skill.name"
+              @click="toggleSelectedSkill(skill.name)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('skills')" :key="path" :d="path" />
+              </svg>
+              <span>{{ skill.name }}</span>
+            </button>
+          </div>
           <div v-if="selectedFiles.length" class="file-strip">
             <span v-for="file in selectedFiles" :key="`${file.name}-${file.size}`" class="file-pill">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1963,13 +2048,13 @@ function iconPath(name) {
                 </button>
 
                 <div v-if="modelSelectOpen" class="model-select-popover">
-                  <header class="model-select-header">内置模型</header>
+                  <header class="model-select-header">可选模型</header>
                   <div class="model-select-list">
                     <button
                       v-for="model in modelOptions"
-                      :key="model.name"
+                      :key="model.id"
                       class="model-select-item"
-                      :class="{ active: selectedModel.name === model.name }"
+                      :class="{ active: selectedModel.id === model.id }"
                       type="button"
                       @click="pickModel(model)"
                     >
@@ -1981,17 +2066,11 @@ function iconPath(name) {
                       <span class="model-name">{{ model.name }}</span>
                       <span v-if="model.badge" class="model-badge">{{ model.badge }}</span>
                       <span class="model-rate">{{ model.rate }}</span>
-                      <svg v-if="selectedModel.name === model.name" class="model-check" viewBox="0 0 24 24" aria-hidden="true">
+                      <svg v-if="selectedModel.id === model.id" class="model-check" viewBox="0 0 24 24" aria-hidden="true">
                         <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
                       </svg>
                     </button>
                   </div>
-                  <button class="model-config-button" type="button">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('plus')" :key="path" :d="path" />
-                    </svg>
-                    配置自定义模型
-                  </button>
                 </div>
               </div>
 
@@ -2176,6 +2255,14 @@ function iconPath(name) {
             <template v-if="liveConversation">
               <template v-for="(turn, ti) in liveConversation.turns" :key="ti">
                 <article class="message user">
+                  <div v-if="liveConversation.skillObjects && liveConversation.skillObjects.length" class="message-skill-strip">
+                    <span v-for="skill in liveConversation.skillObjects" :key="skill.name">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path v-for="path in iconPath('skills')" :key="path" :d="path" />
+                      </svg>
+                      {{ skill.name }}
+                    </span>
+                  </div>
                   <p>{{ turn.user }}</p>
                 </article>
                 <article class="message assistant">
@@ -2729,23 +2816,6 @@ function iconPath(name) {
               <span>提示词</span>
               <div class="automation-prompt-box">
                 <textarea v-model="automationForm.prompt" rows="6" placeholder="输入自动化任务提示词"></textarea>
-                <div class="automation-prompt-tools">
-                  <button type="button">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('layers')" :key="path" :d="path" />
-                    </svg>
-                    Auto
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('chevronDown')" :key="path" :d="path" />
-                    </svg>
-                  </button>
-                  <button type="button">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('skills')" :key="path" :d="path" />
-                    </svg>
-                    Skills
-                  </button>
-                </div>
               </div>
             </label>
 
@@ -2796,7 +2866,7 @@ function iconPath(name) {
 
             <label class="automation-field">
               <span>生效日期区间 <em>（可选，留空表示始终生效。）</em></span>
-              <input v-model="automationForm.dateRange" type="text" placeholder="选择生效日期" />
+              <input v-model="automationForm.dateRange" type="text" placeholder="例：2026-07-01 至 2026-12-31" />
             </label>
           </div>
 

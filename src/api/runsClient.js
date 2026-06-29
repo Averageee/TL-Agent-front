@@ -11,12 +11,14 @@
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
  */
-export async function startRun({ input, sessionId, conversationHistory, sessionKey, instructions, toolsets, skills, teamMembers, knowledgeBases }) {
+export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, teamMembers, knowledgeBases }) {
   const body = {
     input,
     session_id: sessionId,
     conversation_history: conversationHistory || [],
   };
+  // 前台只选择模型；具体 provider/base_url/api_key 由后台模型管理保存，后端按 id 映射。
+  if (model) body.model = model;
   // 专家人设/方法论合成的 system prompt(可选)。后端 /v1/runs 已支持 instructions。
   if (instructions) body.instructions = instructions;
   // 专家工具链(可选):按 run 收窄工具集。后端做"请求∩平台默认"交集。
@@ -209,6 +211,100 @@ export async function reloadPlugins(adminId) {
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `重载失败 ${res.status}`);
+  return json;
+}
+
+/** 列服务器已发现插件(GET /api/plugins)。返回 PluginManager introspection 清单。 */
+export async function fetchPlugins() {
+  try {
+    const res = await fetch("/api/plugins", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 读取后台全局发布记录(GET /api/publish-logs)。 */
+export async function fetchPublishLogs() {
+  try {
+    const res = await fetch("/api/publish-logs", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 追加一条后台发布记录(POST /api/publish-logs,仅管理员)。 */
+export async function createPublishLog(adminId, payload) {
+  const res = await fetch("/api/publish-logs", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `发布记录写入失败 ${res.status}`);
+  return json;
+}
+
+// ── 模型管理:后台配置,前台只读选择 ─────────────────────────────
+
+/** 读取可选模型清单(GET /api/models)。不返回 api_key 明文。 */
+export async function fetchModels() {
+  try {
+    const res = await fetch("/api/models", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 新增模型配置(仅管理员)。payload: {id,name,model,provider,base_url,api_key,rate,badge,enabled}。 */
+export async function createModel(adminId, payload) {
+  const res = await fetch("/api/models", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `新增模型失败 ${res.status}`);
+  return json;
+}
+
+/** 更新模型配置(仅管理员)。api_key 省略时后端保留原密钥,传空字符串则清除。 */
+export async function updateModel(adminId, id, payload) {
+  const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `保存模型失败 ${res.status}`);
+  return json;
+}
+
+/** 删除自定义模型(仅管理员)。系统模型只能停用。 */
+export async function deleteModel(adminId, id) {
+  const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `删除模型失败 ${res.status}`);
   return json;
 }
 
