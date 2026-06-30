@@ -165,6 +165,12 @@ export function normalizeKnowledgeBase(knowledgeBase = {}) {
     color: skillColors.includes(knowledgeBase.color) ? knowledgeBase.color : "teal",
     enabled: knowledgeBase.enabled !== false,
     uploadedFile: String(knowledgeBase.uploadedFile || "").trim(),
+    chunkSize: Math.max(100, Math.min(4000, Number.parseInt(knowledgeBase.chunkSize, 10) || 500)),
+    chunkOverlap: Math.max(0, Math.min(1000, Number.parseInt(knowledgeBase.chunkOverlap, 10) || 80)),
+    embeddingModel: String(knowledgeBase.embeddingModel || "bge-m3").trim(),
+    rerankModel: String(knowledgeBase.rerankModel || "bge-reranker-v2-m3").trim(),
+    topK: Math.max(1, Math.min(50, Number.parseInt(knowledgeBase.topK, 10) || 5)),
+    scoreThreshold: Math.max(0, Math.min(1, Number.parseFloat(knowledgeBase.scoreThreshold) || 0)),
     updatedAt: String(knowledgeBase.updatedAt || todayLabel()).trim(),
     source: String(knowledgeBase.source || "admin").trim()
   };

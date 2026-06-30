@@ -1044,6 +1044,16 @@
   height: 11px;
 }
 
+.admin-knowledge-mark {
+  width: 29px;
+  height: 29px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .admin-knowledge-title {
   min-width: 0;
 }
@@ -2941,4 +2951,135 @@
     border-right: 0;
     border-bottom: 1px solid #e7eaed;
   }
+}
+
+/* 知识库 v2：更清晰的资产卡片与四步建库配置。 */
+.admin-knowledge-grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px; padding: 18px; }
+.admin-knowledge-card {
+  gap: 16px; min-height: 286px; padding: 22px; overflow: visible;
+  border-color: #e3e8ef; border-radius: 18px;
+  background: radial-gradient(circle at 100% 0, rgba(20,184,166,.09), transparent 38%), linear-gradient(180deg,#fff,#fbfdfd);
+  box-shadow: 0 10px 30px rgba(15,23,42,.06); transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.admin-knowledge-card:hover { border-color: #b9d9d4; box-shadow: 0 16px 38px rgba(15,118,110,.1); transform: translateY(-2px); }
+.admin-knowledge-title small { width: fit-content; padding: 3px 8px; color: #0f766e; border-radius: 999px; background: #e8f7f4; font-weight: 700; }
+.admin-knowledge-description { min-height: 42px; }
+.admin-knowledge-pipeline { display: grid; gap: 7px; padding: 12px 14px; border: 1px solid #e7ecef; border-radius: 13px; background: rgba(248,250,252,.9); }
+.admin-knowledge-pipeline span { display: grid; grid-template-columns: 82px minmax(0,1fr); gap: 10px; color: #475569; font-size: 12px; }
+.admin-knowledge-pipeline b { color: #0f172a; font-weight: 800; }
+.admin-knowledge-card-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid #edf1f3; }
+.admin-knowledge-topk { margin-left: auto; padding: 3px 8px; color: #0f766e; border-radius: 999px; background: #e8f7f4; font-weight: 800; }
+
+.admin-kb-config-step { display: grid; gap: 18px; }
+.admin-kb-config-step .admin-knowledge-create-header { align-items: flex-start; margin: 0; padding-bottom: 16px; border-bottom: 1px solid #edf0f4; }
+.admin-kb-config-step .admin-knowledge-create-header span { color: #0f766e; font-size: 12px; font-weight: 900; letter-spacing: .08em; }
+.admin-kb-config-step .admin-knowledge-create-header h2 { margin-top: 5px; font-size: 22px; }
+.admin-kb-config-step .admin-knowledge-create-header p { margin: 6px 0 0; color: #64748b; font-size: 13px; }
+.admin-kb-mode-card { position: relative; display: grid; grid-template-columns: 46px minmax(0,1fr) auto; gap: 13px; align-items: center; padding: 16px; border: 1px solid #dfe5eb; border-radius: 15px; background: #fbfcfd; }
+.admin-kb-mode-card.active { border-color: #14a894; background: linear-gradient(135deg,#f0fcf9,#fff); box-shadow: 0 0 0 1px rgba(20,168,148,.12); }
+.admin-kb-mode-icon { display: grid; width: 46px; height: 46px; color: #fff; border-radius: 13px; background: linear-gradient(135deg,#0f766e,#2dd4bf); place-items: center; font-weight: 900; }
+.admin-kb-mode-card strong,.admin-kb-mode-card p { display: block; margin: 0; }
+.admin-kb-mode-card p { margin-top: 4px; color: #64748b; font-size: 13px; }
+.admin-kb-mode-card > em { padding: 4px 8px; color: #0f766e; border: 1px solid #99d8ce; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 800; }
+.admin-kb-setting-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.admin-kb-number-field { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; border: 1px solid #dfe5eb; border-radius: 10px; background: #f8fafc; }
+.admin-kb-number-field input { border: 0; background: transparent; }
+.admin-kb-number-field em { padding-right: 13px; color: #64748b; font-size: 12px; font-style: normal; }
+.admin-kb-model-select select { min-height: 48px; }
+.admin-kb-config-model { justify-self: start; padding: 0; color: #0f766e; border: 0; background: transparent; font-weight: 800; }
+.admin-kb-model-empty { padding: 12px; color: #9a5b00; border-radius: 10px; background: #fff7e6; font-size: 13px; }
+.admin-kb-step-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 16px; border-top: 1px solid #edf0f4; }
+.admin-kb-step-actions .admin-next-button { margin-top: 0; }
+.admin-kb-settings-divider { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 6px; padding-top: 16px; border-top: 1px solid #e8ecf0; }
+.admin-kb-settings-divider span { color: #64748b; font-size: 12px; }
+
+@media (max-width: 760px) {
+  .admin-knowledge-grid,.admin-kb-setting-grid { grid-template-columns: 1fr; }
+  .admin-knowledge-pipeline span { grid-template-columns: 72px minmax(0,1fr); }
+}
+
+/* 模型按用途分类；新增/编辑使用与专家一致的整页工作区。 */
+.admin-model-tabs {
+  flex: 0 0 auto;
+  gap: 28px;
+  min-height: 52px;
+  padding: 6px 16px;
+  border-bottom: 1px solid #edf0f4;
+  background: #fbfcfd;
+}
+
+.admin-model-tabs button {
+  position: relative;
+}
+
+.admin-model-tabs button.active::after {
+  position: absolute;
+  right: 0;
+  bottom: -7px;
+  left: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: #0f9f8a;
+  content: "";
+}
+
+.admin-model-page-form > header > div h2,
+.admin-model-page-form > header > div p {
+  margin: 0;
+}
+
+.admin-model-page-form > header > div p {
+  margin-top: 4px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.admin-model-editor-section {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid #e3e8ee;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #ffffff, #fbfcfd);
+}
+
+.admin-model-editor-section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.admin-model-editor-section-title strong {
+  color: #101828;
+  font-size: 16px;
+}
+
+.admin-model-editor-section-title span {
+  color: #667085;
+  font-size: 12px;
+}
+
+.admin-model-page-actions {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.admin-model-secret-note {
+  margin: 0;
+  padding: 11px 13px;
+  color: #475467;
+  border: 1px solid #d9ebe7;
+  border-radius: 10px;
+  background: #f2fbf8;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+@media (max-width: 760px) {
+  .admin-model-tabs { gap: 18px; }
+  .admin-model-editor-section-title { align-items: flex-start; flex-direction: column; }
 }

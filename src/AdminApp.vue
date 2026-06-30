@@ -527,6 +527,7 @@ const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择�
 const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示)
 const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
 const modelSearch = ref("");
+const modelCategory = ref("chat");
 const modelFormOpen = ref(false);
 const modelEditingId = ref("");
 const modelSaving = ref(false);
@@ -575,7 +576,7 @@ async function refreshToolLists() {
 }
 
 async function refreshModelList() {
-  availableModels.value = await fetchModels();
+  availableModels.value = await fetchModels(adminId.value);
 }
 
 function createEmptyModel() {
@@ -584,19 +585,28 @@ function createEmptyModel() {
     name: "",
     model: "",
     provider: "",
+    baseUrl: "",
+    apiKey: "",
+    apiMode: "chat_completions",
+    contextLength: 0,
+    credentialConfigured: false,
     rate: "",
     badge: "",
     icon: "square",
     tone: "slate",
+    type: "chat",
+    dim: 1024,
     enabled: true
   };
 }
 
 function openModelCreator() {
   modelForm.value = createEmptyModel();
+  modelForm.value.type = modelCategory.value;
   modelEditingId.value = "";
   modelError.value = "";
   modelFormOpen.value = true;
+  activeEditorDialog.value = "model";
 }
 
 function openModelEditor(model) {
@@ -605,22 +615,31 @@ function openModelEditor(model) {
     name: model.name || "",
     model: model.model || "",
     provider: model.provider || "",
+    baseUrl: model.base_url || "",
+    apiKey: "",
+    apiMode: model.api_mode || "chat_completions",
+    contextLength: Number(model.context_length) || 0,
+    credentialConfigured: model.credential_configured === true,
     rate: model.rate || "",
     badge: model.badge || "",
     icon: model.icon || "square",
     tone: model.tone || "slate",
+    type: model.type || "chat",
+    dim: Number(model.dim) || 1024,
     enabled: model.enabled !== false,
     source: model.source || "custom"
   };
   modelEditingId.value = model.id || "";
   modelError.value = "";
   modelFormOpen.value = true;
+  activeEditorDialog.value = "model";
 }
 
 function closeModelForm() {
   modelFormOpen.value = false;
   modelEditingId.value = "";
   modelError.value = "";
+  if (activeEditorDialog.value === "model") activeEditorDialog.value = "";
 }
 
 async function submitModelForm() {
@@ -631,10 +650,16 @@ async function submitModelForm() {
     name: form.name.trim(),
     model: form.model.trim(),
     provider: form.provider.trim(),
+    base_url: form.baseUrl.trim(),
+    api_key: form.apiKey.trim(),
+    api_mode: form.type === "chat" ? form.apiMode : "chat_completions",
+    context_length: Number(form.contextLength) || 0,
     rate: form.rate.trim(),
     badge: form.badge.trim(),
     icon: form.icon,
     tone: form.tone,
+    type: form.type,
+    dim: form.type === "embedding" ? Number(form.dim) : 0,
     enabled: form.enabled
   };
   if (!/^[A-Za-z0-9_.:@+-]{1,96}$/.test(payload.id)) {
@@ -643,8 +668,8 @@ async function submitModelForm() {
   }
   if (!payload.name) payload.name = payload.id;
   if (!payload.model && payload.id !== "auto") payload.model = payload.id;
-  if (payload.id !== "auto" && !payload.provider) {
-    modelError.value = "请填写服务器已经配置凭据的 Provider";
+  if (payload.id !== "auto" && !/^https?:\/\//i.test(payload.base_url)) {
+    modelError.value = "请填写以 http:// 或 https:// 开头的 API Base URL";
     return;
   }
   modelSaving.value = true;
@@ -686,6 +711,10 @@ function knowledgeDocCount(kbName) {
   return kbStats.value[kbName] || 0;
 }
 
+function configuredModelName(modelId) {
+  return availableModels.value.find((model) => model.id === modelId)?.name || modelId || "未配置";
+}
+
 // 拉某库真实文档列表(进入"文件明细"时调用)。
 async function loadKnowledgeDocs(kbName) {
   knowledgeDocError.value = "";
@@ -707,7 +736,7 @@ async function onKnowledgeDocUpload(event) {
   knowledgeDocBusy.value = true;
   try {
     for (const file of files) {
-      const r = await uploadKbDocument(adminId.value, kbName, file);
+      const r = await uploadKbDocument(adminId.value, kbName, file, selectedKnowledgeForFiles.value || {});
       pushLog("知识库文档已入库", `${kbName} · ${file.name} · ${r.chunks || 0} 个分段`);
     }
     await loadKnowledgeDocs(kbName);
@@ -950,6 +979,7 @@ function setAdminId(value) {
   if (adminId.value) localStorage.setItem("hermes_admin_uid", adminId.value);
   else localStorage.removeItem("hermes_admin_uid");
   refreshSkillLists(); // 登录/登出后刷新可编辑技能(/api/skills 需管理员)
+  refreshModelList();
   if (adminId.value) refreshFeedbackList();
   else feedbackItems.value = [];
 }
@@ -1069,6 +1099,14 @@ const knowledgeCreateFile = ref(null);    // 新建流程里选中的真实文�
 const knowledgeCreateBusy = ref(false);   // 创建+上传进行中
 const knowledgeCreateError = ref("");     // 创建/上传错误提示
 const knowledgeCreateResult = ref(null);  // 入库结果 {doc_id, chunks, vectors}
+const embeddingModels = computed(() => {
+  const items = availableModels.value.filter((model) => model.type === "embedding" && model.enabled !== false);
+  return items.length ? items : [{ id: "bge-m3", name: "BGE-M3", model: "BAAI/bge-m3", dim: 1024, type: "embedding" }];
+});
+const rerankModels = computed(() => {
+  const items = availableModels.value.filter((model) => model.type === "rerank" && model.enabled !== false);
+  return items.length ? items : [{ id: "bge-reranker-v2-m3", name: "BGE Reranker V2 M3", model: "BAAI/bge-reranker-v2-m3", type: "rerank" }];
+});
 
 const skills = computed(() => mergeByName([...adminCatalog.value.skills, ...sharedSeedSkills]));
 const experts = computed(() => mergeByName([...adminCatalog.value.experts, ...sharedSeedExperts]));
@@ -1271,14 +1309,17 @@ const filteredPlugins = computed(() => {
 
 const filteredModels = computed(() => {
   const keyword = modelSearch.value.trim().toLowerCase();
-  const items = availableModels.value || [];
+  const items = (availableModels.value || []).filter((model) => (model.type || "chat") === modelCategory.value);
   if (!keyword) return items;
-  return items.filter((model) =>
-    `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.badge || ""}`
-      .toLowerCase()
-      .includes(keyword)
-  );
+  return items.filter((model) => `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.badge || ""}`
+    .toLowerCase().includes(keyword));
 });
+
+const modelCategoryTabs = computed(() => [
+  { key: "chat", label: "对话模型", count: availableModels.value.filter((model) => (model.type || "chat") === "chat").length },
+  { key: "embedding", label: "Embedding 模型", count: availableModels.value.filter((model) => model.type === "embedding").length },
+  { key: "rerank", label: "Rerank 模型", count: availableModels.value.filter((model) => model.type === "rerank").length }
+]);
 
 const publishedSkillCount = computed(() => availableSkills.value.length); // 真实技能数(与技能页一致)
 const publishedExpertCount = computed(() => experts.value.filter((expert) => expert.enabled !== false).length);
@@ -1344,6 +1385,12 @@ function createEmptyKnowledgeBase() {
     color: "teal",
     enabled: true,
     uploadedFile: "",
+    chunkSize: 500,
+    chunkOverlap: 80,
+    embeddingModel: "bge-m3",
+    rerankModel: "bge-reranker-v2-m3",
+    topK: 5,
+    scoreThreshold: 0,
     updatedAt: todayLabel(),
     source: "admin"
   };
@@ -1414,6 +1461,19 @@ function pushLog(title, detail) {
     });
 }
 
+function goToKnowledgeStep(step) {
+  knowledgeCreateError.value = "";
+  knowledgeCreateStep.value = step;
+}
+
+function configureKnowledgeModel(type) {
+  closeEditorDialog();
+  activeTab.value = "models";
+  openModelCreator();
+  modelForm.value.type = type;
+  if (type === "embedding") modelForm.value.dim = 1024;
+}
+
 function saveBrandSettings() {
   const saved = normalizeBrandSettings({
     ...brandForm.value,
@@ -1445,6 +1505,11 @@ function switchAdminTab(tab) {
 }
 
 function closeEditorDialog() {
+  if (activeEditorDialog.value === "model") {
+    modelFormOpen.value = false;
+    modelEditingId.value = "";
+    modelError.value = "";
+  }
   activeEditorDialog.value = "";
   openKnowledgeMenuName.value = "";
 }
@@ -1769,7 +1834,7 @@ async function createKnowledgeFromUpload() {
       return;
     }
     if (knowledgeCreateFile.value) {
-      knowledgeCreateResult.value = await uploadKbDocument(adminId.value, saved.name, knowledgeCreateFile.value);
+      knowledgeCreateResult.value = await uploadKbDocument(adminId.value, saved.name, knowledgeCreateFile.value, saved);
       kbStats.value = await fetchKbStats();
     }
     const chunks = knowledgeCreateResult.value && knowledgeCreateResult.value.chunks;
@@ -2243,56 +2308,21 @@ function iconPath(name) {
             </div>
           </div>
 
-          <form v-if="modelFormOpen" class="admin-model-form" @submit.prevent="submitModelForm">
-            <div class="admin-field-grid">
-              <label class="admin-field">
-                <span>模型 ID <em>前台选择时提交</em></span>
-                <input v-model="modelForm.id" type="text" maxlength="96" :readonly="!!modelEditingId" placeholder="如 qwen-plus" />
-              </label>
-              <label class="admin-field">
-                <span>展示名称</span>
-                <input v-model="modelForm.name" type="text" maxlength="80" placeholder="如 通义千问 Plus" />
-              </label>
-              <label class="admin-field">
-                <span>真实模型名 <em>传给后端 provider</em></span>
-                <input v-model="modelForm.model" type="text" maxlength="128" placeholder="如 qwen-plus" />
-              </label>
-              <label class="admin-field">
-                <span>Provider <em>必须已在服务器配置凭据</em></span>
-                <input v-model="modelForm.provider" type="text" maxlength="64" placeholder="如 zai / anthropic / openrouter" />
-              </label>
-            </div>
-            <div class="admin-field-grid">
-              <label class="admin-field">
-                <span>倍率 / 角标</span>
-                <input v-model="modelForm.rate" type="text" maxlength="24" placeholder="0.16x" />
-              </label>
-              <label class="admin-field">
-                <span>角标文字</span>
-                <input v-model="modelForm.badge" type="text" maxlength="24" placeholder="限时折扣" />
-              </label>
-            </div>
-            <p class="admin-field-hint admin-model-provider-hint">
-              Provider 的 API Key、Base URL 和认证方式由运维在服务器 config.yaml / .env 中维护。
-            </p>
-            <div class="admin-model-form-footer">
-              <label class="admin-model-check">
-                <input v-model="modelForm.enabled" type="checkbox" />
-                启用
-              </label>
-              <p v-if="modelError" class="admin-catalog-error">{{ modelError }}</p>
-              <div>
-                <button class="admin-upload-button" type="button" @click="closeModelForm">取消</button>
-                <button class="admin-save-button" type="submit" :disabled="modelSaving">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path v-for="path in iconPath('save')" :key="path" :d="path" />
-                  </svg>
-                  {{ modelSaving ? "保存中..." : "保存模型" }}
-                </button>
-              </div>
-            </div>
-          </form>
-          <p v-else-if="modelError" class="admin-catalog-error admin-model-error">{{ modelError }}</p>
+          <div v-if="activeEditorDialog === 'model'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+
+          <template v-else>
+          <nav class="admin-expert-tabs admin-model-tabs" aria-label="模型分类">
+            <button
+              v-for="tab in modelCategoryTabs"
+              :key="tab.key"
+              type="button"
+              :class="{ active: modelCategory === tab.key }"
+              @click="modelCategory = tab.key"
+            >
+              {{ tab.label }} <span>{{ tab.count }}</span>
+            </button>
+          </nav>
+          <p v-if="modelError" class="admin-catalog-error admin-model-error">{{ modelError }}</p>
 
           <div class="admin-catalog-grid admin-model-grid">
             <article v-for="(model, index) in filteredModels" :key="model.id" class="admin-catalog-card admin-model-card">
@@ -2304,6 +2334,7 @@ function iconPath(name) {
                   <h2>
                     {{ model.name || model.id }}
                     <em>{{ model.source === "system" ? "内置" : "自定义" }}</em>
+                    <em>{{ model.type === "embedding" ? "Embedding" : model.type === "rerank" ? "Rerank" : "对话" }}</em>
                   </h2>
                   <p>{{ model.model || "沿用网关默认模型" }}</p>
                 </div>
@@ -2312,17 +2343,18 @@ function iconPath(name) {
                 </span>
               </header>
               <p class="admin-catalog-description">
-                {{ model.id === 'auto' ? '沿用服务器当前默认模型配置。' : (model.provider ? `使用服务器 Provider：${model.provider}` : '尚未绑定服务器 Provider，当前不可启用。') }}
+                {{ model.id === 'auto' ? '沿用服务器当前默认模型配置。' : (model.base_url ? `${model.base_url} · ${model.credential_configured ? '凭据已配置' : '无 API Key'}` : '尚未完成真实连接配置。') }}
               </p>
               <div class="admin-catalog-tags">
-                <span>{{ model.provider || "待配置 provider" }}</span>
+                <span v-if="model.type === 'chat'">{{ model.api_mode || "chat_completions" }}</span>
+                <span v-if="model.type === 'embedding'">{{ model.dim }} 维</span>
                 <span>{{ model.rate || "未设倍率" }}</span>
                 <span v-if="model.badge">{{ model.badge }}</span>
               </div>
               <footer class="admin-catalog-foot">
                 <span>{{ model.id }}</span>
                 <div class="admin-row-actions admin-catalog-actions">
-                  <button type="button" aria-label="编辑模型" @click="openModelEditor(model)">
+                  <button v-if="model.id !== 'auto'" type="button" aria-label="编辑模型" @click="openModelEditor(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('edit')" :key="path" />
                     </svg>
@@ -2342,6 +2374,7 @@ function iconPath(name) {
             </article>
             <p v-if="!filteredModels.length" class="admin-field-hint">没有匹配的模型。</p>
           </div>
+          </template>
         </div>
       </section>
 
@@ -2747,17 +2780,17 @@ function iconPath(name) {
             <article v-for="knowledgeBase in filteredKnowledgeBases" :key="knowledgeBase.name" class="admin-knowledge-card">
               <div class="admin-knowledge-card-head">
                 <span class="admin-knowledge-avatar" :class="knowledgeBase.color">
-                  {{ knowledgeBase.initials }}
-                  <span class="admin-knowledge-avatar-badge">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('database')" :key="path" :d="path" />
-                    </svg>
-                  </span>
+                  <svg class="admin-knowledge-mark" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 6.2C5 4.98 8.13 4 12 4s7 .98 7 2.2-3.13 2.2-7 2.2-7-.98-7-2.2Z" />
+                    <path d="M5 6.2v5.6C5 13.02 8.13 14 12 14s7-.98 7-2.2V6.2" />
+                    <path d="M5 11.8v5.8c0 1.22 3.13 2.2 7 2.2s7-.98 7-2.2v-5.8" />
+                    <path d="m15.8 9.1.55 1.25 1.25.55-1.25.55-.55 1.25-.55-1.25L14 10.9l1.25-.55.55-1.25Z" />
+                  </svg>
                 </span>
                 <div class="admin-knowledge-title">
                   <h2>{{ knowledgeBase.name }}</h2>
                   <p>{{ knowledgeBase.owner }} · 编辑于 {{ knowledgeBase.updatedAt || "刚刚" }}</p>
-                  <small>{{ knowledgeBase.category }} · 经济 · 倒排索引</small>
+                  <small>{{ knowledgeBase.category }} · 高质量索引</small>
                 </div>
                 <div class="admin-knowledge-menu-wrap">
                   <button
@@ -2790,21 +2823,26 @@ function iconPath(name) {
 
               <p class="admin-knowledge-description">{{ knowledgeBase.description }}</p>
 
+              <div class="admin-knowledge-pipeline">
+                <span><b>Embedding</b>{{ configuredModelName(knowledgeBase.embeddingModel) }}</span>
+                <span><b>检索</b>混合检索 + RRF</span>
+                <span><b>Rerank</b>{{ configuredModelName(knowledgeBase.rerankModel) }}</span>
+              </div>
+
               <footer class="admin-knowledge-card-foot">
                 <button class="admin-knowledge-file-button" type="button" @click="openKnowledgeFiles(knowledgeBase)">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('file')" :key="path" :d="path" />
                   </svg>
-                  {{ knowledgeDocCount(knowledgeBase.name) }}
+                  {{ knowledgeDocCount(knowledgeBase.name) }} 份文档
                 </button>
                 <span>
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('bot')" :key="path" :d="path" />
                   </svg>
-                  0
+                  {{ knowledgeBase.chunkSize }} / {{ knowledgeBase.chunkOverlap }} 字符
                 </span>
-                <span>/</span>
-                <span>更新于 {{ knowledgeBase.updatedAt || "刚刚" }}</span>
+                <span class="admin-knowledge-topk">Top {{ knowledgeBase.topK }}</span>
               </footer>
             </article>
           </div>
@@ -2978,15 +3016,90 @@ function iconPath(name) {
 
       <Teleport
         v-if="activeEditorDialog"
-        :to="['skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
+        :to="['model', 'skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
       >
       <div
         class="admin-modal-backdrop"
-        :class="{ 'admin-editor-page-backdrop': ['skill', 'expert', 'team'].includes(activeEditorDialog) }"
+        :class="{ 'admin-editor-page-backdrop': ['model', 'skill', 'expert', 'team'].includes(activeEditorDialog) }"
         @click.self="closeEditorDialog"
       >
         <form
-          v-if="activeEditorDialog === 'skill'"
+          v-if="activeEditorDialog === 'model'"
+          class="admin-editor-panel admin-modal-panel admin-model-page-form"
+          role="region"
+          aria-labelledby="model-editor-title"
+          @submit.prevent="submitModelForm"
+        >
+          <header>
+            <div>
+              <h2 id="model-editor-title">{{ modelEditingId ? "编辑模型" : "新增模型" }}</h2>
+              <p>{{ modelForm.type === "embedding" ? "Embedding 模型" : modelForm.type === "rerank" ? "Rerank 模型" : "对话模型" }}</p>
+            </div>
+            <button class="admin-icon-button" type="button" aria-label="返回模型列表" @click="closeModelForm">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
+          </header>
+
+          <section class="admin-model-editor-section">
+            <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>用于模型目录展示和运行时路由</span></div>
+            <div class="admin-field-grid">
+              <label class="admin-field"><span>模型 ID <em>前台选择时提交</em></span><input v-model="modelForm.id" type="text" maxlength="96" :readonly="!!modelEditingId" placeholder="如 qwen-plus" /></label>
+              <label class="admin-field"><span>展示名称</span><input v-model="modelForm.name" type="text" maxlength="80" placeholder="如 通义千问 Plus" /></label>
+              <label class="admin-field"><span>真实模型名 <em>传给后端 Provider</em></span><input v-model="modelForm.model" type="text" maxlength="128" placeholder="如 qwen-plus" /></label>
+            </div>
+          </section>
+
+          <section class="admin-model-editor-section">
+            <div class="admin-model-editor-section-title"><strong>真实连接</strong><span>保存后同步写入服务器 Provider 配置与受权限保护的凭据池</span></div>
+            <label class="admin-field">
+              <span>API Base URL <em>包含服务版本路径，如 /v1</em></span>
+              <input v-model="modelForm.baseUrl" type="url" maxlength="500" placeholder="https://api.example.com/v1" required />
+            </label>
+            <div class="admin-field-grid">
+              <label class="admin-field">
+                <span>API Key <em>{{ modelForm.credentialConfigured ? "已配置；留空表示保留原值" : "无密钥本地服务可留空" }}</em></span>
+                <input v-model="modelForm.apiKey" type="password" maxlength="4096" autocomplete="new-password" :placeholder="modelForm.credentialConfigured ? '••••••••（留空不修改）' : '输入该模型服务的 API Key'" />
+              </label>
+              <label v-if="modelForm.type === 'chat'" class="admin-field">
+                <span>接口协议</span>
+                <select v-model="modelForm.apiMode">
+                  <option value="chat_completions">OpenAI Chat Completions</option>
+                  <option value="codex_responses">OpenAI Responses</option>
+                  <option value="anthropic_messages">Anthropic Messages</option>
+                </select>
+              </label>
+              <label class="admin-field">
+                <span>上下文长度 <em>可选，0 表示由服务自动判断</em></span>
+                <input v-model.number="modelForm.contextLength" type="number" min="0" max="10000000" step="1024" />
+              </label>
+            </div>
+            <p class="admin-model-secret-note">
+              API Key 只随本次保存请求发送，后端写入 Hermes 原生 auth.json 凭据池；不会写入模型目录、接口响应、浏览器存储或日志。
+            </p>
+          </section>
+
+          <section class="admin-model-editor-section">
+            <div class="admin-model-editor-section-title"><strong>类型与展示</strong><span>Embedding 模型必须填写准确的输出维度</span></div>
+            <div class="admin-field-grid">
+              <label class="admin-field"><span>模型类型</span><select v-model="modelForm.type" :disabled="!!modelEditingId && modelForm.source === 'system'"><option value="chat">对话模型</option><option value="embedding">Embedding 模型</option><option value="rerank">Rerank 模型</option></select></label>
+              <label v-if="modelForm.type === 'embedding'" class="admin-field"><span>向量维度</span><input v-model.number="modelForm.dim" type="number" min="1" max="65536" step="1" required /></label>
+              <label class="admin-field"><span>倍率 / 角标</span><input v-model="modelForm.rate" type="text" maxlength="24" placeholder="0.16x" /></label>
+              <label class="admin-field"><span>角标文字</span><input v-model="modelForm.badge" type="text" maxlength="24" placeholder="限时折扣" /></label>
+            </div>
+          </section>
+
+          <p v-if="modelError" class="admin-catalog-error">{{ modelError }}</p>
+          <footer>
+            <label class="admin-model-check"><input v-model="modelForm.enabled" type="checkbox" />启用该模型</label>
+            <div class="admin-model-page-actions">
+              <button class="admin-upload-button" type="button" @click="closeModelForm">取消</button>
+              <button class="admin-save-button" type="submit" :disabled="modelSaving"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('save')" :key="path" :d="path" /></svg>{{ modelSaving ? "保存中..." : "保存模型" }}</button>
+            </div>
+          </footer>
+        </form>
+
+        <form
+          v-else-if="activeEditorDialog === 'skill'"
           class="admin-editor-panel admin-modal-panel"
           role="region"
           aria-labelledby="skill-editor-title"
@@ -3448,6 +3561,21 @@ function iconPath(name) {
             <textarea v-model="knowledgeForm.description" rows="4" maxlength="180" required></textarea>
           </label>
 
+          <div class="admin-kb-settings-divider"><strong>索引与检索</strong><span>修改 Embedding 后请到文件明细执行“重建索引”</span></div>
+          <div class="admin-kb-setting-grid">
+            <label class="admin-field"><span>分段最大长度</span><input v-model.number="knowledgeForm.chunkSize" type="number" min="100" max="4000" step="50" /></label>
+            <label class="admin-field"><span>分段重叠长度</span><input v-model.number="knowledgeForm.chunkOverlap" type="number" min="0" :max="Math.floor(knowledgeForm.chunkSize / 2)" step="10" /></label>
+          </div>
+          <div class="admin-kb-setting-grid">
+            <label class="admin-field"><span>Embedding 模型</span><select v-model="knowledgeForm.embeddingModel"><option v-for="model in embeddingModels" :key="model.id" :value="model.id">{{ model.name }}</option></select></label>
+            <label class="admin-field"><span>Rerank 模型</span><select v-model="knowledgeForm.rerankModel"><option v-for="model in rerankModels" :key="model.id" :value="model.id">{{ model.name }}</option></select></label>
+          </div>
+          <div class="admin-kb-setting-grid">
+            <label class="admin-field"><span>Top K</span><input v-model.number="knowledgeForm.topK" type="number" min="1" max="50" /></label>
+            <label class="admin-field"><span>Score 阈值</span><input v-model.number="knowledgeForm.scoreThreshold" type="number" min="0" max="1" step="0.05" /></label>
+          </div>
+          <button class="admin-kb-config-model" type="button" @click="configureKnowledgeModel('embedding')">前往模型管理配置模型 →</button>
+
           <footer>
             <button class="admin-cancel-button" type="button" @click="closeEditorDialog">取消</button>
             <button class="admin-save-button" type="submit">保存</button>
@@ -3490,7 +3618,7 @@ function iconPath(name) {
             <section class="admin-upload-section">
               <h3>上传文本文件</h3>
               <label class="admin-upload-dropzone" @dragover.prevent @drop.prevent="onKnowledgeDrop">
-                <input type="file" accept=".html,.xlsx,.txt,.pptx,.vtt,.pdf,.eml,.msg,.ppt,.docx,.doc,.xml,.properties,.markdown,.mdx,.md,.xls,.epub,.csv,.htm" @change="onKnowledgeUpload" />
+                <input type="file" accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx" @change="onKnowledgeUpload" />
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('upload')" :key="path" :d="path" />
                 </svg>
@@ -3499,13 +3627,13 @@ function iconPath(name) {
                   <span>选择文件</span>
                 </strong>
                 <p>
-                  已支持 HTML、XLSX、TXT、PPTX、VTT、PDF、EML、MSG、PPT、DOCX、DOC、XML、PROPERTIES、MARKDOWN、MDX、MD、XLS、EPUB、CSV、HTM，每批最多 1 个文件，每个文件不超过 15 MB。
+                  支持 TXT、Markdown、CSV、PDF、DOCX、XLSX，每次 1 个文件，最大 20 MB。
                 </p>
               </label>
               <div v-if="knowledgeForm.uploadedFile" class="admin-file-line">{{ knowledgeForm.uploadedFile }}</div>
               <p v-if="knowledgeCreateError" class="admin-field-hint" style="color:#c0392b">{{ knowledgeCreateError }}</p>
-              <button class="admin-next-button" type="button" :disabled="!knowledgeForm.uploadedFile || knowledgeCreateBusy" @click="createKnowledgeFromUpload">
-                {{ knowledgeCreateBusy ? "正在解析并入库…" : "创建并上传" }}
+              <button class="admin-next-button" type="button" :disabled="!knowledgeForm.uploadedFile" @click="goToKnowledgeStep('chunk')">
+                下一步：分段设置
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('arrowRight')" :key="path" :d="path" />
                 </svg>
@@ -3518,6 +3646,48 @@ function iconPath(name) {
               </svg>
               创建一个空知识库
             </button>
+          </template>
+
+          <template v-else-if="knowledgeCreateStep === 'chunk'">
+            <section class="admin-kb-config-step">
+              <header class="admin-knowledge-create-header">
+                <div><span>步骤 2 / 4</span><h2>分段设置</h2><p>文档将在确认全部设置后统一解析、切块并建立索引。</p></div>
+                <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button>
+              </header>
+              <article class="admin-kb-mode-card active">
+                <span class="admin-kb-mode-icon">段</span>
+                <div><strong>通用分段</strong><p>按句末和换行聚合文本，并保留相邻块重叠。</p></div>
+                <em>推荐</em>
+              </article>
+              <div class="admin-kb-setting-grid">
+                <label class="admin-field"><span>分段最大长度</span><div class="admin-kb-number-field"><input v-model.number="knowledgeForm.chunkSize" type="number" min="100" max="4000" step="50" /><em>字符</em></div></label>
+                <label class="admin-field"><span>分段重叠长度</span><div class="admin-kb-number-field"><input v-model.number="knowledgeForm.chunkOverlap" type="number" min="0" :max="Math.floor(knowledgeForm.chunkSize / 2)" step="10" /><em>字符</em></div></label>
+              </div>
+              <div class="admin-kb-step-actions"><button class="admin-cancel-button" type="button" @click="goToKnowledgeStep('upload')">上一步</button><button class="admin-next-button" type="button" @click="goToKnowledgeStep('index')">下一步：索引设置</button></div>
+            </section>
+          </template>
+
+          <template v-else-if="knowledgeCreateStep === 'index'">
+            <section class="admin-kb-config-step">
+              <header class="admin-knowledge-create-header"><div><span>步骤 3 / 4</span><h2>索引设置</h2><p>平台固定采用带语义向量的高质量索引。</p></div><button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button></header>
+              <article class="admin-kb-mode-card active"><span class="admin-kb-mode-icon">优</span><div><strong>高质量索引</strong><p>FTS5 全文索引与 Embedding 向量索引同时构建。</p></div><em>唯一模式</em></article>
+              <label class="admin-field admin-kb-model-select"><span>Embedding 模型</span><select v-model="knowledgeForm.embeddingModel" :disabled="!embeddingModels.length"><option v-for="model in embeddingModels" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}<template v-if="model.dim"> · {{ model.dim }} 维</template></option></select></label>
+              <div v-if="!embeddingModels.length" class="admin-kb-model-empty">尚无启用的 Embedding 模型，请先配置模型。</div>
+              <button class="admin-kb-config-model" type="button" @click="configureKnowledgeModel('embedding')">配置 Embedding 模型 →</button>
+              <div class="admin-kb-step-actions"><button class="admin-cancel-button" type="button" @click="goToKnowledgeStep('chunk')">上一步</button><button class="admin-next-button" type="button" :disabled="!embeddingModels.length" @click="goToKnowledgeStep('retrieval')">下一步：检索设置</button></div>
+            </section>
+          </template>
+
+          <template v-else-if="knowledgeCreateStep === 'retrieval'">
+            <section class="admin-kb-config-step">
+              <header class="admin-knowledge-create-header"><div><span>步骤 4 / 4</span><h2>检索设置</h2><p>平台固定使用全文与向量召回、RRF 融合及 Rerank 精排。</p></div><button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button></header>
+              <article class="admin-kb-mode-card active"><span class="admin-kb-mode-icon">混</span><div><strong>混合检索</strong><p>FTS5 与向量并行召回，经过 RRF 融合后使用 Rerank 模型精排。</p></div><em>唯一模式</em></article>
+              <label class="admin-field admin-kb-model-select"><span>Rerank 模型</span><select v-model="knowledgeForm.rerankModel" :disabled="!rerankModels.length"><option v-for="model in rerankModels" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select></label>
+              <button class="admin-kb-config-model" type="button" @click="configureKnowledgeModel('rerank')">配置 Rerank 模型 →</button>
+              <div class="admin-kb-setting-grid"><label class="admin-field"><span>Top K</span><input v-model.number="knowledgeForm.topK" type="number" min="1" max="50" /></label><label class="admin-field"><span>Score 阈值</span><input v-model.number="knowledgeForm.scoreThreshold" type="number" min="0" max="1" step="0.05" /></label></div>
+              <p v-if="knowledgeCreateError" class="admin-catalog-error">{{ knowledgeCreateError }}</p>
+              <div class="admin-kb-step-actions"><button class="admin-cancel-button" type="button" @click="goToKnowledgeStep('index')">上一步</button><button class="admin-next-button" type="button" :disabled="knowledgeCreateBusy || !rerankModels.length" @click="createKnowledgeFromUpload">{{ knowledgeCreateBusy ? "正在解析并建立索引…" : "创建知识库" }}</button></div>
+            </section>
           </template>
 
           <template v-else>
@@ -3553,9 +3723,11 @@ function iconPath(name) {
                 <dt>已入库分段</dt>
                 <dd>{{ (knowledgeCreateResult && knowledgeCreateResult.chunks) || 0 }} 段<template v-if="knowledgeCreateResult && knowledgeCreateResult.vectors">（已向量化 {{ knowledgeCreateResult.vectors }} 段）</template></dd>
                 <dt>切块方式</dt>
-                <dd>按句段聚合，约 500 字一段、相邻重叠</dd>
+                <dd>通用分段 · {{ knowledgeForm.chunkSize }} 字符 · 重叠 {{ knowledgeForm.chunkOverlap }} 字符</dd>
+                <dt>Embedding</dt>
+                <dd>{{ embeddingModels.find((model) => model.id === knowledgeForm.embeddingModel)?.name || knowledgeForm.embeddingModel }}</dd>
                 <dt>检索方式</dt>
-                <dd>关键词（FTS5）+ 向量语义 混合召回 + 重排</dd>
+                <dd>混合检索 · Top {{ knowledgeForm.topK }} · {{ rerankModels.find((model) => model.id === knowledgeForm.rerankModel)?.name || knowledgeForm.rerankModel }}</dd>
               </dl>
             </section>
           </template>

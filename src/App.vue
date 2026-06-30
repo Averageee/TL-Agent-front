@@ -430,6 +430,7 @@ async function refreshManagedCatalog() {
 async function refreshModelOptions() {
   const remoteModels = await fetchModels();
   const enabledModels = (remoteModels.length ? remoteModels : defaultModelOptions)
+    .filter((model) => !model.type || model.type === "chat")
     .map(normalizeModelOption)
     .filter((model) => model.enabled);
   const nextModels = enabledModels.length ? enabledModels : defaultModelOptions.map(normalizeModelOption);

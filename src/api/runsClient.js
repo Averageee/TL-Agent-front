@@ -314,9 +314,12 @@ export async function createPublishLog(adminId, payload) {
 // ── 模型管理:后台配置,前台只读选择 ─────────────────────────────
 
 /** 读取可选模型清单(GET /api/models)。模型目录不包含密钥。 */
-export async function fetchModels() {
+export async function fetchModels(adminId = "") {
   try {
-    const res = await fetch("/api/models", { headers: { Accept: "application/json" } });
+    const res = await fetch("/api/models", { headers: {
+      Accept: "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    } });
     if (!res.ok) return [];
     const json = await res.json();
     return Array.isArray(json.data) ? json.data : [];
@@ -325,7 +328,7 @@ export async function fetchModels() {
   }
 }
 
-/** 新增模型配置(仅管理员)。payload: {id,name,model,provider,rate,badge,enabled}。 */
+/** 新增模型并配置真实连接(仅管理员)。API key 仅随请求进入后端凭据池，不会返回。 */
 export async function createModel(adminId, payload) {
   const res = await fetch("/api/models", {
     method: "POST",
@@ -340,7 +343,7 @@ export async function createModel(adminId, payload) {
   return json;
 }
 
-/** 更新模型配置(仅管理员)。Provider 凭据由服务器 config.yaml/.env 管理。 */
+/** 更新模型及真实连接(仅管理员)。api_key 留空表示保留后端现有凭据。 */
 export async function updateModel(adminId, id, payload) {
   const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
     method: "PUT",
@@ -396,8 +399,11 @@ export async function fetchKbDocuments(adminId, kbName) {
 }
 
 /** 上传一份文档入公共库(仅管理员,multipart)。返回 {doc_id, chunks}。失败抛错。 */
-export async function uploadKbDocument(adminId, kbName, file) {
+export async function uploadKbDocument(adminId, kbName, file, settings = {}) {
   const form = new FormData();
+  for (const key of ["chunkSize", "chunkOverlap", "embeddingModel", "rerankModel", "topK", "scoreThreshold"]) {
+    if (settings[key] !== undefined && settings[key] !== null) form.append(key, String(settings[key]));
+  }
   form.append("file", file, file.name);
   const res = await fetch(`/api/kb/${encodeURIComponent(kbName)}/documents`, {
     method: "POST",
