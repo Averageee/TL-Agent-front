@@ -35,12 +35,14 @@ import {
   fetchModels,
   fetchPlugins,
   fetchPublishLogs,
+  fetchSkillVersions,
   fetchSkills,
   fetchToolsets,
   fetchUserFeedback,
   purgeKb,
   reindexKb,
   reloadPlugins,
+  rollbackSkill,
   updateModel,
   updateSkill,
   uploadKbDocument
@@ -523,6 +525,11 @@ const availableSkills = ref([]); // 后端真实技能(给专家技能选择器 
 const managedSkills = ref([]); // 网页建技能(web_managed,含正文),可编辑/删除
 const webSkillSaving = ref(false); // 新建/编辑技能保存中
 const webSkillError = ref(""); // 技能表单错误提示
+const skillVersions = ref([]); // 当前网页技能的不可变历史快照
+const activeSkillVersion = ref("");
+const skillVersionsLoading = ref(false);
+const skillRollbackBusy = ref("");
+const skillRollbackConfirmItem = ref(null);
 const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择器)
 const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示)
 const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
@@ -1568,6 +1575,10 @@ function resetSkillForm() {
   selectedSkillName.value = "";
   skillForm.value = createEmptySkill();
   webSkillError.value = "";
+  skillVersions.value = [];
+  activeSkillVersion.value = "";
+  skillRollbackBusy.value = "";
+  skillRollbackConfirmItem.value = null;
 }
 
 function openSkillCreator() {
@@ -1684,7 +1695,20 @@ async function confirmRenameCategory(oldCat) {
 }
 
 // 编辑已有网页建技能:正文来自 managedSkills(/v1/skills 列表不含正文)。
-function openSkillEditor(skill) {
+async function loadSkillVersions(name) {
+  skillVersionsLoading.value = true;
+  try {
+    const result = await fetchSkillVersions(adminId.value, name);
+    skillVersions.value = result.versions;
+    activeSkillVersion.value = result.activeVersion;
+  } catch (e) {
+    webSkillError.value = String((e && e.message) || e);
+  } finally {
+    skillVersionsLoading.value = false;
+  }
+}
+
+async function openSkillEditor(skill) {
   const full = managedSkills.value.find((s) => sameName(s.name, skill.name)) || skill;
   selectedSkillName.value = full.name;
   skillForm.value = {
@@ -1696,6 +1720,59 @@ function openSkillEditor(skill) {
   };
   webSkillError.value = "";
   activeEditorDialog.value = "skill";
+  await loadSkillVersions(full.name);
+}
+
+function formatSkillVersionTime(value) {
+  if (!value) return "历史版本";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
+  }).format(date);
+}
+
+async function activateSkillVersion(item) {
+  const version = String(item.version || "");
+  if (!version || version === activeSkillVersion.value) return;
+  skillRollbackConfirmItem.value = item;
+}
+
+function closeSkillRollbackConfirm() {
+  if (skillRollbackBusy.value) return;
+  skillRollbackConfirmItem.value = null;
+}
+
+async function confirmSkillRollback() {
+  const item = skillRollbackConfirmItem.value;
+  const version = String((item && item.version) || "");
+  if (!version || version === activeSkillVersion.value) {
+    skillRollbackConfirmItem.value = null;
+    return;
+  }
+  skillRollbackBusy.value = version;
+  webSkillError.value = "";
+  try {
+    await rollbackSkill(adminId.value, selectedSkillName.value, version);
+    await refreshSkillLists();
+    const current = managedSkills.value.find((skill) => sameName(skill.name, selectedSkillName.value));
+    if (current) {
+      skillForm.value = {
+        name: current.name,
+        description: current.description || "",
+        category: current.category || "效率提升",
+        version: current.version || version,
+        content: current.content || ""
+      };
+    }
+    await loadSkillVersions(selectedSkillName.value);
+    pushLog("技能版本已回退", `${selectedSkillName.value} → v${version}`);
+    skillRollbackConfirmItem.value = null;
+  } catch (e) {
+    webSkillError.value = String((e && e.message) || e);
+  } finally {
+    skillRollbackBusy.value = "";
+  }
 }
 
 async function saveSkill() {
@@ -1722,7 +1799,7 @@ async function saveSkill() {
   try {
     if (editing) {
       await updateSkill(adminId.value, selectedSkillName.value, { description, version, content, category });
-      pushLog("技能已更新", selectedSkillName.value);
+      pushLog("技能已发布新版本", `${selectedSkillName.value} v${version}`);
     } else {
       await createSkill(adminId.value, { name, description, category, version, content });
       pushLog("技能已新建", name);
@@ -3014,6 +3091,29 @@ function iconPath(name) {
         </div>
       </div>
 
+      <Teleport to="body">
+        <div
+          v-if="skillRollbackConfirmItem"
+          class="admin-modal-backdrop admin-skill-rollback-backdrop"
+          @click.self="closeSkillRollbackConfirm"
+        >
+          <section class="admin-skill-rollback-dialog" role="dialog" aria-modal="true" aria-labelledby="skill-rollback-title">
+            <span class="admin-skill-rollback-icon">↶</span>
+            <div>
+              <h2 id="skill-rollback-title">回退技能版本</h2>
+              <p>确定将「{{ selectedSkillName }}」切换到 <strong>v{{ skillRollbackConfirmItem.version }}</strong> 吗？</p>
+              <small>当前及更高版本都会继续保留，之后仍可随时切换回来。</small>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="!!skillRollbackBusy" @click="closeSkillRollbackConfirm">取消</button>
+              <button type="button" class="admin-save-button" :disabled="!!skillRollbackBusy" @click="confirmSkillRollback">
+                {{ skillRollbackBusy ? "回退中…" : "确认回退" }}
+              </button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
       <Teleport
         v-if="activeEditorDialog"
         :to="['model', 'skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
@@ -3155,6 +3255,29 @@ function iconPath(name) {
               required
             ></textarea>
           </label>
+
+          <section v-if="selectedSkillName" class="admin-skill-version-panel">
+            <div class="admin-skill-version-title">
+              <strong>版本历史</strong>
+              <span>当前生效：v{{ activeSkillVersion || skillForm.version }}</span>
+            </div>
+            <p class="admin-field-hint">每次修改请填写未使用过的新版本号。回退只切换生效版本，不会删除后续版本。</p>
+            <p v-if="skillVersionsLoading" class="admin-field-hint">正在加载版本历史…</p>
+            <div v-else class="admin-skill-version-list">
+              <button
+                v-for="item in skillVersions"
+                :key="item.version"
+                type="button"
+                class="admin-skill-version-item"
+                :class="{ active: item.version === activeSkillVersion }"
+                :disabled="item.version === activeSkillVersion || !!skillRollbackBusy"
+                @click="activateSkillVersion(item)"
+              >
+                <span><strong>v{{ item.version }}</strong><small>{{ formatSkillVersionTime(item.created_at) }}</small></span>
+                <em>{{ item.version === activeSkillVersion ? "当前版本" : (skillRollbackBusy === item.version ? "回退中…" : "回退到此版本") }}</em>
+              </button>
+            </div>
+          </section>
 
           <p v-if="webSkillError" class="admin-catalog-error">{{ webSkillError }}</p>
 

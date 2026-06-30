@@ -206,6 +206,34 @@ export async function updateSkill(adminId, name, payload) {
   return json;
 }
 
+/** 查询网页技能全部历史版本；普通用户不调用该接口。 */
+export async function fetchSkillVersions(adminId, name) {
+  const res = await fetch(`/api/skills/${encodeURIComponent(name)}/versions`, {
+    headers: { Accept: "application/json", ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载版本失败 ${res.status}`);
+  return {
+    activeVersion: String(json.active_version || ""),
+    versions: Array.isArray(json.data) ? json.data : []
+  };
+}
+
+/** 将指定历史快照切换为当前生效版本；不会删除任何较新版本。 */
+export async function rollbackSkill(adminId, name, version) {
+  const res = await fetch(`/api/skills/${encodeURIComponent(name)}/rollback`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify({ version })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `回退失败 ${res.status}`);
+  return json;
+}
+
 /** 删除网页建技能(仅管理员;只能删 web_managed)。 */
 export async function deleteSkill(adminId, name) {
   const res = await fetch(`/api/skills/${encodeURIComponent(name)}`, {

@@ -344,6 +344,7 @@ function enrichSkill(skill) {
     name,
     description: String(skill.description || "暂无描述").trim(),
     category: String(skill.category || "").trim() || "未分类",
+    version: String(skill.version || "").trim(),
     initials: (Array.from(name)[0] || "S").toUpperCase(),
     color: _skillPalette[_hashStr(name) % _skillPalette.length]
   };
@@ -449,8 +450,13 @@ refreshManagedCatalog();
 refreshSkills(); // 真实技能(市场源),不依赖登录
 refreshModelOptions(); // 模型源来自后台模型管理;失败时用内置兜底
 
-function onGlobalClick() {
+function onGlobalClick(event) {
   if (taskMenuFor.value) taskMenuFor.value = null;
+  const target = event.target;
+  if (!modelSelectRoot.value?.contains(target)) modelSelectOpen.value = false;
+  if (!skillSelectRoot.value?.contains(target)) skillSelectOpen.value = false;
+  if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
+  if (!workspaceControlRoot.value?.contains(target)) workspacePanelOpen.value = false;
 }
 
 // ---- 登录 / 退出(轻量:工号即身份,存本地) ----
@@ -772,6 +778,10 @@ const modelSelectOpen = ref(false);
 const skillSelectOpen = ref(false);
 const skillSelectSearch = ref("");
 const knowledgeSelectOpen = ref(false);
+const modelSelectRoot = ref(null);
+const skillSelectRoot = ref(null);
+const knowledgeSelectRoot = ref(null);
+const workspaceControlRoot = ref(null);
 const knowledgeSelectSearch = ref("");
 const selectedModel = ref(modelOptions.value[0]);
 const selectedSkillNames = ref([]); // 聊天框手选的技能(多选,技能名);随 run 透传
@@ -2240,7 +2250,7 @@ function iconPath(name) {
           </div>
           <div class="composer-footer">
             <div class="composer-tools">
-              <div class="model-select">
+              <div ref="modelSelectRoot" class="model-select">
                 <button
                   class="model-select-trigger"
                   type="button"
@@ -2301,7 +2311,7 @@ function iconPath(name) {
                   @click.stop="selectedTeam ? clearTeam() : clearExpert()"
                 >✕</span>
               </button>
-              <div class="skill-select">
+              <div ref="skillSelectRoot" class="skill-select">
                 <button
                   class="skill-select-trigger"
                   type="button"
@@ -2356,7 +2366,7 @@ function iconPath(name) {
                   </button>
                 </div>
               </div>
-              <div class="knowledge-select">
+              <div ref="knowledgeSelectRoot" class="knowledge-select">
                 <button
                   class="knowledge-select-trigger"
                   type="button"
@@ -2404,7 +2414,7 @@ function iconPath(name) {
                   </button>
                 </div>
               </div>
-              <div class="workspace-control">
+              <div ref="workspaceControlRoot" class="workspace-control">
                 <button
                   class="icon-button workspace-toggle"
                   :class="{ active: workspacePanelOpen }"
@@ -2786,6 +2796,7 @@ function iconPath(name) {
                 <h3>
                   {{ skill.name }}
                   <span v-if="skill.category">{{ skill.category }}</span>
+                  <span v-if="skill.version">v{{ skill.version }}</span>
                 </h3>
                 <p>{{ skill.description }}</p>
               </div>
@@ -2833,7 +2844,7 @@ function iconPath(name) {
               <div>
                 <h3>{{ skill.name }}</h3>
                 <p>{{ skill.description }}</p>
-                <span class="skill-cat-tag">{{ localizedCategory(skillDisplayCat(skill)) }}</span>
+                <span class="skill-cat-tag">{{ localizedCategory(skillDisplayCat(skill)) }}<template v-if="skill.version"> · v{{ skill.version }}</template></span>
               </div>
               <button
                 class="skill-install-btn"
