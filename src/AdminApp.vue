@@ -2646,9 +2646,11 @@ function iconPath(name) {
                     {{ mcp.enabled === false ? "停用" : "启用" }}
                   </span>
                 </header>
-                <p class="admin-catalog-description">{{ mcp.url || "未配置 URL" }}</p>
+                <p class="admin-catalog-description">
+                  {{ mcp.transport === "stdio" ? "服务器本地进程（stdio）" : (mcp.url || "未配置 URL") }}
+                </p>
                 <footer class="admin-catalog-foot">
-                  <span>外部 MCP 服务</span>
+                  <span>{{ mcp.toolCount ? `${mcp.toolCount} 个授权工具` : "外部 MCP 服务" }}</span>
                   <div class="admin-row-actions admin-catalog-actions">
                     <button type="button" aria-label="删除 MCP" @click="removeMcp(mcp.name)">
                       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -3387,7 +3389,7 @@ function iconPath(name) {
               />
               <span class="admin-toolset-text">
                 <strong>🔌 {{ m.name }}</strong>
-                <em>MCP · {{ m.url }}</em>
+                <em>MCP · {{ m.transport === "stdio" ? "服务器本地进程" : m.url }}</em>
               </span>
               <button type="button" class="admin-mcp-del" title="删除该 MCP" @click.stop.prevent="removeMcp(m.name)">✕</button>
             </label>

@@ -319,7 +319,7 @@ export async function deleteSkill(adminId, name) {
 
 // ── 新增工具:MCP(全局,管理员) + 自写插件重载 ───────────────────────
 
-/** 列已配置的 MCP 服务(GET /api/mcp-servers)。返回 [{name,url,transport,enabled}]。 */
+/** 列已配置的 MCP 服务。stdio 只返回安全摘要，不暴露服务器命令或凭据。 */
 export async function fetchMcpServers() {
   try {
     const res = await fetch("/api/mcp-servers", { headers: { Accept: "application/json" } });
