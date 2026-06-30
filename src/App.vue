@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import {
   startRun,
   streamRunEvents,
+  uploadAttachment,
   fetchWebConversations,
   saveWebConversations,
   fetchSkills,
@@ -456,7 +457,6 @@ function onGlobalClick(event) {
   if (!modelSelectRoot.value?.contains(target)) modelSelectOpen.value = false;
   if (!skillSelectRoot.value?.contains(target)) skillSelectOpen.value = false;
   if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
-  if (!workspaceControlRoot.value?.contains(target)) workspacePanelOpen.value = false;
 }
 
 // ---- 登录 / 退出(轻量:工号即身份,存本地) ----
@@ -729,12 +729,6 @@ const automationTemplates = [
   }
 ];
 
-const workspaces = [
-  "/Users/nding/Downloads/output",
-  "/Users/nding/Desktop/WorkBuddy",
-  "C:/Users/nding/Documents/Projects"
-];
-
 const defaultModelOptions = [
   { id: "auto", name: "Auto", model: "", rate: "", icon: "layers", tone: "neutral", enabled: true }
 ];
@@ -771,9 +765,9 @@ const activeSkillCategory = ref("全部");
 const activeExpertCategory = ref("全部");
 const activeExpertView = ref("experts");
 const selectedFiles = ref([]);
+const attachmentUploading = ref(false);
+const attachmentError = ref("");
 const isDark = ref(false);
-const workspaceIndex = ref(0);
-const workspacePanelOpen = ref(false);
 const modelSelectOpen = ref(false);
 const skillSelectOpen = ref(false);
 const skillSelectSearch = ref("");
@@ -781,7 +775,6 @@ const knowledgeSelectOpen = ref(false);
 const modelSelectRoot = ref(null);
 const skillSelectRoot = ref(null);
 const knowledgeSelectRoot = ref(null);
-const workspaceControlRoot = ref(null);
 const knowledgeSelectSearch = ref("");
 const selectedModel = ref(modelOptions.value[0]);
 const selectedSkillNames = ref([]); // 聊天框手选的技能(多选,技能名);随 run 透传
@@ -1138,8 +1131,6 @@ const filteredExpertTeams = computed(() => {
 });
 
 const installedCount = computed(() => installedSkills.value.length);
-const workspacePath = computed(() => workspaces[workspaceIndex.value]);
-
 // 当前任务对应的真实多轮对话(通过网页发起的);历史 mock 任务返回 null
 const liveConversation = computed(() => {
   const currentTask = tasks.value.find((task) => task.title === activeTask.value);
@@ -1225,8 +1216,35 @@ async function submitPrompt() {
     document.querySelector("#promptInput")?.focus();
     return;
   }
+  if (attachmentUploading.value) return;
 
   const displayTitle = title.length > 18 ? `${title.slice(0, 18)}...` : title;
+  const sessionId = `web-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  let uploadedAttachments = [];
+  if (selectedFiles.value.length) {
+    attachmentUploading.value = true;
+    attachmentError.value = "";
+    try {
+      for (const item of selectedFiles.value) {
+        item.status = "uploading";
+        const uploaded = await uploadAttachment({
+          sessionKey: currentUserId.value,
+          sessionId,
+          file: item.file
+        });
+        item.status = "uploaded";
+        item.attachmentId = uploaded.id;
+        uploadedAttachments.push(uploaded);
+      }
+    } catch (error) {
+      const current = selectedFiles.value.find((item) => item.status === "uploading");
+      if (current) current.status = "failed";
+      attachmentError.value = String((error && error.message) || error);
+      return;
+    } finally {
+      attachmentUploading.value = false;
+    }
+  }
   const knowledgeBaseForTask = selectedKnowledgeBase.value
     ? {
         name: selectedKnowledgeBase.value.name,
@@ -1284,7 +1302,6 @@ async function submitPrompt() {
   const mergedKnowledgeBases = Array.from(new Set([...agentKnowledgeBases, ...userKnowledgeBases]));
 
   // 每个新任务 = 一个独立对话(session_id),用 turns 承接多轮消息
-  const sessionId = `web-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const conversation = reactive({
     live: true,
     sessionId,
@@ -1299,7 +1316,9 @@ async function submitPrompt() {
     skills: mergedSkills, // 专家技能 + 用户手选技能(合并去重)
     skillObjects: mergedSkillObjects,
     teamMembers: agentTeamMembers, // 专家团成员完整配置(阶段4)
-    knowledgeBases: mergedKnowledgeBases // 专家/团绑库 + 用户手选库(阶段3a)
+    knowledgeBases: mergedKnowledgeBases, // 专家/团绑库 + 用户手选库(阶段3a)
+    attachments: uploadedAttachments,
+    attachmentIds: uploadedAttachments.map((item) => item.id)
   });
 
   const summaryParts = [];
@@ -1374,7 +1393,8 @@ function runTurn(conversation, task, userMessage) {
         toolsets: conversation.toolsets, // 专家工具链(空则后端用平台默认)
         skills: conversation.skills, // 专家技能(空则后端忽略)
         teamMembers: conversation.teamMembers, // 专家团成员(空则后端忽略)
-        knowledgeBases: conversation.knowledgeBases // 知识库(空则后端忽略,阶段3a)
+        knowledgeBases: conversation.knowledgeBases, // 知识库(空则后端忽略,阶段3a)
+        attachmentIds: conversation.attachmentIds
       });
       turn.runId = runId;
       streamRunEvents(runId, {
@@ -1499,10 +1519,31 @@ function onPromptKeydown(event) {
 }
 
 function onFilesChange(event) {
-  selectedFiles.value = Array.from(event.target.files).map((file) => ({
+  const allowed = new Set(["txt", "md", "markdown", "csv", "pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp"]);
+  const incoming = Array.from(event.target.files || []);
+  attachmentError.value = "";
+  if (incoming.length > 5) {
+    attachmentError.value = "每次最多上传 5 个附件。";
+    event.target.value = "";
+    return;
+  }
+  const invalid = incoming.find((file) => {
+    const ext = String(file.name).split(".").pop().toLowerCase();
+    return !allowed.has(ext) || file.size > 8_000_000;
+  });
+  if (invalid) {
+    attachmentError.value = `不支持「${invalid.name}」或文件超过 8MB。`;
+    event.target.value = "";
+    return;
+  }
+  selectedFiles.value = incoming.map((file) => ({
+    file,
     name: file.name,
-    size: file.size
+    size: file.size,
+    status: "pending",
+    attachmentId: ""
   }));
+  event.target.value = "";
 }
 
 function openMcpPanel(mode = "list") {
@@ -1515,8 +1556,10 @@ function closeMcpPanel() {
   mcpMode.value = "list";
 }
 
-function switchWorkspace() {
-  workspaceIndex.value = (workspaceIndex.value + 1) % workspaces.length;
+function removeSelectedFile(name, size) {
+  if (attachmentUploading.value) return;
+  selectedFiles.value = selectedFiles.value.filter((item) => item.name !== name || item.size !== size);
+  attachmentError.value = "";
 }
 
 function pickModel(model) {
@@ -2241,13 +2284,17 @@ function iconPath(name) {
             </button>
           </div>
           <div v-if="selectedFiles.length" class="file-strip">
-            <span v-for="file in selectedFiles" :key="`${file.name}-${file.size}`" class="file-pill">
+            <span v-for="file in selectedFiles" :key="`${file.name}-${file.size}`" class="file-pill" :class="file.status">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('file')" :key="path" :d="path" />
               </svg>
               <span>{{ file.name }}</span>
+              <small v-if="file.status === 'uploading'">上传中…</small>
+              <small v-else-if="file.status === 'failed'">失败</small>
+              <button type="button" :aria-label="`移除 ${file.name}`" :disabled="attachmentUploading" @click="removeSelectedFile(file.name, file.size)">×</button>
             </span>
           </div>
+          <p v-if="attachmentError" class="attachment-error">{{ attachmentError }}</p>
           <div class="composer-footer">
             <div class="composer-tools">
               <div ref="modelSelectRoot" class="model-select">
@@ -2255,7 +2302,7 @@ function iconPath(name) {
                   class="model-select-trigger"
                   type="button"
                   :aria-expanded="modelSelectOpen"
-                  @click="modelSelectOpen = !modelSelectOpen; skillSelectOpen = false; knowledgeSelectOpen = false; workspacePanelOpen = false"
+                  @click="modelSelectOpen = !modelSelectOpen; skillSelectOpen = false; knowledgeSelectOpen = false"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" />
@@ -2317,7 +2364,7 @@ function iconPath(name) {
                   type="button"
                   :class="{ 'has-selection': selectedSkillNames.length }"
                   :aria-expanded="skillSelectOpen"
-                  @click="skillSelectOpen = !skillSelectOpen; modelSelectOpen = false; knowledgeSelectOpen = false; workspacePanelOpen = false"
+                  @click="skillSelectOpen = !skillSelectOpen; modelSelectOpen = false; knowledgeSelectOpen = false"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('skills')" :key="path" :d="path" />
@@ -2371,7 +2418,7 @@ function iconPath(name) {
                   class="knowledge-select-trigger"
                   type="button"
                   :aria-expanded="knowledgeSelectOpen"
-                  @click="knowledgeSelectOpen = !knowledgeSelectOpen; modelSelectOpen = false; skillSelectOpen = false; workspacePanelOpen = false"
+                  @click="knowledgeSelectOpen = !knowledgeSelectOpen; modelSelectOpen = false; skillSelectOpen = false"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('database')" :key="path" :d="path" />
@@ -2414,40 +2461,14 @@ function iconPath(name) {
                   </button>
                 </div>
               </div>
-              <div ref="workspaceControlRoot" class="workspace-control">
-                <button
-                  class="icon-button workspace-toggle"
-                  :class="{ active: workspacePanelOpen }"
-                  type="button"
-                  :aria-label="t('workspace')"
-                  :aria-expanded="workspacePanelOpen"
-                  @click="workspacePanelOpen = !workspacePanelOpen; modelSelectOpen = false; skillSelectOpen = false; knowledgeSelectOpen = false"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path v-for="path in iconPath('folder')" :key="path" :d="path" />
-                  </svg>
-                </button>
-                <div v-if="workspacePanelOpen" class="workspace-popover">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path v-for="path in iconPath('folder')" :key="path" :d="path" />
-                  </svg>
-                  <span>{{ workspacePath }}</span>
-                  <button type="button" @click="switchWorkspace">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('switch')" :key="path" :d="path" />
-                    </svg>
-                    {{ t("switch") }}
-                  </button>
-                </div>
-              </div>
               <label class="icon-button file-button" :aria-label="t('selectFile')">
-                <input type="file" multiple @change="onFilesChange" />
+                <input type="file" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp" @change="onFilesChange" />
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('paperclip')" :key="path" :d="path" />
                 </svg>
               </label>
             </div>
-            <button class="send-button" type="button" :aria-label="t('send')" @click="submitPrompt">
+            <button class="send-button" type="button" :aria-label="t('send')" :disabled="attachmentUploading" @click="submitPrompt">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('send')" :key="path" :d="path" />
               </svg>

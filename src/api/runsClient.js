@@ -11,7 +11,7 @@
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
  */
-export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, teamMembers, knowledgeBases }) {
+export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, teamMembers, knowledgeBases, attachmentIds }) {
   const body = {
     input,
     session_id: sessionId,
@@ -29,6 +29,7 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   if (Array.isArray(teamMembers) && teamMembers.length) body.team_members = teamMembers;
   // 知识库(可选,阶段3a):授权这些公共库供本次 run 检索,后端确保 kb_search 工具可用 + 注入范围。
   if (Array.isArray(knowledgeBases) && knowledgeBases.length) body.knowledge_bases = knowledgeBases;
+  if (Array.isArray(attachmentIds) && attachmentIds.length) body.attachment_ids = attachmentIds;
   const res = await fetch("/v1/runs", {
     method: "POST",
     headers: {
@@ -43,6 +44,20 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   }
   const data = await res.json();
   return data.run_id;
+}
+
+/** 上传一个会话附件；后端按工号 + sessionId 隔离。 */
+export async function uploadAttachment({ sessionKey, sessionId, file }) {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const res = await fetch(`/api/attachments/${encodeURIComponent(sessionId)}`, {
+    method: "POST",
+    headers: { ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) },
+    body: form
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `附件上传失败 ${res.status}`);
+  return json;
 }
 
 /** 拉取后端可用工具集(GET /v1/toolsets),给管理端"专家工具链"选择器用。

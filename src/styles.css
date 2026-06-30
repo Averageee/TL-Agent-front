@@ -1445,6 +1445,40 @@ h1 {
   white-space: nowrap;
 }
 
+.file-pill small {
+  flex: 0 0 auto;
+  color: var(--brand);
+}
+
+.file-pill.failed small,
+.attachment-error {
+  color: #d92d20;
+}
+
+.file-pill button {
+  display: grid;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  border-radius: 50%;
+  place-items: center;
+  background: transparent;
+  cursor: pointer;
+}
+
+.file-pill button:hover {
+  color: var(--text);
+  background: var(--line);
+}
+
+.attachment-error {
+  margin: -4px 16px 10px;
+  font-size: 12px;
+}
+
 .composer-footer {
   justify-content: space-between;
   gap: 12px;
