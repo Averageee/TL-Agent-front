@@ -1474,6 +1474,29 @@ h1 {
   background: var(--line);
 }
 
+.attachment-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.attachment-pager button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.attachment-pager button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 .attachment-error {
   margin: -4px 16px 10px;
   font-size: 12px;

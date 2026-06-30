@@ -767,6 +767,14 @@ const activeExpertView = ref("experts");
 const selectedFiles = ref([]);
 const attachmentUploading = ref(false);
 const attachmentError = ref("");
+const attachmentPage = ref(1);
+const attachmentPageSize = 10;
+const pendingAttachmentSessionId = ref("");
+const attachmentPageCount = computed(() => Math.max(1, Math.ceil(selectedFiles.value.length / attachmentPageSize)));
+const visibleSelectedFiles = computed(() => {
+  const start = (attachmentPage.value - 1) * attachmentPageSize;
+  return selectedFiles.value.slice(start, start + attachmentPageSize);
+});
 const isDark = ref(false);
 const modelSelectOpen = ref(false);
 const skillSelectOpen = ref(false);
@@ -1196,6 +1204,8 @@ function startNewTask() {
   taskFilterOpen.value = false;
   prompt.value = "";
   selectedFiles.value = [];
+  pendingAttachmentSessionId.value = "";
+  attachmentPage.value = 1;
   selectSection("home");
   requestAnimationFrame(() => {
     document.querySelector("#promptInput")?.focus();
@@ -1219,26 +1229,45 @@ async function submitPrompt() {
   if (attachmentUploading.value) return;
 
   const displayTitle = title.length > 18 ? `${title.slice(0, 18)}...` : title;
-  const sessionId = `web-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const sessionId = pendingAttachmentSessionId.value || `web-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  pendingAttachmentSessionId.value = sessionId;
   let uploadedAttachments = [];
   if (selectedFiles.value.length) {
     attachmentUploading.value = true;
     attachmentError.value = "";
-    try {
-      for (const item of selectedFiles.value) {
+    let cursor = 0;
+    const uploadWorker = async () => {
+      while (cursor < selectedFiles.value.length) {
+        const item = selectedFiles.value[cursor++];
+        if (item.attachmentId) continue;
         item.status = "uploading";
-        const uploaded = await uploadAttachment({
-          sessionKey: currentUserId.value,
-          sessionId,
-          file: item.file
-        });
-        item.status = "uploaded";
-        item.attachmentId = uploaded.id;
-        uploadedAttachments.push(uploaded);
+        item.progress = 0;
+        try {
+          const uploaded = await uploadAttachment({
+            sessionKey: currentUserId.value,
+            sessionId,
+            file: item.file,
+            onProgress: (progress) => { item.progress = progress; }
+          });
+          item.status = "uploaded";
+          item.progress = 100;
+          item.attachmentId = uploaded.id;
+          item.uploaded = uploaded;
+        } catch (error) {
+          item.status = "failed";
+          item.error = String((error && error.message) || error);
+        }
       }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(3, selectedFiles.value.length) }, uploadWorker));
+      const failed = selectedFiles.value.filter((item) => item.status === "failed");
+      if (failed.length) {
+        attachmentError.value = `${failed.length} 个附件上传或解析失败，可再次点击发送重试。`;
+        return;
+      }
+      uploadedAttachments = selectedFiles.value.map((item) => item.uploaded).filter(Boolean);
     } catch (error) {
-      const current = selectedFiles.value.find((item) => item.status === "uploading");
-      if (current) current.status = "failed";
       attachmentError.value = String((error && error.message) || error);
       return;
     } finally {
@@ -1339,6 +1368,8 @@ async function submitPrompt() {
   activeTask.value = displayTitle;
   prompt.value = "";
   selectedFiles.value = [];
+  pendingAttachmentSessionId.value = "";
+  attachmentPage.value = 1;
   activeResult.value = "preview";
   taskFilterOpen.value = false;
   selectSection("task");
@@ -1522,27 +1553,27 @@ function onFilesChange(event) {
   const allowed = new Set(["txt", "md", "markdown", "csv", "pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp"]);
   const incoming = Array.from(event.target.files || []);
   attachmentError.value = "";
-  if (incoming.length > 5) {
-    attachmentError.value = "每次最多上传 5 个附件。";
-    event.target.value = "";
-    return;
-  }
   const invalid = incoming.find((file) => {
     const ext = String(file.name).split(".").pop().toLowerCase();
-    return !allowed.has(ext) || file.size > 8_000_000;
+    return !allowed.has(ext);
   });
   if (invalid) {
-    attachmentError.value = `不支持「${invalid.name}」或文件超过 8MB。`;
+    attachmentError.value = `不支持「${invalid.name}」的文件格式。`;
     event.target.value = "";
     return;
   }
-  selectedFiles.value = incoming.map((file) => ({
+  const known = new Set(selectedFiles.value.map((item) => `${item.name}:${item.size}:${item.lastModified}`));
+  const additions = incoming.filter((file) => !known.has(`${file.name}:${file.size}:${file.lastModified}`)).map((file) => ({
     file,
     name: file.name,
     size: file.size,
+    lastModified: file.lastModified,
     status: "pending",
+    progress: 0,
     attachmentId: ""
   }));
+  selectedFiles.value.push(...additions);
+  attachmentPage.value = attachmentPageCount.value;
   event.target.value = "";
 }
 
@@ -1559,6 +1590,8 @@ function closeMcpPanel() {
 function removeSelectedFile(name, size) {
   if (attachmentUploading.value) return;
   selectedFiles.value = selectedFiles.value.filter((item) => item.name !== name || item.size !== size);
+  attachmentPage.value = Math.min(attachmentPage.value, attachmentPageCount.value);
+  if (!selectedFiles.value.length) pendingAttachmentSessionId.value = "";
   attachmentError.value = "";
 }
 
@@ -2284,14 +2317,19 @@ function iconPath(name) {
             </button>
           </div>
           <div v-if="selectedFiles.length" class="file-strip">
-            <span v-for="file in selectedFiles" :key="`${file.name}-${file.size}`" class="file-pill" :class="file.status">
+            <span v-for="file in visibleSelectedFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" class="file-pill" :class="file.status" :title="file.error || file.name">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('file')" :key="path" :d="path" />
               </svg>
               <span>{{ file.name }}</span>
-              <small v-if="file.status === 'uploading'">上传中…</small>
+              <small v-if="file.status === 'uploading'">{{ file.progress < 95 ? `上传 ${file.progress}%` : '解析中…' }}</small>
               <small v-else-if="file.status === 'failed'">失败</small>
               <button type="button" :aria-label="`移除 ${file.name}`" :disabled="attachmentUploading" @click="removeSelectedFile(file.name, file.size)">×</button>
+            </span>
+            <span v-if="attachmentPageCount > 1" class="attachment-pager">
+              <button type="button" :disabled="attachmentPage <= 1 || attachmentUploading" @click="attachmentPage--">‹</button>
+              <small>{{ attachmentPage }}/{{ attachmentPageCount }}（共 {{ selectedFiles.length }} 个）</small>
+              <button type="button" :disabled="attachmentPage >= attachmentPageCount || attachmentUploading" @click="attachmentPage++">›</button>
             </span>
           </div>
           <p v-if="attachmentError" class="attachment-error">{{ attachmentError }}</p>

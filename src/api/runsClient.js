@@ -46,18 +46,73 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   return data.run_id;
 }
 
-/** 上传一个会话附件；后端按工号 + sessionId 隔离。 */
-export async function uploadAttachment({ sessionKey, sessionId, file }) {
-  const form = new FormData();
-  form.append("file", file, file.name);
-  const res = await fetch(`/api/attachments/${encodeURIComponent(sessionId)}`, {
-    method: "POST",
-    headers: { ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) },
-    body: form
-  });
+function attachmentHeaders(sessionKey, extra = {}) {
+  return { ...extra, ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) };
+}
+
+async function attachmentJson(res, fallback) {
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json.error && json.error.message) || `附件上传失败 ${res.status}`);
+  if (!res.ok) throw new Error((json.error && json.error.message) || `${fallback} ${res.status}`);
   return json;
+}
+
+/** 分片上传单个附件，并等待服务端解析完成。 */
+export async function uploadAttachment({ sessionKey, sessionId, file, onProgress }) {
+  const initRes = await fetch("/api/attachment-uploads", {
+    method: "POST",
+    headers: attachmentHeaders(sessionKey, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ session_id: sessionId, name: file.name, size: file.size, type: file.type || "" })
+  });
+  const state = await attachmentJson(initRes, "初始化附件上传失败");
+  const uploaded = new Set(state.uploaded_chunks || []);
+  const chunkSize = state.chunk_bytes;
+  for (let index = 0; index < state.chunk_count; index += 1) {
+    if (uploaded.has(index)) continue;
+    const start = index * chunkSize;
+    const chunk = file.slice(start, Math.min(file.size, start + chunkSize));
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await fetch(`/api/attachment-uploads/${encodeURIComponent(sessionId)}/${state.upload_id}/chunks/${index}`, {
+          method: "PUT",
+          headers: attachmentHeaders(sessionKey, { "Content-Type": "application/octet-stream" }),
+          body: chunk
+        });
+        await attachmentJson(res, "附件分片上传失败");
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) throw lastError;
+    onProgress?.(Math.round(((index + 1) / state.chunk_count) * 90));
+  }
+  const completeRes = await fetch(`/api/attachment-uploads/${encodeURIComponent(sessionId)}/${state.upload_id}/complete`, {
+    method: "POST",
+    headers: attachmentHeaders(sessionKey)
+  });
+  const attachment = await attachmentJson(completeRes, "附件合并失败");
+  onProgress?.(95);
+  for (let attempt = 0; attempt < 1200; attempt += 1) {
+    const page = await fetchAttachments({ sessionKey, sessionId, page: 1, pageSize: 100 });
+    const current = (page.data || []).find((item) => item.id === attachment.id);
+    if (current?.status === "ready") {
+      onProgress?.(100);
+      return current;
+    }
+    if (current?.status === "failed") throw new Error(current.error || `附件「${file.name}」解析失败`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`附件「${file.name}」解析超时`);
+}
+
+export async function fetchAttachments({ sessionKey, sessionId, page = 1, pageSize = 20 }) {
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  const res = await fetch(`/api/attachments/${encodeURIComponent(sessionId)}?${params}`, {
+    headers: attachmentHeaders(sessionKey, { Accept: "application/json" })
+  });
+  return attachmentJson(res, "附件列表加载失败");
 }
 
 /** 拉取后端可用工具集(GET /v1/toolsets),给管理端"专家工具链"选择器用。
