@@ -21,13 +21,16 @@ import {
 import { seedExperts as sharedSeedExperts, seedKnowledgeBases as sharedSeedKnowledgeBases, seedSkills as sharedSeedSkills } from "./catalogSeeds";
 import {
   addMcpServer,
+  createDbProfile,
   createModel,
   createPublishLog,
   createSkill,
+  deleteDbProfile,
   deleteKbDocument,
   deleteMcpServer,
   deleteModel,
   deleteSkill,
+  fetchDbProfiles,
   fetchKbDocuments,
   fetchKbStats,
   fetchManagedSkills,
@@ -43,6 +46,7 @@ import {
   reindexKb,
   reloadPlugins,
   rollbackSkill,
+  updateDbProfile,
   updateModel,
   updateSkill,
   uploadKbDocument
@@ -508,6 +512,7 @@ const tabs = [
   { key: "overview", label: "概览", icon: "spark" },
   { key: "brand", label: "基础设置", icon: "palette" },
   { key: "models", label: "模型管理", icon: "bot" },
+  { key: "databases", label: "数据库管理", icon: "database" },
   { key: "skills", label: "技能管理", icon: "box" },
   { key: "tools", label: "工具管理", icon: "bot" },
   { key: "experts", label: "专家管理", icon: "user" },
@@ -541,6 +546,14 @@ const modelSaving = ref(false);
 const modelError = ref("");
 const modelForm = ref(createEmptyModel());
 
+// 数据库管理:中心注册表(技能按 ID 引用)。密码只随请求进后端凭据池,响应恒脱敏。
+const availableDbProfiles = ref([]); // 后台配置的数据库连接(给技能选择器 + 数据库管理列表)
+const dbSearch = ref("");
+const dbEditingId = ref("");
+const dbSaving = ref(false);
+const dbError = ref("");
+const dbForm = ref(createEmptyDbProfile());
+
 // 新增工具(MCP / 自写插件)的内联 UI 状态
 const toolAddMode = ref(""); // "" | "choice" | "mcp" | "plugin"
 const mcpForm = ref({ name: "", url: "", auth: "" });
@@ -563,6 +576,7 @@ onMounted(async () => {
   availableToolsets.value = await fetchToolsets();
   await refreshSkillLists();
   await refreshModelList();
+  await refreshDbProfiles();
   availableMcpServers.value = await fetchMcpServers();
   availablePlugins.value = await fetchPlugins();
   publishLogs.value = await fetchPublishLogs();
@@ -710,6 +724,119 @@ async function removeModel(model) {
     pushLog("模型配置已删除", model.name || model.id);
   } catch (e) {
     modelError.value = String((e && e.message) || e);
+  }
+}
+
+// ── 数据库管理 ─────────────────────────────────────────────────
+async function refreshDbProfiles() {
+  availableDbProfiles.value = adminId.value ? await fetchDbProfiles(adminId.value) : [];
+}
+
+function createEmptyDbProfile() {
+  return {
+    id: "",
+    label: "",
+    type: "mysql",
+    host: "127.0.0.1",
+    port: 3306,
+    database: "",
+    username: "",
+    password: "",
+    passwordConfigured: false
+  };
+}
+
+const filteredDbProfiles = computed(() => {
+  const q = String(dbSearch.value || "").trim().toLowerCase();
+  const list = availableDbProfiles.value;
+  if (!q) return list;
+  return list.filter((p) =>
+    [p.id, p.label, p.host, p.database, p.username].some((v) => String(v || "").toLowerCase().includes(q))
+  );
+});
+
+function openDbCreator() {
+  dbForm.value = createEmptyDbProfile();
+  dbEditingId.value = "";
+  dbError.value = "";
+  activeEditorDialog.value = "database";
+}
+
+function openDbEditor(profile) {
+  dbForm.value = {
+    id: profile.id || "",
+    label: profile.label || "",
+    type: profile.type || "mysql",
+    host: profile.host || "127.0.0.1",
+    port: Number(profile.port) || 3306,
+    database: profile.database || "",
+    username: profile.username || "",
+    password: "",
+    passwordConfigured: profile.password_configured === true
+  };
+  dbEditingId.value = profile.id || "";
+  dbError.value = "";
+  activeEditorDialog.value = "database";
+}
+
+function closeDbForm() {
+  dbEditingId.value = "";
+  dbError.value = "";
+  if (activeEditorDialog.value === "database") activeEditorDialog.value = "";
+}
+
+async function submitDbForm() {
+  dbError.value = "";
+  const form = dbForm.value;
+  const payload = {
+    id: String(form.id || "").trim(),
+    label: String(form.label || "").trim(),
+    type: "mysql",
+    host: String(form.host || "").trim(),
+    port: Number(form.port) || 0,
+    database: String(form.database || "").trim(),
+    username: String(form.username || "").trim(),
+    password: String(form.password || "").trim()
+  };
+  if (!/^[A-Za-z0-9_-]{1,48}$/.test(payload.id)) {
+    dbError.value = "数据库 ID 仅限字母 / 数字 / 下划线 / 连字符，≤48。";
+    return;
+  }
+  if (!payload.host || !payload.database || !payload.username) {
+    dbError.value = "请填写 Host、数据库名与用户名。";
+    return;
+  }
+  if (payload.port < 1 || payload.port > 65535) {
+    dbError.value = "端口需在 1–65535 之间。";
+    return;
+  }
+  if (!dbEditingId.value && !payload.password) {
+    dbError.value = "请填写数据库密码。";
+    return;
+  }
+  dbSaving.value = true;
+  try {
+    const res = dbEditingId.value
+      ? await updateDbProfile(adminId.value, dbEditingId.value, payload)
+      : await createDbProfile(adminId.value, payload);
+    availableDbProfiles.value = Array.isArray(res.data) ? res.data : await fetchDbProfiles(adminId.value);
+    pushLog(dbEditingId.value ? "数据库连接已更新" : "数据库连接已新增", `${payload.label || payload.id} · ${payload.host}/${payload.database}`);
+    closeDbForm();
+  } catch (e) {
+    dbError.value = String((e && e.message) || e);
+  } finally {
+    dbSaving.value = false;
+  }
+}
+
+async function removeDbProfile(profile) {
+  if (!window.confirm(`确定删除数据库连接「${profile.label || profile.id}」？删除后引用它的技能将无法查询该库。`)) return;
+  try {
+    const res = await deleteDbProfile(adminId.value, profile.id);
+    availableDbProfiles.value = Array.isArray(res.data) ? res.data : await fetchDbProfiles(adminId.value);
+    pushLog("数据库连接已删除", profile.label || profile.id);
+  } catch (e) {
+    dbError.value = String((e && e.message) || e);
   }
 }
 
@@ -1343,6 +1470,7 @@ const activeTitle = computed(() => {
   if (activeTab.value === "experts") return "专家管理";
   if (activeTab.value === "teams") return "专家团";
   if (activeTab.value === "knowledge") return "知识库";
+  if (activeTab.value === "databases") return "数据库管理";
   if (activeTab.value === "feedback") return "意见反馈";
   return "概览";
 });
@@ -1356,7 +1484,7 @@ function createEmptySkill() {
     version: "1.0.0",
     content: "",
     toolsets: [],
-    databaseConnections: []
+    databaseBindings: []
   };
 }
 
@@ -1510,6 +1638,7 @@ function switchAdminTab(tab) {
   activeEditorDialog.value = "";
   if (tab === "tools") refreshToolLists();
   if (tab === "models") refreshModelList();
+  if (tab === "databases") refreshDbProfiles();
   if (tab === "feedback") refreshFeedbackList();
 }
 
@@ -1518,6 +1647,10 @@ function closeEditorDialog() {
     modelFormOpen.value = false;
     modelEditingId.value = "";
     modelError.value = "";
+  }
+  if (activeEditorDialog.value === "database") {
+    dbEditingId.value = "";
+    dbError.value = "";
   }
   activeEditorDialog.value = "";
   openKnowledgeMenuName.value = "";
@@ -1681,7 +1814,7 @@ async function confirmRenameCategory(oldCat) {
         content: s.content || "",
         category: newName,
         toolsets: Array.isArray(s.toolsets) ? s.toolsets : [],
-        database_connections: Array.isArray(s.database_connections) ? s.database_connections : []
+        database_bindings: Array.isArray(s.database_bindings) ? s.database_bindings : []
       });
     } catch (e) {
       failed.push(s.name);
@@ -1719,21 +1852,10 @@ function toggleSkillToolset(name) {
     : [...current, name];
 }
 
-function addSkillDatabase() {
-  const current = Array.isArray(skillForm.value.databaseConnections) ? skillForm.value.databaseConnections : [];
-  skillForm.value.databaseConnections = [...current, {
-    id: `database_${current.length + 1}`,
-    type: "mysql",
-    host: "127.0.0.1",
-    port: 3306,
-    database: "",
-    username: "",
-    password: ""
-  }];
-}
-
-function removeSkillDatabase(index) {
-  skillForm.value.databaseConnections = skillForm.value.databaseConnections.filter((_, itemIndex) => itemIndex !== index);
+// 技能按 profile ID 引用数据库(勾选式,镜像 toggleSkillToolset/toggleExpertSkill)。
+function toggleSkillDatabase(id) {
+  const arr = Array.isArray(skillForm.value.databaseBindings) ? skillForm.value.databaseBindings : [];
+  skillForm.value.databaseBindings = arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
 }
 
 async function openSkillEditor(skill) {
@@ -1746,11 +1868,11 @@ async function openSkillEditor(skill) {
     version: full.version || "1.0.0",
     content: full.content || "",
     toolsets: Array.isArray(full.toolsets) ? [...full.toolsets] : [],
-    databaseConnections: Array.isArray(full.database_connections)
-      ? full.database_connections.map((item) => ({ ...item })) : []
+    databaseBindings: Array.isArray(full.database_bindings) ? [...full.database_bindings] : []
   };
   webSkillError.value = "";
   activeEditorDialog.value = "skill";
+  await refreshDbProfiles();
   await loadSkillVersions(full.name);
 }
 
@@ -1795,8 +1917,7 @@ async function confirmSkillRollback() {
         version: current.version || version,
         content: current.content || "",
         toolsets: Array.isArray(current.toolsets) ? [...current.toolsets] : [],
-        databaseConnections: Array.isArray(current.database_connections)
-          ? current.database_connections.map((item) => ({ ...item })) : []
+        databaseBindings: Array.isArray(current.database_bindings) ? [...current.database_bindings] : []
       };
     }
     await loadSkillVersions(selectedSkillName.value);
@@ -1817,8 +1938,7 @@ async function saveSkill() {
   const version = String(skillForm.value.version || "").trim();
   const content = String(skillForm.value.content || "").trim();
   const toolsets = Array.isArray(skillForm.value.toolsets) ? skillForm.value.toolsets : [];
-  const database_connections = Array.isArray(skillForm.value.databaseConnections)
-    ? skillForm.value.databaseConnections.map((item) => ({ ...item, port: Number(item.port) })) : [];
+  const database_bindings = Array.isArray(skillForm.value.databaseBindings) ? skillForm.value.databaseBindings : [];
   const editing = !!selectedSkillName.value;
   if (!description) {
     webSkillError.value = "请填写技能描述。";
@@ -1836,12 +1956,12 @@ async function saveSkill() {
   try {
     if (editing) {
       await updateSkill(adminId.value, selectedSkillName.value, {
-        description, version, content, category, toolsets, database_connections
+        description, version, content, category, toolsets, database_bindings
       });
       pushLog("技能已发布新版本", `${selectedSkillName.value} v${version}`);
     } else {
       await createSkill(adminId.value, {
-        name, description, category, version, content, toolsets, database_connections
+        name, description, category, version, content, toolsets, database_bindings
       });
       pushLog("技能已新建", name);
     }
@@ -2491,6 +2611,68 @@ function iconPath(name) {
               </footer>
             </article>
             <p v-if="!filteredModels.length" class="admin-field-hint">没有匹配的模型。</p>
+          </div>
+          </template>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'databases'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header admin-expert-filter-header">
+            <div class="admin-model-headline">
+              <strong>数据库管理</strong>
+              <span>{{ availableDbProfiles.length }} 个连接</span>
+            </div>
+            <div class="admin-expert-header-actions">
+              <label class="admin-search admin-expert-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('search')" :key="path" :d="path" />
+                </svg>
+                <input v-model="dbSearch" type="search" placeholder="搜索数据库" />
+              </label>
+              <button class="admin-icon-button" type="button" aria-label="新增数据库" @click="openDbCreator">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('plus')" :key="path" :d="path" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="activeEditorDialog === 'database'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+
+          <template v-else>
+          <p class="admin-field-hint">
+            集中登记 MySQL 连接，技能在编辑器里按此处的连接勾选即可查询。密码只存服务器端凭据池，列表与接口都不回传明文，请为每个库使用专用只读账号。
+          </p>
+          <p v-if="dbError" class="admin-catalog-error admin-model-error">{{ dbError }}</p>
+          <div class="admin-catalog-grid admin-model-grid">
+            <article v-for="(db, index) in filteredDbProfiles" :key="db.id" class="admin-catalog-card admin-model-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-logo admin-catalog-logo" :class="skillColors[index % skillColors.length]">🗄</span>
+                <div class="admin-catalog-title">
+                  <h2>{{ db.label || db.id }} <em>MySQL</em></h2>
+                  <p>{{ db.host }}:{{ db.port }} / {{ db.database }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: !db.password_configured }">
+                  {{ db.password_configured ? "已配置" : "缺密码" }}
+                </span>
+              </header>
+              <p class="admin-catalog-description">
+                用户 {{ db.username }} · 引用 ID {{ db.id }}
+              </p>
+              <footer class="admin-catalog-foot">
+                <span>{{ db.id }}</span>
+                <div class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑数据库" @click="openDbEditor(db)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" /></svg>
+                  </button>
+                  <button type="button" aria-label="删除数据库" @click="removeDbProfile(db)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" /></svg>
+                  </button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredDbProfiles.length" class="admin-field-hint">还没有数据库连接，点击右上角 ＋ 新增。</p>
           </div>
           </template>
         </div>
@@ -3159,11 +3341,11 @@ function iconPath(name) {
 
       <Teleport
         v-if="activeEditorDialog"
-        :to="['model', 'skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
+        :to="['model', 'database', 'skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
       >
       <div
         class="admin-modal-backdrop"
-        :class="{ 'admin-editor-page-backdrop': ['model', 'skill', 'expert', 'team'].includes(activeEditorDialog) }"
+        :class="{ 'admin-editor-page-backdrop': ['model', 'database', 'skill', 'expert', 'team'].includes(activeEditorDialog) }"
         @click.self="closeEditorDialog"
       >
         <form
@@ -3237,6 +3419,59 @@ function iconPath(name) {
             <div class="admin-model-page-actions">
               <button class="admin-upload-button" type="button" @click="closeModelForm">取消</button>
               <button class="admin-save-button" type="submit" :disabled="modelSaving"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('save')" :key="path" :d="path" /></svg>{{ modelSaving ? "保存中..." : "保存模型" }}</button>
+            </div>
+          </footer>
+        </form>
+
+        <form
+          v-else-if="activeEditorDialog === 'database'"
+          class="admin-editor-panel admin-modal-panel admin-model-page-form"
+          role="region"
+          aria-labelledby="database-editor-title"
+          @submit.prevent="submitDbForm"
+        >
+          <header>
+            <div>
+              <h2 id="database-editor-title">{{ dbEditingId ? "编辑数据库" : "新增数据库" }}</h2>
+              <p>MySQL 连接 · 技能按引用 ID 使用</p>
+            </div>
+            <button class="admin-icon-button" type="button" aria-label="返回数据库列表" @click="closeDbForm">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
+          </header>
+
+          <section class="admin-model-editor-section">
+            <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>引用 ID 供技能勾选，创建后不可修改</span></div>
+            <div class="admin-field-grid">
+              <label class="admin-field"><span>引用 ID <em>字母/数字/-_，≤48</em></span><input v-model="dbForm.id" type="text" maxlength="48" :readonly="!!dbEditingId" placeholder="如 plant_ops" required /></label>
+              <label class="admin-field"><span>显示名称</span><input v-model="dbForm.label" type="text" maxlength="80" placeholder="如 厂区运行库" /></label>
+              <label class="admin-field"><span>数据库类型</span><input value="MySQL" disabled /></label>
+            </div>
+          </section>
+
+          <section class="admin-model-editor-section">
+            <div class="admin-model-editor-section-title"><strong>连接与凭据</strong><span>保存后写入服务器凭据池并物化独立 stdio MCP</span></div>
+            <div class="admin-field-grid">
+              <label class="admin-field"><span>Host</span><input v-model="dbForm.host" type="text" maxlength="255" placeholder="127.0.0.1" required /></label>
+              <label class="admin-field"><span>Port</span><input v-model.number="dbForm.port" type="number" min="1" max="65535" required /></label>
+              <label class="admin-field"><span>数据库名</span><input v-model="dbForm.database" type="text" maxlength="128" placeholder="database_name" required /></label>
+              <label class="admin-field"><span>用户名</span><input v-model="dbForm.username" type="text" maxlength="128" autocomplete="off" required /></label>
+              <label class="admin-field">
+                <span>密码 <em>{{ dbForm.passwordConfigured ? "已配置；留空表示保留原值" : "" }}</em></span>
+                <input v-model="dbForm.password" type="password" maxlength="512" autocomplete="new-password" :placeholder="dbForm.passwordConfigured ? '••••••••（留空不修改）' : '请输入数据库密码'" :required="!dbForm.passwordConfigured" />
+              </label>
+            </div>
+            <p class="admin-model-secret-note">
+              密码只随本次保存请求发送，后端写入 Hermes 原生 auth.json 凭据池；不会写入数据库目录、接口响应、浏览器存储或日志。建议使用专用只读账号。
+            </p>
+          </section>
+
+          <p v-if="dbError" class="admin-catalog-error">{{ dbError }}</p>
+          <footer>
+            <span class="admin-field-hint" style="margin: 0">仅登记连接，不含可执行代码</span>
+            <div class="admin-model-page-actions">
+              <button class="admin-upload-button" type="button" @click="closeDbForm">取消</button>
+              <button class="admin-save-button" type="submit" :disabled="dbSaving"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('save')" :key="path" :d="path" /></svg>{{ dbSaving ? "保存中..." : "保存数据库" }}</button>
             </div>
           </footer>
         </form>
@@ -3337,29 +3572,33 @@ function iconPath(name) {
             </label>
           </div>
 
-          <div class="admin-skill-version-title">
-            <strong>数据库连接</strong>
-            <button class="admin-secondary-button" type="button" @click="addSkillDatabase">＋ 添加 MySQL 数据库</button>
-          </div>
+          <label class="admin-field">
+            <span>数据库 <em>（勾选后启用该技能时可查询对应库；连接在「数据库管理」中登记）</em></span>
+          </label>
           <p class="admin-field-hint">
-            连接信息随技能版本保存，启用技能时自动传给独立的 stdio MCP。密码属于敏感信息，请使用专用只读账号。
+            技能只保存所选数据库的引用 ID，不保存主机 / 账号 / 密码。凭据集中存放在服务器端，请为每个库使用专用只读账号。
           </p>
-          <section
-            v-for="(database, index) in skillForm.databaseConnections"
-            :key="`skill-db-${index}`"
-            class="admin-skill-version-panel"
-          >
-            <div class="admin-field-grid">
-              <label class="admin-field"><span>连接 ID</span><input v-model="database.id" placeholder="如 sales_db" required /></label>
-              <label class="admin-field"><span>数据库类型</span><input value="MySQL" disabled /></label>
-              <label class="admin-field"><span>Host</span><input v-model="database.host" placeholder="127.0.0.1" required /></label>
-              <label class="admin-field"><span>Port</span><input v-model.number="database.port" type="number" min="1" max="65535" required /></label>
-              <label class="admin-field"><span>数据库名</span><input v-model="database.database" placeholder="database_name" required /></label>
-              <label class="admin-field"><span>Username</span><input v-model="database.username" autocomplete="off" required /></label>
-              <label class="admin-field"><span>Password</span><input v-model="database.password" type="password" autocomplete="new-password" :placeholder="database.password_configured ? '已保存，留空不修改' : '请输入数据库密码'" :required="!database.password_configured" /></label>
-            </div>
-            <button class="admin-danger-button" type="button" @click="removeSkillDatabase(index)">删除该连接</button>
-          </section>
+          <div v-if="!availableDbProfiles.length" class="admin-field-hint">
+            尚未登记任何数据库连接。请先在「数据库管理」中新增，再回到此处勾选。
+          </div>
+          <div v-else class="admin-toolset-grid admin-expert-picker-grid compact">
+            <label
+              v-for="db in availableDbProfiles"
+              :key="`skill-db-${db.id}`"
+              class="admin-toolset-item"
+              :class="{ active: (skillForm.databaseBindings || []).includes(db.id) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(skillForm.databaseBindings || []).includes(db.id)"
+                @change="toggleSkillDatabase(db.id)"
+              />
+              <span class="admin-toolset-text">
+                <strong>🗄 {{ db.label || db.id }}</strong>
+                <em>{{ db.type || 'mysql' }} · {{ db.host }}/{{ db.database }}</em>
+              </span>
+            </label>
+          </div>
 
           <section v-if="selectedSkillName" class="admin-skill-version-panel">
             <div class="admin-skill-version-title">

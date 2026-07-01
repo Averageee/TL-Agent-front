@@ -343,6 +343,65 @@ export async function fetchDatabaseConnections() {
   }
 }
 
+// ── 数据库管理:中心注册表,技能按 ID 引用 ─────────────────────────────
+// 密码只随请求进入后端凭据池,不会返回;响应恒脱敏(password_configured 标记)。
+
+/** 读取中心数据库注册表(GET /api/db-profiles,仅管理员)。响应不含密码。 */
+export async function fetchDbProfiles(adminId = "") {
+  try {
+    const res = await fetch("/api/db-profiles", { headers: {
+      Accept: "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 新增数据库连接(仅管理员)。密码仅随请求进入后端凭据池,不会返回。 */
+export async function createDbProfile(adminId, payload) {
+  const res = await fetch("/api/db-profiles", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `新增数据库失败 ${res.status}`);
+  return json;
+}
+
+/** 更新数据库连接(仅管理员)。password 留空表示保留后端现有凭据;id 不可修改。 */
+export async function updateDbProfile(adminId, id, payload) {
+  const res = await fetch(`/api/db-profiles/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `保存数据库失败 ${res.status}`);
+  return json;
+}
+
+/** 删除数据库连接(仅管理员)。被技能引用时后端返回 409。 */
+export async function deleteDbProfile(adminId, id) {
+  const res = await fetch(`/api/db-profiles/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `删除数据库失败 ${res.status}`);
+  return json;
+}
+
 /** 新增 url 型 MCP(仅管理员)。payload: {name, url, headers?}。失败抛错。 */
 export async function addMcpServer(adminId, payload) {
   const res = await fetch("/api/mcp-servers", {
