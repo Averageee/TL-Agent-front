@@ -1354,7 +1354,9 @@ function createEmptySkill() {
     description: "",
     category: "效率提升",
     version: "1.0.0",
-    content: ""
+    content: "",
+    toolsets: [],
+    databaseConnections: []
   };
 }
 
@@ -1677,7 +1679,9 @@ async function confirmRenameCategory(oldCat) {
         description: s.description || s.name,
         version: s.version || "1.0.0",
         content: s.content || "",
-        category: newName
+        category: newName,
+        toolsets: Array.isArray(s.toolsets) ? s.toolsets : [],
+        database_connections: Array.isArray(s.database_connections) ? s.database_connections : []
       });
     } catch (e) {
       failed.push(s.name);
@@ -1708,6 +1712,30 @@ async function loadSkillVersions(name) {
   }
 }
 
+function toggleSkillToolset(name) {
+  const current = Array.isArray(skillForm.value.toolsets) ? skillForm.value.toolsets : [];
+  skillForm.value.toolsets = current.includes(name)
+    ? current.filter((item) => item !== name)
+    : [...current, name];
+}
+
+function addSkillDatabase() {
+  const current = Array.isArray(skillForm.value.databaseConnections) ? skillForm.value.databaseConnections : [];
+  skillForm.value.databaseConnections = [...current, {
+    id: `database_${current.length + 1}`,
+    type: "mysql",
+    host: "127.0.0.1",
+    port: 3306,
+    database: "",
+    username: "",
+    password: ""
+  }];
+}
+
+function removeSkillDatabase(index) {
+  skillForm.value.databaseConnections = skillForm.value.databaseConnections.filter((_, itemIndex) => itemIndex !== index);
+}
+
 async function openSkillEditor(skill) {
   const full = managedSkills.value.find((s) => sameName(s.name, skill.name)) || skill;
   selectedSkillName.value = full.name;
@@ -1716,7 +1744,10 @@ async function openSkillEditor(skill) {
     description: full.description || "",
     category: full.category || "效率提升",
     version: full.version || "1.0.0",
-    content: full.content || ""
+    content: full.content || "",
+    toolsets: Array.isArray(full.toolsets) ? [...full.toolsets] : [],
+    databaseConnections: Array.isArray(full.database_connections)
+      ? full.database_connections.map((item) => ({ ...item })) : []
   };
   webSkillError.value = "";
   activeEditorDialog.value = "skill";
@@ -1762,7 +1793,10 @@ async function confirmSkillRollback() {
         description: current.description || "",
         category: current.category || "效率提升",
         version: current.version || version,
-        content: current.content || ""
+        content: current.content || "",
+        toolsets: Array.isArray(current.toolsets) ? [...current.toolsets] : [],
+        databaseConnections: Array.isArray(current.database_connections)
+          ? current.database_connections.map((item) => ({ ...item })) : []
       };
     }
     await loadSkillVersions(selectedSkillName.value);
@@ -1782,6 +1816,9 @@ async function saveSkill() {
   const category = String(skillForm.value.category || "").trim();
   const version = String(skillForm.value.version || "").trim();
   const content = String(skillForm.value.content || "").trim();
+  const toolsets = Array.isArray(skillForm.value.toolsets) ? skillForm.value.toolsets : [];
+  const database_connections = Array.isArray(skillForm.value.databaseConnections)
+    ? skillForm.value.databaseConnections.map((item) => ({ ...item, port: Number(item.port) })) : [];
   const editing = !!selectedSkillName.value;
   if (!description) {
     webSkillError.value = "请填写技能描述。";
@@ -1798,10 +1835,14 @@ async function saveSkill() {
   webSkillSaving.value = true;
   try {
     if (editing) {
-      await updateSkill(adminId.value, selectedSkillName.value, { description, version, content, category });
+      await updateSkill(adminId.value, selectedSkillName.value, {
+        description, version, content, category, toolsets, database_connections
+      });
       pushLog("技能已发布新版本", `${selectedSkillName.value} v${version}`);
     } else {
-      await createSkill(adminId.value, { name, description, category, version, content });
+      await createSkill(adminId.value, {
+        name, description, category, version, content, toolsets, database_connections
+      });
       pushLog("技能已新建", name);
     }
     await refreshSkillLists();
@@ -3257,6 +3298,68 @@ function iconPath(name) {
               required
             ></textarea>
           </label>
+
+          <label class="admin-field">
+            <span>技能可用工具 <em>（启用该技能时自动加载；未勾选则沿用会话默认工具）</em></span>
+          </label>
+          <div class="admin-toolset-grid admin-expert-picker-grid compact">
+            <label
+              v-for="toolset in availableToolsets"
+              :key="`skill-tool-${toolset.name}`"
+              class="admin-toolset-item"
+              :class="{ active: (skillForm.toolsets || []).includes(toolset.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(skillForm.toolsets || []).includes(toolset.name)"
+                @change="toggleSkillToolset(toolset.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>{{ toolset.label || toolset.name }}</strong>
+                <em>{{ toolset.description || `${(toolset.tools || []).length} 个工具` }}</em>
+              </span>
+            </label>
+            <label
+              v-for="mcp in availableMcpServers.filter((item) => item.enabled !== false)"
+              :key="`skill-mcp-${mcp.name}`"
+              class="admin-toolset-item"
+              :class="{ active: (skillForm.toolsets || []).includes(mcp.name) }"
+            >
+              <input
+                type="checkbox"
+                :checked="(skillForm.toolsets || []).includes(mcp.name)"
+                @change="toggleSkillToolset(mcp.name)"
+              />
+              <span class="admin-toolset-text">
+                <strong>🔌 {{ mcp.name }}</strong>
+                <em>MCP · {{ mcp.toolCount || 0 }} 个授权工具</em>
+              </span>
+            </label>
+          </div>
+
+          <div class="admin-skill-version-title">
+            <strong>数据库连接</strong>
+            <button class="admin-secondary-button" type="button" @click="addSkillDatabase">＋ 添加 MySQL 数据库</button>
+          </div>
+          <p class="admin-field-hint">
+            连接信息随技能版本保存，启用技能时自动传给独立的 stdio MCP。密码属于敏感信息，请使用专用只读账号。
+          </p>
+          <section
+            v-for="(database, index) in skillForm.databaseConnections"
+            :key="`skill-db-${index}`"
+            class="admin-skill-version-panel"
+          >
+            <div class="admin-field-grid">
+              <label class="admin-field"><span>连接 ID</span><input v-model="database.id" placeholder="如 sales_db" required /></label>
+              <label class="admin-field"><span>数据库类型</span><input value="MySQL" disabled /></label>
+              <label class="admin-field"><span>Host</span><input v-model="database.host" placeholder="127.0.0.1" required /></label>
+              <label class="admin-field"><span>Port</span><input v-model.number="database.port" type="number" min="1" max="65535" required /></label>
+              <label class="admin-field"><span>数据库名</span><input v-model="database.database" placeholder="database_name" required /></label>
+              <label class="admin-field"><span>Username</span><input v-model="database.username" autocomplete="off" required /></label>
+              <label class="admin-field"><span>Password</span><input v-model="database.password" type="password" autocomplete="new-password" :placeholder="database.password_configured ? '已保存，留空不修改' : '请输入数据库密码'" :required="!database.password_configured" /></label>
+            </div>
+            <button class="admin-danger-button" type="button" @click="removeSkillDatabase(index)">删除该连接</button>
+          </section>
 
           <section v-if="selectedSkillName" class="admin-skill-version-panel">
             <div class="admin-skill-version-title">

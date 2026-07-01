@@ -331,6 +331,18 @@ export async function fetchMcpServers() {
   }
 }
 
+/** 列出可绑定到技能的安全数据库连接摘要；响应不包含用户名或密码。 */
+export async function fetchDatabaseConnections() {
+  try {
+    const res = await fetch("/api/db-connections", { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
 /** 新增 url 型 MCP(仅管理员)。payload: {name, url, headers?}。失败抛错。 */
 export async function addMcpServer(adminId, payload) {
   const res = await fetch("/api/mcp-servers", {
