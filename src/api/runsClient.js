@@ -331,7 +331,7 @@ export async function fetchMcpServers() {
   }
 }
 
-/** 列出可绑定到技能的安全数据库连接摘要；响应不包含用户名或密码。 */
+/** 列出可绑定到技能的安全数据库服务器连接摘要；响应不包含密码。 */
 export async function fetchDatabaseConnections() {
   try {
     const res = await fetch("/api/db-connections", { headers: { Accept: "application/json" } });
@@ -343,10 +343,10 @@ export async function fetchDatabaseConnections() {
   }
 }
 
-// ── 数据库管理:中心注册表,技能按 ID 引用 ─────────────────────────────
+// ── 数据库服务器连接管理:中心注册表,技能按连接 ID 引用 ───────────────
 // 密码只随请求进入后端凭据池,不会返回;响应恒脱敏(password_configured 标记)。
 
-/** 读取中心数据库注册表(GET /api/db-profiles,仅管理员)。响应不含密码。 */
+/** 读取中心数据库连接注册表(GET /api/db-profiles,仅管理员)。响应不含密码。 */
 export async function fetchDbProfiles(adminId = "") {
   try {
     const res = await fetch("/api/db-profiles", { headers: {

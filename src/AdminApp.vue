@@ -739,7 +739,8 @@ function createEmptyDbProfile() {
     type: "mysql",
     host: "127.0.0.1",
     port: 3306,
-    database: "",
+    defaultDatabase: "",
+    sslMode: "prefer",
     username: "",
     password: "",
     passwordConfigured: false
@@ -751,9 +752,14 @@ const filteredDbProfiles = computed(() => {
   const list = availableDbProfiles.value;
   if (!q) return list;
   return list.filter((p) =>
-    [p.id, p.label, p.host, p.database, p.username].some((v) => String(v || "").toLowerCase().includes(q))
+    [p.id, p.label, p.type, p.host, p.default_database, p.database, p.username].some((v) => String(v || "").toLowerCase().includes(q))
   );
 });
+
+function onDbTypeChange() {
+  if (dbForm.value.type === "postgres" && Number(dbForm.value.port) === 3306) dbForm.value.port = 5432;
+  if (dbForm.value.type === "mysql" && Number(dbForm.value.port) === 5432) dbForm.value.port = 3306;
+}
 
 function openDbCreator() {
   dbForm.value = createEmptyDbProfile();
@@ -768,8 +774,9 @@ function openDbEditor(profile) {
     label: profile.label || "",
     type: profile.type || "mysql",
     host: profile.host || "127.0.0.1",
-    port: Number(profile.port) || 3306,
-    database: profile.database || "",
+    port: Number(profile.port) || (profile.type === "postgres" ? 5432 : 3306),
+    defaultDatabase: profile.default_database || profile.database || "",
+    sslMode: profile.ssl_mode || "prefer",
     username: profile.username || "",
     password: "",
     passwordConfigured: profile.password_configured === true
@@ -791,19 +798,24 @@ async function submitDbForm() {
   const payload = {
     id: String(form.id || "").trim(),
     label: String(form.label || "").trim(),
-    type: "mysql",
+    type: form.type === "postgres" ? "postgres" : "mysql",
     host: String(form.host || "").trim(),
     port: Number(form.port) || 0,
-    database: String(form.database || "").trim(),
+    default_database: String(form.defaultDatabase || "").trim(),
+    ssl_mode: form.type === "postgres" ? String(form.sslMode || "prefer") : "",
     username: String(form.username || "").trim(),
     password: String(form.password || "").trim()
   };
   if (!/^[A-Za-z0-9_-]{1,48}$/.test(payload.id)) {
-    dbError.value = "数据库 ID 仅限字母 / 数字 / 下划线 / 连字符，≤48。";
+    dbError.value = "连接 ID 仅限字母 / 数字 / 下划线 / 连字符，≤48。";
     return;
   }
-  if (!payload.host || !payload.database || !payload.username) {
-    dbError.value = "请填写 Host、数据库名与用户名。";
+  if (!payload.host || !payload.username) {
+    dbError.value = "请填写 Host 与用户名。";
+    return;
+  }
+  if (payload.type === "postgres" && !payload.default_database) {
+    dbError.value = "PostgreSQL 连接必须填写默认数据库。";
     return;
   }
   if (payload.port < 1 || payload.port > 65535) {
@@ -820,7 +832,7 @@ async function submitDbForm() {
       ? await updateDbProfile(adminId.value, dbEditingId.value, payload)
       : await createDbProfile(adminId.value, payload);
     availableDbProfiles.value = Array.isArray(res.data) ? res.data : await fetchDbProfiles(adminId.value);
-    pushLog(dbEditingId.value ? "数据库连接已更新" : "数据库连接已新增", `${payload.label || payload.id} · ${payload.host}/${payload.database}`);
+    pushLog(dbEditingId.value ? "数据库连接已更新" : "数据库连接已新增", `${payload.label || payload.id} · ${payload.type}://${payload.host}:${payload.port}`);
     closeDbForm();
   } catch (e) {
     dbError.value = String((e && e.message) || e);
@@ -830,7 +842,7 @@ async function submitDbForm() {
 }
 
 async function removeDbProfile(profile) {
-  if (!window.confirm(`确定删除数据库连接「${profile.label || profile.id}」？删除后引用它的技能将无法查询该库。`)) return;
+  if (!window.confirm(`确定删除数据库连接「${profile.label || profile.id}」？删除后引用它的技能将无法使用该服务器连接。`)) return;
   try {
     const res = await deleteDbProfile(adminId.value, profile.id);
     availableDbProfiles.value = Array.isArray(res.data) ? res.data : await fetchDbProfiles(adminId.value);
@@ -2628,9 +2640,9 @@ function iconPath(name) {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('search')" :key="path" :d="path" />
                 </svg>
-                <input v-model="dbSearch" type="search" placeholder="搜索数据库" />
+                <input v-model="dbSearch" type="search" placeholder="搜索数据库连接" />
               </label>
-              <button class="admin-icon-button" type="button" aria-label="新增数据库" @click="openDbCreator">
+              <button class="admin-icon-button" type="button" aria-label="新增数据库连接" @click="openDbCreator">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('plus')" :key="path" :d="path" />
                 </svg>
@@ -2642,7 +2654,7 @@ function iconPath(name) {
 
           <template v-else>
           <p class="admin-field-hint">
-            集中登记 MySQL 连接，技能在编辑器里按此处的连接勾选即可查询。密码只存服务器端凭据池，列表与接口都不回传明文，请为每个库使用专用只读账号。
+            集中登记 MySQL / PostgreSQL 服务器连接，技能只绑定连接 ID。MySQL 可查询账号获权的全部库表；PostgreSQL 可查询默认数据库内获权的全部 Schema / 表。密码只存服务器凭据池，请使用专用只读账号。
           </p>
           <p v-if="dbError" class="admin-catalog-error admin-model-error">{{ dbError }}</p>
           <div class="admin-catalog-grid admin-model-grid">
@@ -2650,29 +2662,29 @@ function iconPath(name) {
               <header class="admin-catalog-card-head">
                 <span class="admin-logo admin-catalog-logo" :class="skillColors[index % skillColors.length]">🗄</span>
                 <div class="admin-catalog-title">
-                  <h2>{{ db.label || db.id }} <em>MySQL</em></h2>
-                  <p>{{ db.host }}:{{ db.port }} / {{ db.database }}</p>
+                  <h2>{{ db.label || db.id }} <em>{{ db.type === 'postgres' ? 'PostgreSQL' : 'MySQL' }}</em></h2>
+                  <p>{{ db.host }}:{{ db.port }}<template v-if="db.default_database || db.database"> / {{ db.default_database || db.database }}</template></p>
                 </div>
                 <span class="admin-status" :class="{ off: !db.password_configured }">
                   {{ db.password_configured ? "已配置" : "缺密码" }}
                 </span>
               </header>
               <p class="admin-catalog-description">
-                用户 {{ db.username }} · 引用 ID {{ db.id }}
+                只读用户 {{ db.username }} · 连接 ID {{ db.id }}
               </p>
               <footer class="admin-catalog-foot">
                 <span>{{ db.id }}</span>
                 <div class="admin-row-actions admin-catalog-actions">
-                  <button type="button" aria-label="编辑数据库" @click="openDbEditor(db)">
+                  <button type="button" aria-label="编辑数据库连接" @click="openDbEditor(db)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" /></svg>
                   </button>
-                  <button type="button" aria-label="删除数据库" @click="removeDbProfile(db)">
+                  <button type="button" aria-label="删除数据库连接" @click="removeDbProfile(db)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" /></svg>
                   </button>
                 </div>
               </footer>
             </article>
-            <p v-if="!filteredDbProfiles.length" class="admin-field-hint">还没有数据库连接，点击右上角 ＋ 新增。</p>
+            <p v-if="!filteredDbProfiles.length" class="admin-field-hint">还没有数据库服务器连接，点击右上角 ＋ 新增。</p>
           </div>
           </template>
         </div>
@@ -3432,8 +3444,8 @@ function iconPath(name) {
         >
           <header>
             <div>
-              <h2 id="database-editor-title">{{ dbEditingId ? "编辑数据库" : "新增数据库" }}</h2>
-              <p>MySQL 连接 · 技能按引用 ID 使用</p>
+              <h2 id="database-editor-title">{{ dbEditingId ? "编辑数据库连接" : "新增数据库连接" }}</h2>
+              <p>MySQL / PostgreSQL 服务器连接 · Skill 按连接 ID 调用数据库 MCP</p>
             </div>
             <button class="admin-icon-button" type="button" aria-label="返回数据库列表" @click="closeDbForm">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
@@ -3441,11 +3453,11 @@ function iconPath(name) {
           </header>
 
           <section class="admin-model-editor-section">
-            <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>引用 ID 供技能勾选，创建后不可修改</span></div>
+            <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>连接 ID 供技能勾选，创建后不可修改</span></div>
             <div class="admin-field-grid">
-              <label class="admin-field"><span>引用 ID <em>字母/数字/-_，≤48</em></span><input v-model="dbForm.id" type="text" maxlength="48" :readonly="!!dbEditingId" placeholder="如 plant_ops" required /></label>
-              <label class="admin-field"><span>显示名称</span><input v-model="dbForm.label" type="text" maxlength="80" placeholder="如 厂区运行库" /></label>
-              <label class="admin-field"><span>数据库类型</span><input value="MySQL" disabled /></label>
+              <label class="admin-field"><span>连接 ID <em>字母/数字/-_，≤48</em></span><input v-model="dbForm.id" type="text" maxlength="48" :readonly="!!dbEditingId" placeholder="如 plant_server_a" required /></label>
+              <label class="admin-field"><span>显示名称</span><input v-model="dbForm.label" type="text" maxlength="80" placeholder="如 A 厂生产数据库" /></label>
+              <label class="admin-field"><span>数据库类型</span><select v-model="dbForm.type" @change="onDbTypeChange"><option value="mysql">MySQL</option><option value="postgres">PostgreSQL</option></select></label>
             </div>
           </section>
 
@@ -3454,15 +3466,16 @@ function iconPath(name) {
             <div class="admin-field-grid">
               <label class="admin-field"><span>Host</span><input v-model="dbForm.host" type="text" maxlength="255" placeholder="127.0.0.1" required /></label>
               <label class="admin-field"><span>Port</span><input v-model.number="dbForm.port" type="number" min="1" max="65535" required /></label>
-              <label class="admin-field"><span>数据库名</span><input v-model="dbForm.database" type="text" maxlength="128" placeholder="database_name" required /></label>
+              <label class="admin-field"><span>默认数据库 <em>{{ dbForm.type === 'mysql' ? '可选；可跨授权库查询' : 'PostgreSQL 必填' }}</em></span><input v-model="dbForm.defaultDatabase" type="text" maxlength="128" :placeholder="dbForm.type === 'postgres' ? 'postgres' : '可留空'" :required="dbForm.type === 'postgres'" /></label>
               <label class="admin-field"><span>用户名</span><input v-model="dbForm.username" type="text" maxlength="128" autocomplete="off" required /></label>
+              <label v-if="dbForm.type === 'postgres'" class="admin-field"><span>SSL Mode</span><select v-model="dbForm.sslMode"><option value="disable">disable</option><option value="prefer">prefer</option><option value="require">require</option><option value="verify-ca">verify-ca</option><option value="verify-full">verify-full</option></select></label>
               <label class="admin-field">
                 <span>密码 <em>{{ dbForm.passwordConfigured ? "已配置；留空表示保留原值" : "" }}</em></span>
                 <input v-model="dbForm.password" type="password" maxlength="512" autocomplete="new-password" :placeholder="dbForm.passwordConfigured ? '••••••••（留空不修改）' : '请输入数据库密码'" :required="!dbForm.passwordConfigured" />
               </label>
             </div>
             <p class="admin-model-secret-note">
-              密码只随本次保存请求发送，后端写入 Hermes 原生 auth.json 凭据池；不会写入数据库目录、接口响应、浏览器存储或日志。建议使用专用只读账号。
+              密码只随本次保存请求发送，后端写入 Hermes 原生 auth.json 凭据池；不会写入连接目录、接口响应、浏览器存储或日志。MySQL 账号可访问其获权的全部库表；PostgreSQL 连接访问默认数据库内获权的全部 Schema / 表。请使用专用只读账号。
             </p>
           </section>
 
@@ -3471,7 +3484,7 @@ function iconPath(name) {
             <span class="admin-field-hint" style="margin: 0">仅登记连接，不含可执行代码</span>
             <div class="admin-model-page-actions">
               <button class="admin-upload-button" type="button" @click="closeDbForm">取消</button>
-              <button class="admin-save-button" type="submit" :disabled="dbSaving"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('save')" :key="path" :d="path" /></svg>{{ dbSaving ? "保存中..." : "保存数据库" }}</button>
+              <button class="admin-save-button" type="submit" :disabled="dbSaving"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('save')" :key="path" :d="path" /></svg>{{ dbSaving ? "保存中..." : "保存连接" }}</button>
             </div>
           </footer>
         </form>
@@ -3573,10 +3586,10 @@ function iconPath(name) {
           </div>
 
           <label class="admin-field">
-            <span>数据库 <em>（勾选后启用该技能时可查询对应库；连接在「数据库管理」中登记）</em></span>
+            <span>数据库连接 <em>（勾选后启用该技能时，通过对应 MCP 查询服务器授权范围内的数据）</em></span>
           </label>
           <p class="admin-field-hint">
-            技能只保存所选数据库的引用 ID，不保存主机 / 账号 / 密码。凭据集中存放在服务器端，请为每个库使用专用只读账号。
+            技能只保存所选连接 ID，不保存主机 / 账号 / 密码。凭据集中存放在服务器端，请为每个连接使用专用只读账号。
           </p>
           <div v-if="!availableDbProfiles.length" class="admin-field-hint">
             尚未登记任何数据库连接。请先在「数据库管理」中新增，再回到此处勾选。
@@ -3595,7 +3608,7 @@ function iconPath(name) {
               />
               <span class="admin-toolset-text">
                 <strong>🗄 {{ db.label || db.id }}</strong>
-                <em>{{ db.type || 'mysql' }} · {{ db.host }}/{{ db.database }}</em>
+                <em>{{ db.type || 'mysql' }} · {{ db.host }}:{{ db.port }}<template v-if="db.default_database || db.database"> / {{ db.default_database || db.database }}</template></em>
               </span>
             </label>
           </div>
