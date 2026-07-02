@@ -132,7 +132,10 @@ export async function fetchToolsets() {
  *  返回 [{name,description,category}]。 */
 export async function fetchSkills() {
   try {
-    const res = await fetch("/v1/skills", { headers: { Accept: "application/json" } });
+    const res = await fetch("/v1/skills", {
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
     if (!res.ok) return [];
     const json = await res.json();
     return Array.isArray(json.data) ? json.data : [];
@@ -399,6 +402,17 @@ export async function deleteDbProfile(adminId, id) {
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `删除数据库失败 ${res.status}`);
+  return json;
+}
+
+/** 查看数据库表结构(仅管理员)。调用 MCP schema 工具获取表信息。 */
+export async function fetchDbProfileSchema(adminId, id) {
+  const res = await fetch(`/api/db-profiles/${encodeURIComponent(id)}/schema`, {
+    method: "GET",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `查询表结构失败 ${res.status}`);
   return json;
 }
 

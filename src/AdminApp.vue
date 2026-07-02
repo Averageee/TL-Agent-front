@@ -31,6 +31,7 @@ import {
   deleteModel,
   deleteSkill,
   fetchDbProfiles,
+  fetchDbProfileSchema,
   fetchKbDocuments,
   fetchKbStats,
   fetchManagedSkills,
@@ -553,6 +554,14 @@ const dbEditingId = ref("");
 const dbSaving = ref(false);
 const dbError = ref("");
 const dbForm = ref(createEmptyDbProfile());
+const dbSchemaDialog = ref(false); // 查看表结构弹窗
+const dbSchemaLoading = ref(false);
+const dbSchemaData = ref(null);
+const dbSchemaError = ref("");
+const dbSchemaProfileId = ref("");
+const skillDbSchemas = ref({});
+const skillDbLoading = ref({});
+const skillDbErrors = ref({});
 
 // 新增工具(MCP / 自写插件)的内联 UI 状态
 const toolAddMode = ref(""); // "" | "choice" | "mcp" | "plugin"
@@ -740,6 +749,9 @@ function createEmptyDbProfile() {
     host: "127.0.0.1",
     port: 3306,
     defaultDatabase: "",
+    databasePath: "",
+    serviceName: "",
+    sid: "",
     sslMode: "prefer",
     username: "",
     password: "",
@@ -752,13 +764,21 @@ const filteredDbProfiles = computed(() => {
   const list = availableDbProfiles.value;
   if (!q) return list;
   return list.filter((p) =>
-    [p.id, p.label, p.type, p.host, p.default_database, p.database, p.username].some((v) => String(v || "").toLowerCase().includes(q))
+    [p.id, p.label, p.type, p.host, p.default_database, p.database_path, p.service_name, p.sid, p.username].some((v) => String(v || "").toLowerCase().includes(q))
   );
 });
 
 function onDbTypeChange() {
-  if (dbForm.value.type === "postgres" && Number(dbForm.value.port) === 3306) dbForm.value.port = 5432;
-  if (dbForm.value.type === "mysql" && Number(dbForm.value.port) === 5432) dbForm.value.port = 3306;
+  const ports = { mysql: 3306, postgres: 5432, timescaledb: 5432, oracle: 1521, sqlite: 0 };
+  dbForm.value.port = ports[dbForm.value.type] || 0;
+}
+
+const DB_TYPE_LABELS = { mysql: "MySQL", postgres: "PostgreSQL", sqlite: "SQLite", oracle: "Oracle", timescaledb: "TimescaleDB" };
+function dbTypeLabel(type) { return DB_TYPE_LABELS[type] || type; }
+function dbProfileLocation(profile) {
+  if (profile.type === "sqlite") return profile.database_path || "-";
+  const suffix = profile.service_name || profile.sid || profile.default_database || profile.database || "";
+  return `${profile.host || "-"}:${profile.port || "-"}${suffix ? ` / ${suffix}` : ""}`;
 }
 
 function openDbCreator() {
@@ -774,8 +794,11 @@ function openDbEditor(profile) {
     label: profile.label || "",
     type: profile.type || "mysql",
     host: profile.host || "127.0.0.1",
-    port: Number(profile.port) || (profile.type === "postgres" ? 5432 : 3306),
+    port: Number(profile.port) || ({ postgres: 5432, timescaledb: 5432, oracle: 1521, mysql: 3306 }[profile.type] || 0),
     defaultDatabase: profile.default_database || profile.database || "",
+    databasePath: profile.database_path || "",
+    serviceName: profile.service_name || "",
+    sid: profile.sid || "",
     sslMode: profile.ssl_mode || "prefer",
     username: profile.username || "",
     password: "",
@@ -798,11 +821,14 @@ async function submitDbForm() {
   const payload = {
     id: String(form.id || "").trim(),
     label: String(form.label || "").trim(),
-    type: form.type === "postgres" ? "postgres" : "mysql",
+    type: String(form.type || "mysql"),
     host: String(form.host || "").trim(),
     port: Number(form.port) || 0,
     default_database: String(form.defaultDatabase || "").trim(),
-    ssl_mode: form.type === "postgres" ? String(form.sslMode || "prefer") : "",
+    database_path: String(form.databasePath || "").trim(),
+    service_name: String(form.serviceName || "").trim(),
+    sid: String(form.sid || "").trim(),
+    ssl_mode: ["postgres", "timescaledb"].includes(form.type) ? String(form.sslMode || "prefer") : "",
     username: String(form.username || "").trim(),
     password: String(form.password || "").trim()
   };
@@ -810,19 +836,27 @@ async function submitDbForm() {
     dbError.value = "连接 ID 仅限字母 / 数字 / 下划线 / 连字符，≤48。";
     return;
   }
-  if (!payload.host || !payload.username) {
+  if (payload.type !== "sqlite" && (!payload.host || !payload.username)) {
     dbError.value = "请填写 Host 与用户名。";
     return;
   }
-  if (payload.type === "postgres" && !payload.default_database) {
-    dbError.value = "PostgreSQL 连接必须填写默认数据库。";
+  if (["postgres", "timescaledb"].includes(payload.type) && !payload.default_database) {
+    dbError.value = "PostgreSQL / TimescaleDB 连接必须填写默认数据库。";
     return;
   }
-  if (payload.port < 1 || payload.port > 65535) {
+  if (payload.type === "sqlite" && (!payload.database_path || !/^(?:[A-Za-z]:[\\/]|\/)/.test(payload.database_path))) {
+    dbError.value = "SQLite 必须填写服务器上的绝对文件路径。";
+    return;
+  }
+  if (payload.type === "oracle" && !payload.service_name && !payload.sid) {
+    dbError.value = "Oracle 至少填写 Service Name 或 SID。";
+    return;
+  }
+  if (payload.type !== "sqlite" && (payload.port < 1 || payload.port > 65535)) {
     dbError.value = "端口需在 1–65535 之间。";
     return;
   }
-  if (!dbEditingId.value && !payload.password) {
+  if (!dbEditingId.value && payload.type !== "sqlite" && !payload.password) {
     dbError.value = "请填写数据库密码。";
     return;
   }
@@ -832,7 +866,7 @@ async function submitDbForm() {
       ? await updateDbProfile(adminId.value, dbEditingId.value, payload)
       : await createDbProfile(adminId.value, payload);
     availableDbProfiles.value = Array.isArray(res.data) ? res.data : await fetchDbProfiles(adminId.value);
-    pushLog(dbEditingId.value ? "数据库连接已更新" : "数据库连接已新增", `${payload.label || payload.id} · ${payload.type}://${payload.host}:${payload.port}`);
+    pushLog(dbEditingId.value ? "数据库连接已更新" : "数据库连接已新增", `${payload.label || payload.id} · ${dbTypeLabel(payload.type)}`);
     closeDbForm();
   } catch (e) {
     dbError.value = String((e && e.message) || e);
@@ -841,15 +875,51 @@ async function submitDbForm() {
   }
 }
 
-async function removeDbProfile(profile) {
-  if (!window.confirm(`确定删除数据库连接「${profile.label || profile.id}」？删除后引用它的技能将无法使用该服务器连接。`)) return;
+function removeDbProfile(profile) {
+  dbDeleteTarget.value = profile;
+}
+
+function closeDbDeleteConfirm() {
+  if (!dbDeleteBusy.value) dbDeleteTarget.value = null;
+}
+
+async function confirmRemoveDbProfile() {
+  const profile = dbDeleteTarget.value;
+  if (!profile || dbDeleteBusy.value) return;
+  dbDeleteBusy.value = true;
   try {
     const res = await deleteDbProfile(adminId.value, profile.id);
     availableDbProfiles.value = Array.isArray(res.data) ? res.data : await fetchDbProfiles(adminId.value);
     pushLog("数据库连接已删除", profile.label || profile.id);
+    dbDeleteTarget.value = null;
   } catch (e) {
     dbError.value = String((e && e.message) || e);
+  } finally {
+    dbDeleteBusy.value = false;
   }
+}
+
+async function viewDbSchema(profile) {
+  dbSchemaProfileId.value = profile.id;
+  dbSchemaDialog.value = true;
+  dbSchemaError.value = "";
+  dbSchemaData.value = null;
+  dbSchemaLoading.value = true;
+  try {
+    const res = await fetchDbProfileSchema(adminId.value, profile.id);
+    dbSchemaData.value = res.data;
+  } catch (e) {
+    dbSchemaError.value = String((e && e.message) || e);
+  } finally {
+    dbSchemaLoading.value = false;
+  }
+}
+
+function closeDbSchemaDialog() {
+  dbSchemaDialog.value = false;
+  dbSchemaData.value = null;
+  dbSchemaError.value = "";
+  dbSchemaProfileId.value = "";
 }
 
 // 各库真实文档数(后端 /api/kb/stats);未入库的库显示 0。
@@ -1161,6 +1231,8 @@ const selectedSkillName = ref("");
 const selectedExpertName = ref("");
 const selectedKnowledgeName = ref("");
 const activeEditorDialog = ref("");
+const dbDeleteTarget = ref(null);
+const dbDeleteBusy = ref(false);
 const openKnowledgeMenuName = ref("");
 const knowledgeCreateStep = ref("upload");
 const knowledgeUploadSource = ref("file");
@@ -1291,6 +1363,12 @@ const adminSkillCategory = ref("全部"); // 技能管理列表的分类筛选
 const adminSkillCategoryTabs = computed(() => ["全部", ...managedSkillCategories.value, SYSTEM_SKILL_CATEGORY]);
 
 const ADMIN_SKILL_CN_DESCRIPTIONS = {
+  "daily-news-briefing": "汇总每日全球热点并生成 TOP 10 新闻简报，覆盖百度热搜、Hacker News 和备用来源。",
+  github: "整合 GitHub 鉴权、合并请求、问题、代码审查和仓库管理工作流。",
+  kanban: "编排看板工作流：拆分任务、分派执行者、管理交接并恢复停滞任务。",
+  documents: "提取 PDF 和办公文档文字，支持 PDF 编辑与扫描件 OCR。",
+  "code-quality": "执行提交前检查、代码清理和代码库质量分析。",
+  debugging: "调试 Node.js 与 Python 程序，支持断点、远程连接和事后分析。",
   dogfood: "用于网页应用探索式验收：像真实用户一样试流程、截证据、整理缺陷报告。",
   "software-engineering-methodology": "提供软件工程方法论：探索验证、测试先行、系统化定位根因后再修复。",
   yuanbao: "用于元宝群组协作：按需 @ 成员、查询群信息与成员列表。",
@@ -1354,6 +1432,81 @@ const ADMIN_SKILL_CN_DESCRIPTIONS = {
   "requesting-code-review": "提交前做安全扫描、质量检查和自动修复建议。",
   "simplify-code": "并行清理近期代码改动，压缩复杂度并去掉不必要实现。"
 };
+
+const ADMIN_SKILL_CN_NAMES = {
+  "daily-news-briefing": "每日新闻简报",
+  github: "GitHub 综合工作流",
+  kanban: "看板任务编排",
+  documents: "文档与 PDF 处理",
+  "code-quality": "代码质量检查",
+  debugging: "程序调试",
+  dogfood: "网页验收测试",
+  "software-engineering-methodology": "软件工程方法论",
+  yuanbao: "元宝群组协作",
+  "ai-coding-agents": "AI 编码助手编排",
+  "cron-job-workflows": "定时任务工作流",
+  "hermes-agent": "Hermes 配置与排障",
+  "architecture-diagram": "架构图生成",
+  "ascii-art": "字符画制作",
+  "ascii-video": "字符视频制作",
+  "baoyu-infographic": "中文信息图",
+  "claude-design": "单页网页设计",
+  comfyui: "ComfyUI 工作流",
+  "design-md": "设计规范文档",
+  excalidraw: "手绘图表",
+  humanizer: "自然语言润色",
+  "manim-video": "数学动画制作",
+  p5js: "创意编程",
+  "popular-web-designs": "流行网页设计",
+  pretext: "文字视觉演示",
+  "songwriting-and-ai-music": "歌曲与 AI 音乐",
+  "touchdesigner-mcp": "TouchDesigner 控制",
+  "jupyter-live-kernel": "Jupyter 实时分析",
+  himalaya: "邮件处理",
+  "codebase-inspection": "代码库检查",
+  "github-auth": "GitHub 鉴权",
+  "github-code-review": "GitHub 代码审查",
+  "github-issues": "GitHub 问题管理",
+  "github-pr-workflow": "GitHub 合并请求流程",
+  "github-repo-management": "GitHub 仓库管理",
+  "gif-search": "GIF 搜索",
+  heartmula: "AI 音乐生成",
+  songsee: "音频特征分析",
+  "youtube-content": "YouTube 内容整理",
+  "audiocraft-audio-generation": "AI 音频生成",
+  "evaluating-llms-harness": "大模型评测",
+  "huggingface-hub": "HuggingFace 资源管理",
+  "llama-cpp": "本地模型推理",
+  "segment-anything-model": "图像分割",
+  "serving-llms-vllm": "vLLM 模型部署",
+  "weights-and-biases": "机器学习实验管理",
+  obsidian: "Obsidian 笔记管理",
+  airtable: "Airtable 数据管理",
+  "google-workspace": "Google 办公套件",
+  maps: "地图与路线",
+  "nano-pdf": "PDF 文本编辑",
+  notion: "Notion 内容管理",
+  "ocr-and-documents": "OCR 与文档识别",
+  powerpoint: "演示文稿制作",
+  "teams-meeting-pipeline": "Teams 会议纪要",
+  arxiv: "学术论文检索",
+  blogwatcher: "博客订阅监控",
+  "llm-wiki": "大模型知识库",
+  polymarket: "预测市场查询",
+  "research-paper-writing": "研究论文写作",
+  openhue: "智能灯光控制",
+  xurl: "X 平台内容管理",
+  "hermes-agent-skill-authoring": "Hermes 技能编写",
+  "node-inspect-debugger": "Node.js 调试",
+  plan: "执行计划编写",
+  "python-debugpy": "Python 调试",
+  "requesting-code-review": "代码审查请求",
+  "simplify-code": "代码精简"
+};
+
+function adminSkillName(skill) {
+  return ADMIN_SKILL_CN_NAMES[String(skill?.name || "").trim()] || String(skill?.name || "未命名技能");
+}
 
 function adminSkillDescription(skill) {
   const name = String(skill?.name || "").trim();
@@ -1421,6 +1574,46 @@ const toolModuleTabs = [
   { key: "mcp", label: "MCP 管理" },
   { key: "plugin", label: "插件管理" }
 ];
+
+const ADMIN_TOOLSET_CN = {
+  web: { name: "网页搜索与内容提取", description: "搜索互联网并提取网页正文，适合资料查找、事实核验与页面内容整理。" },
+  browser: { name: "浏览器自动化", description: "控制浏览器导航、点击、输入和滚动，完成真实网页操作流程。" },
+  terminal: { name: "终端与进程", description: "运行终端命令并管理进程，用于服务器运维、构建和系统排查。" },
+  file: { name: "文件操作", description: "读取、写入、修改和搜索文件，处理代码与业务文档。" },
+  code_execution: { name: "代码执行", description: "在受控环境中运行代码，用于计算、数据处理和结果验证。" },
+  vision: { name: "图片理解与分析", description: "识别并分析图片中的文字、对象、布局和视觉信息。" },
+  video: { name: "视频分析", description: "分析视频画面和时间轴内容，提取关键事件与信息。" },
+  image_gen: { name: "图片生成", description: "根据文字描述生成或编辑图片素材。" },
+  video_gen: { name: "视频生成", description: "根据文字或图片生成视频内容。" },
+  audio: { name: "音频处理", description: "分析、转录或生成音频内容。" },
+  x_search: { name: "X 平台搜索", description: "搜索 X 平台公开内容，需要配置 xAI OAuth 或 API Key。" },
+  moa: { name: "多模型协作", description: "并行调用多个模型并综合结果，提高复杂任务的回答质量。" },
+  tts: { name: "文字转语音", description: "把文字内容转换为可播放的语音。" },
+  todo: { name: "任务计划", description: "创建和维护分步任务清单，跟踪执行进度。" },
+  context_engine: { name: "上下文引擎", description: "加载当前上下文引擎提供的运行时工具。" },
+  session_search: { name: "历史会话搜索", description: "搜索过去的对话记录，查找曾经讨论或生成的内容。" },
+  clarify: { name: "澄清问题", description: "在信息不足时向用户提出结构化澄清问题。" },
+  cronjob: { name: "定时任务", description: "创建、查看、修改、暂停、恢复和立即运行定时任务。" },
+  messaging: { name: "跨平台消息", description: "向已接入的消息平台发送文本或通知。" },
+  homeassistant: { name: "智能家居控制", description: "通过 Home Assistant 查看设备状态并调用自动化服务。" },
+  spotify: { name: "Spotify 音乐", description: "控制播放、搜索音乐并管理播放列表和个人音乐库。" },
+  discord: { name: "Discord 消息协作", description: "读取消息、搜索成员并创建讨论线程。" },
+  discord_admin: { name: "Discord 服务器管理", description: "管理频道、角色、置顶消息和成员权限。" },
+  yuanbao: { name: "元宝群组协作", description: "查询群组和成员信息、搜索表情并发送私信。" },
+  computer_use: { name: "桌面自动化（macOS）", description: "通过桌面控制驱动在后台操作 macOS 应用。" },
+  kb_search: { name: "知识库检索", description: "检索公共知识库和当前用户有权访问的个人知识库。" },
+  delegation: { name: "任务委派", description: "把子任务委派给其他代理并汇总执行结果。" },
+  memory: { name: "长期记忆", description: "读取和保存跨会话的长期信息。" },
+  skills: { name: "技能调用", description: "查找并加载系统或业务技能完成特定工作。" }
+};
+
+function adminToolsetName(toolset) {
+  return ADMIN_TOOLSET_CN[toolset?.name]?.name || toolset?.label || toolset?.name || "未命名工具集";
+}
+
+function adminToolsetDescription(toolset) {
+  return ADMIN_TOOLSET_CN[toolset?.name]?.description || toolset?.description || "系统工具集。";
+}
 
 const filteredToolsets = computed(() => {
   const keyword = toolSearch.value.trim().toLowerCase();
@@ -1496,7 +1689,8 @@ function createEmptySkill() {
     version: "1.0.0",
     content: "",
     toolsets: [],
-    databaseBindings: []
+    databaseBindings: [],
+    databaseScopes: []
   };
 }
 
@@ -1826,7 +2020,8 @@ async function confirmRenameCategory(oldCat) {
         content: s.content || "",
         category: newName,
         toolsets: Array.isArray(s.toolsets) ? s.toolsets : [],
-        database_bindings: Array.isArray(s.database_bindings) ? s.database_bindings : []
+        database_bindings: Array.isArray(s.database_bindings) ? s.database_bindings : [],
+        database_scopes: Array.isArray(s.database_scopes) ? s.database_scopes : []
       });
     } catch (e) {
       failed.push(s.name);
@@ -1865,9 +2060,86 @@ function toggleSkillToolset(name) {
 }
 
 // 技能按 profile ID 引用数据库(勾选式,镜像 toggleSkillToolset/toggleExpertSkill)。
-function toggleSkillDatabase(id) {
+async function toggleSkillDatabase(id) {
   const arr = Array.isArray(skillForm.value.databaseBindings) ? skillForm.value.databaseBindings : [];
-  skillForm.value.databaseBindings = arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
+  if (arr.includes(id)) {
+    skillForm.value.databaseBindings = arr.filter((x) => x !== id);
+    skillForm.value.databaseScopes = (skillForm.value.databaseScopes || []).filter((scope) => scope.profile_id !== id);
+    return;
+  }
+  skillForm.value.databaseBindings = [...arr, id];
+  const profile = availableDbProfiles.value.find((item) => item.id === id);
+  if (profile) await loadSkillDbSchema(profile);
+}
+
+async function loadSkillDbSchema(profile) {
+  if (!profile || skillDbSchemas.value[profile.id] || skillDbLoading.value[profile.id]) return;
+  skillDbLoading.value = { ...skillDbLoading.value, [profile.id]: true };
+  skillDbErrors.value = { ...skillDbErrors.value, [profile.id]: "" };
+  try {
+    const result = await fetchDbProfileSchema(adminId.value, profile.id);
+    skillDbSchemas.value = { ...skillDbSchemas.value, [profile.id]: Array.isArray(result.data) ? result.data : [] };
+  } catch (error) {
+    skillDbErrors.value = { ...skillDbErrors.value, [profile.id]: String(error?.message || error) };
+  } finally {
+    skillDbLoading.value = { ...skillDbLoading.value, [profile.id]: false };
+  }
+}
+
+function skillTableKey(table) {
+  return [table.database_name || "", table.schema_name || "", table.table_name || table.name || ""].join("\u0000");
+}
+
+function skillScopeForProfile(profileId) {
+  return (skillForm.value.databaseScopes || []).find((scope) => scope.profile_id === profileId);
+}
+
+function isSkillTableSelected(profileId, table) {
+  const key = skillTableKey(table);
+  return (skillScopeForProfile(profileId)?.tables || []).some((item) =>
+    [item.database || "", item.schema || "", item.table || ""].join("\u0000") === key
+  );
+}
+
+function toggleSkillTable(profileId, table) {
+  const scopes = [...(skillForm.value.databaseScopes || [])];
+  const index = scopes.findIndex((scope) => scope.profile_id === profileId);
+  const current = index >= 0 ? { ...scopes[index], tables: [...(scopes[index].tables || [])] } : { profile_id: profileId, tables: [] };
+  const selected = isSkillTableSelected(profileId, table);
+  const normalized = {
+    database: String(table.database_name || ""),
+    schema: String(table.schema_name || ""),
+    table: String(table.table_name || table.name || "")
+  };
+  current.tables = selected
+    ? current.tables.filter((item) => [item.database || "", item.schema || "", item.table || ""].join("\u0000") !== skillTableKey(table))
+    : [...current.tables, normalized];
+  if (index >= 0) scopes.splice(index, 1);
+  if (current.tables.length) scopes.push(current);
+  skillForm.value.databaseScopes = scopes;
+}
+
+function skillDbGroups(profileId) {
+  const groups = new Map();
+  for (const table of skillDbSchemas.value[profileId] || []) {
+    const database = String(table.database_name || "");
+    const schema = String(table.schema_name || "");
+    const key = `${database}\u0000${schema}`;
+    if (!groups.has(key)) groups.set(key, { key, database, schema, tables: [] });
+    groups.get(key).tables.push(table);
+  }
+  return [...groups.values()];
+}
+
+function isSkillDbGroupSelected(profileId, group) {
+  return group.tables.length > 0 && group.tables.every((table) => isSkillTableSelected(profileId, table));
+}
+
+function toggleSkillDbGroup(profileId, group) {
+  const select = !isSkillDbGroupSelected(profileId, group);
+  for (const table of group.tables) {
+    if (isSkillTableSelected(profileId, table) !== select) toggleSkillTable(profileId, table);
+  }
 }
 
 async function openSkillEditor(skill) {
@@ -1880,11 +2152,17 @@ async function openSkillEditor(skill) {
     version: full.version || "1.0.0",
     content: full.content || "",
     toolsets: Array.isArray(full.toolsets) ? [...full.toolsets] : [],
-    databaseBindings: Array.isArray(full.database_bindings) ? [...full.database_bindings] : []
+    databaseBindings: Array.isArray(full.database_bindings) ? [...full.database_bindings] : [],
+    databaseScopes: Array.isArray(full.database_scopes) ? JSON.parse(JSON.stringify(full.database_scopes)) : []
   };
   webSkillError.value = "";
   activeEditorDialog.value = "skill";
   await refreshDbProfiles();
+  await Promise.all(
+    availableDbProfiles.value
+      .filter((profile) => skillForm.value.databaseBindings.includes(profile.id))
+      .map(loadSkillDbSchema)
+  );
   await loadSkillVersions(full.name);
 }
 
@@ -1929,7 +2207,8 @@ async function confirmSkillRollback() {
         version: current.version || version,
         content: current.content || "",
         toolsets: Array.isArray(current.toolsets) ? [...current.toolsets] : [],
-        databaseBindings: Array.isArray(current.database_bindings) ? [...current.database_bindings] : []
+        databaseBindings: Array.isArray(current.database_bindings) ? [...current.database_bindings] : [],
+        databaseScopes: Array.isArray(current.database_scopes) ? JSON.parse(JSON.stringify(current.database_scopes)) : []
       };
     }
     await loadSkillVersions(selectedSkillName.value);
@@ -1951,6 +2230,7 @@ async function saveSkill() {
   const content = String(skillForm.value.content || "").trim();
   const toolsets = Array.isArray(skillForm.value.toolsets) ? skillForm.value.toolsets : [];
   const database_bindings = Array.isArray(skillForm.value.databaseBindings) ? skillForm.value.databaseBindings : [];
+  const database_scopes = Array.isArray(skillForm.value.databaseScopes) ? skillForm.value.databaseScopes : [];
   const editing = !!selectedSkillName.value;
   if (!description) {
     webSkillError.value = "请填写技能描述。";
@@ -1958,6 +2238,13 @@ async function saveSkill() {
   }
   if (!editing && !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
     webSkillError.value = "技能名仅限字母 / 数字 / 下划线 / 连字符，≤64。";
+    return;
+  }
+  const unscopedConnection = database_bindings.find((profileId) =>
+    !(database_scopes.find((scope) => scope.profile_id === profileId)?.tables || []).length
+  );
+  if (unscopedConnection) {
+    webSkillError.value = "每个数据库连接至少选择一张允许读取的表。";
     return;
   }
   if (!content) {
@@ -1968,12 +2255,12 @@ async function saveSkill() {
   try {
     if (editing) {
       await updateSkill(adminId.value, selectedSkillName.value, {
-        description, version, content, category, toolsets, database_bindings
+        description, version, content, category, toolsets, database_bindings, database_scopes
       });
       pushLog("技能已发布新版本", `${selectedSkillName.value} v${version}`);
     } else {
       await createSkill(adminId.value, {
-        name, description, category, version, content, toolsets, database_bindings
+        name, description, category, version, content, toolsets, database_bindings, database_scopes
       });
       pushLog("技能已新建", name);
     }
@@ -2603,21 +2890,24 @@ function iconPath(name) {
               </div>
               <footer class="admin-catalog-foot">
                 <span>{{ model.id }}</span>
-                <div class="admin-row-actions admin-catalog-actions">
+                <div class="admin-row-actions admin-catalog-actions admin-labeled-actions">
                   <button v-if="model.id !== 'auto'" type="button" aria-label="编辑模型" @click="openModelEditor(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('edit')" :key="path" />
                     </svg>
+                    <span>编辑</span>
                   </button>
                   <button v-if="model.id !== 'auto'" type="button" :aria-label="model.enabled === false ? '启用模型' : '停用模型'" @click="toggleModelEnabled(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('power')" :key="path" />
                     </svg>
+                    <span>{{ model.enabled === false ? "启用" : "停用" }}</span>
                   </button>
                   <button v-if="model.source !== 'system' && model.id !== 'auto'" type="button" aria-label="删除模型" @click="removeModel(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path v-for="path in iconPath('trash')" :key="path" />
                     </svg>
+                    <span>删除</span>
                   </button>
                 </div>
               </footer>
@@ -2654,7 +2944,7 @@ function iconPath(name) {
 
           <template v-else>
           <p class="admin-field-hint">
-            集中登记 MySQL / PostgreSQL 服务器连接，技能只绑定连接 ID。MySQL 可查询账号获权的全部库表；PostgreSQL 可查询默认数据库内获权的全部 Schema / 表。密码只存服务器凭据池，请使用专用只读账号。
+            支持 MySQL、PostgreSQL、SQLite、Oracle、TimescaleDB；技能按连接 ID 和勾选库表授权。凭据只存服务器凭据池，请优先使用专用只读账号。
           </p>
           <p v-if="dbError" class="admin-catalog-error admin-model-error">{{ dbError }}</p>
           <div class="admin-catalog-grid admin-model-grid">
@@ -2662,24 +2952,30 @@ function iconPath(name) {
               <header class="admin-catalog-card-head">
                 <span class="admin-logo admin-catalog-logo" :class="skillColors[index % skillColors.length]">🗄</span>
                 <div class="admin-catalog-title">
-                  <h2>{{ db.label || db.id }} <em>{{ db.type === 'postgres' ? 'PostgreSQL' : 'MySQL' }}</em></h2>
-                  <p>{{ db.host }}:{{ db.port }}<template v-if="db.default_database || db.database"> / {{ db.default_database || db.database }}</template></p>
+                  <h2>{{ db.label || db.id }} <em>{{ dbTypeLabel(db.type) }}</em></h2>
+                  <p>{{ dbProfileLocation(db) }}</p>
                 </div>
-                <span class="admin-status" :class="{ off: !db.password_configured }">
-                  {{ db.password_configured ? "已配置" : "缺密码" }}
+                <span class="admin-status" :class="{ off: db.type !== 'sqlite' && !db.password_configured }">
+                  {{ db.type === 'sqlite' ? (db.password_configured ? '已加密' : '只读文件') : (db.password_configured ? '已配置' : '缺密码') }}
                 </span>
               </header>
               <p class="admin-catalog-description">
-                只读用户 {{ db.username }} · 连接 ID {{ db.id }}
+                <template v-if="db.type !== 'sqlite'">只读用户 {{ db.username }} · </template>连接 ID {{ db.id }}
               </p>
               <footer class="admin-catalog-foot">
                 <span>{{ db.id }}</span>
-                <div class="admin-row-actions admin-catalog-actions">
+                <div class="admin-row-actions admin-catalog-actions admin-labeled-actions">
+                  <button type="button" aria-label="查看数据库表" @click="viewDbSchema(db)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+                    <span>查看</span>
+                  </button>
                   <button type="button" aria-label="编辑数据库连接" @click="openDbEditor(db)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" /></svg>
+                    <span>编辑</span>
                   </button>
                   <button type="button" aria-label="删除数据库连接" @click="removeDbProfile(db)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" /></svg>
+                    <span>删除</span>
                   </button>
                 </div>
               </footer>
@@ -2727,10 +3023,10 @@ function iconPath(name) {
                 </span>
                 <div class="admin-catalog-title">
                   <h2>
-                    {{ skill.name }}
+                    {{ adminSkillName(skill) }}
                     <em>{{ isWebManagedSkill(skill.name) ? "网页" : "预置" }}</em>
                   </h2>
-                  <p>{{ isWebManagedSkill(skill.name) ? "文本 SOP 技能" : "系统内置技能" }}</p>
+                  <p>{{ skill.name }}</p>
                 </div>
                 <span class="admin-status" :class="{ off: !isWebManagedSkill(skill.name) }">
                   {{ isWebManagedSkill(skill.name) ? "可编辑" : "只读" }}
@@ -2818,11 +3114,11 @@ function iconPath(name) {
             <article v-for="(toolset, index) in filteredToolsets" :key="toolset.name" class="admin-catalog-card admin-tool-card">
               <header class="admin-catalog-card-head">
                 <span class="admin-logo admin-catalog-logo" :class="skillColors[index % skillColors.length]">
-                  {{ (toolset.label || toolset.name || "?").slice(0, 1).toUpperCase() }}
+                  {{ adminToolsetName(toolset).slice(0, 1) }}
                 </span>
                 <div class="admin-catalog-title">
                   <h2>
-                    {{ toolset.label || toolset.name }}
+                    {{ adminToolsetName(toolset) }}
                     <em>{{ toolset.enabled ? "可用" : "未启用" }}</em>
                   </h2>
                   <p>{{ toolset.name }}</p>
@@ -2831,7 +3127,7 @@ function iconPath(name) {
                   {{ toolset.enabled ? "启用" : "停用" }}
                 </span>
               </header>
-              <p class="admin-catalog-description">{{ toolset.description || "系统工具集" }}</p>
+              <p class="admin-catalog-description">{{ adminToolsetDescription(toolset) }}</p>
               <div class="admin-catalog-tags">
                 <span v-for="tool in (toolset.tools || []).slice(0, 4)" :key="`${toolset.name}-${tool}`">{{ tool }}</span>
                 <span v-if="(toolset.tools || []).length > 4">+{{ (toolset.tools || []).length - 4 }}</span>
@@ -3351,6 +3647,29 @@ function iconPath(name) {
         </div>
       </Teleport>
 
+      <Teleport to="body">
+        <div
+          v-if="dbDeleteTarget"
+          class="admin-modal-backdrop admin-confirm-backdrop"
+          @click.self="closeDbDeleteConfirm"
+        >
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="db-delete-title">
+            <span class="admin-confirm-icon danger">删</span>
+            <div>
+              <h2 id="db-delete-title">删除数据库连接</h2>
+              <p>确定删除「{{ dbDeleteTarget.label || dbDeleteTarget.id }}」吗？</p>
+              <small>删除后，引用该连接的技能将无法继续查询；如果仍被技能引用，服务器会拒绝删除并提示先解绑。</small>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="dbDeleteBusy" @click="closeDbDeleteConfirm">取消</button>
+              <button type="button" class="admin-danger-button" :disabled="dbDeleteBusy" @click="confirmRemoveDbProfile">
+                {{ dbDeleteBusy ? "删除中…" : "确认删除" }}
+              </button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
       <Teleport
         v-if="activeEditorDialog"
         :to="['model', 'database', 'skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
@@ -3445,7 +3764,7 @@ function iconPath(name) {
           <header>
             <div>
               <h2 id="database-editor-title">{{ dbEditingId ? "编辑数据库连接" : "新增数据库连接" }}</h2>
-              <p>MySQL / PostgreSQL 服务器连接 · Skill 按连接 ID 调用数据库 MCP</p>
+              <p>五类数据库连接 · Skill 按连接 ID 和表级范围调用数据库 MCP</p>
             </div>
             <button class="admin-icon-button" type="button" aria-label="返回数据库列表" @click="closeDbForm">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
@@ -3457,25 +3776,30 @@ function iconPath(name) {
             <div class="admin-field-grid">
               <label class="admin-field"><span>连接 ID <em>字母/数字/-_，≤48</em></span><input v-model="dbForm.id" type="text" maxlength="48" :readonly="!!dbEditingId" placeholder="如 plant_server_a" required /></label>
               <label class="admin-field"><span>显示名称</span><input v-model="dbForm.label" type="text" maxlength="80" placeholder="如 A 厂生产数据库" /></label>
-              <label class="admin-field"><span>数据库类型</span><select v-model="dbForm.type" @change="onDbTypeChange"><option value="mysql">MySQL</option><option value="postgres">PostgreSQL</option></select></label>
+              <label class="admin-field"><span>数据库类型</span><select v-model="dbForm.type" @change="onDbTypeChange"><option value="mysql">MySQL</option><option value="postgres">PostgreSQL</option><option value="sqlite">SQLite</option><option value="oracle">Oracle</option><option value="timescaledb">TimescaleDB</option></select></label>
             </div>
           </section>
 
           <section class="admin-model-editor-section">
             <div class="admin-model-editor-section-title"><strong>连接与凭据</strong><span>保存后写入服务器凭据池并物化独立 stdio MCP</span></div>
             <div class="admin-field-grid">
-              <label class="admin-field"><span>Host</span><input v-model="dbForm.host" type="text" maxlength="255" placeholder="127.0.0.1" required /></label>
-              <label class="admin-field"><span>Port</span><input v-model.number="dbForm.port" type="number" min="1" max="65535" required /></label>
-              <label class="admin-field"><span>默认数据库 <em>{{ dbForm.type === 'mysql' ? '可选；可跨授权库查询' : 'PostgreSQL 必填' }}</em></span><input v-model="dbForm.defaultDatabase" type="text" maxlength="128" :placeholder="dbForm.type === 'postgres' ? 'postgres' : '可留空'" :required="dbForm.type === 'postgres'" /></label>
-              <label class="admin-field"><span>用户名</span><input v-model="dbForm.username" type="text" maxlength="128" autocomplete="off" required /></label>
-              <label v-if="dbForm.type === 'postgres'" class="admin-field"><span>SSL Mode</span><select v-model="dbForm.sslMode"><option value="disable">disable</option><option value="prefer">prefer</option><option value="require">require</option><option value="verify-ca">verify-ca</option><option value="verify-full">verify-full</option></select></label>
+              <label v-if="dbForm.type === 'sqlite'" class="admin-field admin-field-wide"><span>服务器数据库文件绝对路径</span><input v-model="dbForm.databasePath" type="text" maxlength="1024" placeholder="/data/databases/app.db" required /></label>
+              <template v-else>
+                <label class="admin-field"><span>Host</span><input v-model="dbForm.host" type="text" maxlength="255" placeholder="127.0.0.1" required /></label>
+                <label class="admin-field"><span>Port</span><input v-model.number="dbForm.port" type="number" min="1" max="65535" required /></label>
+                <label v-if="dbForm.type !== 'oracle'" class="admin-field"><span>默认数据库 <em>{{ dbForm.type === 'mysql' ? '可选；可跨授权库查询' : '必填' }}</em></span><input v-model="dbForm.defaultDatabase" type="text" maxlength="128" :placeholder="dbForm.type === 'mysql' ? '可留空' : 'postgres'" :required="dbForm.type !== 'mysql'" /></label>
+                <label v-if="dbForm.type === 'oracle'" class="admin-field"><span>Service Name <em>与 SID 至少填一项</em></span><input v-model="dbForm.serviceName" type="text" maxlength="128" placeholder="XEPDB1" /></label>
+                <label v-if="dbForm.type === 'oracle'" class="admin-field"><span>SID</span><input v-model="dbForm.sid" type="text" maxlength="128" placeholder="ORCL" /></label>
+                <label class="admin-field"><span>用户名</span><input v-model="dbForm.username" type="text" maxlength="128" autocomplete="off" required /></label>
+                <label v-if="['postgres', 'timescaledb'].includes(dbForm.type)" class="admin-field"><span>SSL Mode</span><select v-model="dbForm.sslMode"><option value="disable">disable</option><option value="prefer">prefer</option><option value="require">require</option><option value="verify-ca">verify-ca</option><option value="verify-full">verify-full</option></select></label>
+              </template>
               <label class="admin-field">
-                <span>密码 <em>{{ dbForm.passwordConfigured ? "已配置；留空表示保留原值" : "" }}</em></span>
-                <input v-model="dbForm.password" type="password" maxlength="512" autocomplete="new-password" :placeholder="dbForm.passwordConfigured ? '••••••••（留空不修改）' : '请输入数据库密码'" :required="!dbForm.passwordConfigured" />
+                <span>{{ dbForm.type === 'sqlite' ? 'SQLCipher 密钥（可选）' : '密码' }} <em>{{ dbForm.passwordConfigured ? "已配置；留空表示保留原值" : "" }}</em></span>
+                <input v-model="dbForm.password" type="password" maxlength="512" autocomplete="new-password" :placeholder="dbForm.passwordConfigured ? '••••••••（留空不修改）' : (dbForm.type === 'sqlite' ? '普通 SQLite 文件请留空' : '请输入数据库密码')" :required="dbForm.type !== 'sqlite' && !dbForm.passwordConfigured" />
               </label>
             </div>
             <p class="admin-model-secret-note">
-              密码只随本次保存请求发送，后端写入 Hermes 原生 auth.json 凭据池；不会写入连接目录、接口响应、浏览器存储或日志。MySQL 账号可访问其获权的全部库表；PostgreSQL 连接访问默认数据库内获权的全部 Schema / 表。请使用专用只读账号。
+              密码或 SQLCipher 密钥只随本次请求发送并写入服务器凭据池。SQLite 始终以只读模式打开；其余数据库请使用专用只读账号。Skill 运行时还会校验所选库表范围。
             </p>
           </section>
 
@@ -3586,31 +3910,62 @@ function iconPath(name) {
           </div>
 
           <label class="admin-field">
-            <span>数据库连接 <em>（勾选后启用该技能时，通过对应 MCP 查询服务器授权范围内的数据）</em></span>
+            <span>数据库授权范围 <em>（连接 → 库 / Schema → 表）</em></span>
           </label>
           <p class="admin-field-hint">
-            技能只保存所选连接 ID，不保存主机 / 账号 / 密码。凭据集中存放在服务器端，请为每个连接使用专用只读账号。
+            运行时只允许查询勾选表。连接凭据仍集中存放在服务器端，不写入技能或版本正文。
           </p>
           <div v-if="!availableDbProfiles.length" class="admin-field-hint">
             尚未登记任何数据库连接。请先在「数据库管理」中新增，再回到此处勾选。
           </div>
-          <div v-else class="admin-toolset-grid admin-expert-picker-grid compact">
-            <label
+          <div v-else class="admin-skill-db-scope-list">
+            <section
               v-for="db in availableDbProfiles"
               :key="`skill-db-${db.id}`"
-              class="admin-toolset-item"
+              class="admin-skill-db-scope"
               :class="{ active: (skillForm.databaseBindings || []).includes(db.id) }"
             >
-              <input
-                type="checkbox"
-                :checked="(skillForm.databaseBindings || []).includes(db.id)"
-                @change="toggleSkillDatabase(db.id)"
-              />
-              <span class="admin-toolset-text">
-                <strong>🗄 {{ db.label || db.id }}</strong>
-                <em>{{ db.type || 'mysql' }} · {{ db.host }}:{{ db.port }}<template v-if="db.default_database || db.database"> / {{ db.default_database || db.database }}</template></em>
-              </span>
-            </label>
+              <label class="admin-skill-db-connection">
+                <input
+                  type="checkbox"
+                  :checked="(skillForm.databaseBindings || []).includes(db.id)"
+                  @change="toggleSkillDatabase(db.id)"
+                />
+                <span class="admin-toolset-text">
+                  <strong>{{ db.label || db.id }}</strong>
+                  <em>{{ db.type || 'mysql' }} · {{ db.host }}:{{ db.port }}</em>
+                </span>
+              </label>
+              <div v-if="(skillForm.databaseBindings || []).includes(db.id)" class="admin-skill-db-tree">
+                <p v-if="skillDbLoading[db.id]" class="admin-field-hint">正在读取库表结构…</p>
+                <p v-else-if="skillDbErrors[db.id]" class="admin-catalog-error">{{ skillDbErrors[db.id] }}</p>
+                <p v-else-if="!skillDbGroups(db.id).length" class="admin-field-hint">未发现当前账号可访问的业务表。</p>
+                <details v-for="group in skillDbGroups(db.id)" :key="group.key" open>
+                  <summary>
+                    <label @click.stop>
+                      <input
+                        type="checkbox"
+                        :checked="isSkillDbGroupSelected(db.id, group)"
+                        @change="toggleSkillDbGroup(db.id, group)"
+                      />
+                      <strong>{{ [group.database, group.schema].filter(Boolean).join(' / ') || '默认库' }}</strong>
+                      <span>{{ group.tables.length }} 张表</span>
+                    </label>
+                  </summary>
+                  <div class="admin-skill-db-table-grid">
+                    <label v-for="table in group.tables" :key="skillTableKey(table)" :class="{ active: isSkillTableSelected(db.id, table) }">
+                      <input
+                        type="checkbox"
+                        :checked="isSkillTableSelected(db.id, table)"
+                        @change="toggleSkillTable(db.id, table)"
+                      />
+                      <span>{{ table.table_name || table.name }}</span>
+                      <em>{{ (table.columns || []).length }} 列</em>
+                    </label>
+                  </div>
+                </details>
+              </div>
+            </section>
           </div>
 
           <section v-if="selectedSkillName" class="admin-skill-version-panel">
@@ -4215,5 +4570,69 @@ function iconPath(name) {
       </div>
       </Teleport>
     </main>
+
+    <Teleport to="body">
+      <div v-if="dbSchemaDialog" class="admin-modal-backdrop" style="z-index: 50;" @click.self="closeDbSchemaDialog">
+        <section class="admin-editor-panel admin-modal-panel admin-db-schema-modal" role="dialog" aria-modal="true" aria-labelledby="db-schema-title">
+          <header>
+            <h2 id="db-schema-title">数据库表结构</h2>
+            <button type="button" class="admin-icon-button" @click="closeDbSchemaDialog" aria-label="关闭弹窗">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('close')" :key="path" :d="path" />
+              </svg>
+            </button>
+          </header>
+          <div class="admin-db-schema-body">
+            <p v-if="dbSchemaLoading" style="text-align: center; color: #666; padding: 40px;">
+              正在查询数据库表结构...
+            </p>
+            <p v-else-if="dbSchemaError" style="color: #ef4444; padding: 16px; background: #fef2f2; border-radius: 6px; margin-bottom: 16px;">
+              {{ dbSchemaError }}
+            </p>
+            <div v-else-if="dbSchemaData">
+              <p v-if="Array.isArray(dbSchemaData) && dbSchemaData.length === 0" style="text-align: center; color: #6b7280; padding: 40px;">
+                当前账号未发现可访问的业务库表
+              </p>
+              <div v-if="typeof dbSchemaData === 'string'" style="white-space: pre-wrap; font-family: monospace; background: #f9fafb; padding: 16px; border-radius: 6px; font-size: 13px; line-height: 1.6;">{{ dbSchemaData }}</div>
+              <div v-else-if="Array.isArray(dbSchemaData) && dbSchemaData.length" style="display: flex; flex-direction: column; gap: 16px;">
+                <div v-for="(table, idx) in dbSchemaData" :key="idx" style="background: #f9fafb; border-radius: 8px; padding: 16px; border: 1px solid #e5e7eb;">
+                  <h4 style="margin: 0 0 12px 0; font-size: 15px; font-weight: 600; color: #111827;">
+                    {{ [table.database_name, table.table_name || table.name].filter(Boolean).join(".") || `表 ${idx + 1}` }}
+                  </h4>
+                  <div v-if="table.columns && Array.isArray(table.columns)" style="overflow-x: auto;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                      <thead>
+                        <tr style="background: #fff; border-bottom: 2px solid #d1d5db;">
+                          <th style="padding: 8px; text-align: left; font-weight: 600; color: #374151;">列名</th>
+                          <th style="padding: 8px; text-align: left; font-weight: 600; color: #374151;">类型</th>
+                          <th style="padding: 8px; text-align: left; font-weight: 600; color: #374151;">可空</th>
+                          <th style="padding: 8px; text-align: left; font-weight: 600; color: #374151;">默认值</th>
+                          <th style="padding: 8px; text-align: left; font-weight: 600; color: #374151;">备注</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="(col, colIdx) in table.columns" :key="colIdx" style="border-bottom: 1px solid #e5e7eb;">
+                          <td style="padding: 8px; color: #111827; font-weight: 500;">{{ col.column_name || col.name }}</td>
+                          <td style="padding: 8px; color: #6b7280; font-family: monospace;">{{ col.data_type || col.type }}</td>
+                          <td style="padding: 8px; color: #6b7280;">{{ col.is_nullable || col.nullable || '-' }}</td>
+                          <td style="padding: 8px; color: #6b7280; font-family: monospace;">{{ col.column_default || col.default || '-' }}</td>
+                          <td style="padding: 8px; color: #6b7280;">{{ col.column_comment || col.comment || '-' }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <pre v-else style="margin: 0; white-space: pre-wrap; font-family: monospace; font-size: 12px; color: #4b5563;">{{ JSON.stringify(table, null, 2) }}</pre>
+                </div>
+              </div>
+              <pre v-else style="white-space: pre-wrap; font-family: monospace; background: #f9fafb; padding: 16px; border-radius: 6px; font-size: 13px; line-height: 1.6; color: #374151;">{{ JSON.stringify(dbSchemaData, null, 2) }}</pre>
+            </div>
+          </div>
+          <footer>
+            <button type="button" class="admin-upload-button" @click="closeDbSchemaDialog">关闭</button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
+
   </div>
 </template>

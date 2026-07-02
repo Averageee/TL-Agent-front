@@ -444,6 +444,7 @@ async function refreshModelOptions() {
 
 function refreshManagedCatalogOnFocus() {
   refreshManagedCatalog();
+  refreshSkills();
   refreshModelOptions();
 }
 
@@ -1190,6 +1191,7 @@ const activeConversation = computed(() => {
 function selectSection(section) {
   taskFilterOpen.value = false;
   activeSection.value = section;
+  if (section === "skills") refreshSkills();
   if (section === "automation") loadJobs();
 }
 
