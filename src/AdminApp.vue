@@ -2890,24 +2890,21 @@ function iconPath(name) {
               </div>
               <footer class="admin-catalog-foot">
                 <span>{{ model.id }}</span>
-                <div class="admin-row-actions admin-catalog-actions admin-labeled-actions">
+                <div class="admin-row-actions admin-catalog-actions">
                   <button v-if="model.id !== 'auto'" type="button" aria-label="编辑模型" @click="openModelEditor(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('edit')" :key="path" />
+                      <path v-for="path in iconPath('edit')" :key="path" :d="path" />
                     </svg>
-                    <span>编辑</span>
                   </button>
                   <button v-if="model.id !== 'auto'" type="button" :aria-label="model.enabled === false ? '启用模型' : '停用模型'" @click="toggleModelEnabled(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('power')" :key="path" />
+                      <path v-for="path in iconPath('power')" :key="path" :d="path" />
                     </svg>
-                    <span>{{ model.enabled === false ? "启用" : "停用" }}</span>
                   </button>
                   <button v-if="model.source !== 'system' && model.id !== 'auto'" type="button" aria-label="删除模型" @click="removeModel(model)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('trash')" :key="path" />
+                      <path v-for="path in iconPath('trash')" :key="path" :d="path" />
                     </svg>
-                    <span>删除</span>
                   </button>
                 </div>
               </footer>
@@ -2964,18 +2961,15 @@ function iconPath(name) {
               </p>
               <footer class="admin-catalog-foot">
                 <span>{{ db.id }}</span>
-                <div class="admin-row-actions admin-catalog-actions admin-labeled-actions">
+                <div class="admin-row-actions admin-catalog-actions">
                   <button type="button" aria-label="查看数据库表" @click="viewDbSchema(db)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
-                    <span>查看</span>
                   </button>
                   <button type="button" aria-label="编辑数据库连接" @click="openDbEditor(db)">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" /></svg>
-                    <span>编辑</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg>
                   </button>
                   <button type="button" aria-label="删除数据库连接" @click="removeDbProfile(db)">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" /></svg>
-                    <span>删除</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
                   </button>
                 </div>
               </footer>

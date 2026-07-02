@@ -6,6 +6,9 @@ import {
   uploadAttachment,
   fetchWebConversations,
   saveWebConversations,
+  exportWebConversation,
+  fetchRankedExperts,
+  recordExpertUse,
   fetchSkills,
   fetchMySkills,
   saveMySkills,
@@ -392,6 +395,7 @@ const expertCategoryKeys = [
 const expertColors = ["teal", "blue", "violet", "green", "amber", "rose"];
 
 const experts = ref(seedExperts.map((expert) => ({ ...expert, tags: [...expert.tags] })));
+const expertSortMode = ref("hot");
 
 const knowledgeBases = ref([]); // 真实知识库来自后端 catalog;不再预填演示种子(避免前台出现假库)
 
@@ -418,7 +422,13 @@ function applyBrowserBrand() {
 async function refreshManagedCatalog() {
   const managedCatalog = await fetchAdminCatalog(); // 全局目录(后端);失败返回空,种子兜底
   brandSettings.value = managedCatalog.brand;
-  experts.value = mergeByName([...managedCatalog.experts, ...baseExperts]).filter(
+  let rankedExperts = [];
+  try {
+    rankedExperts = await fetchRankedExperts(expertSortMode.value);
+  } catch {
+    rankedExperts = managedCatalog.experts;
+  }
+  experts.value = mergeByName([...rankedExperts, ...managedCatalog.experts, ...baseExperts]).filter(
     (expert) => expert.enabled !== false
   );
   knowledgeBases.value = mergeByName([...managedCatalog.knowledgeBases, ...baseKnowledgeBases]).filter(
@@ -1140,6 +1150,7 @@ const filteredExpertTeams = computed(() => {
 });
 
 const installedCount = computed(() => installedSkills.value.length);
+const conversationExporting = ref(false);
 // 当前任务对应的真实多轮对话(通过网页发起的);历史 mock 任务返回 null
 const liveConversation = computed(() => {
   const currentTask = tasks.value.find((task) => task.title === activeTask.value);
@@ -1151,6 +1162,28 @@ const liveConversation = computed(() => {
 function renderMarkdown(text) {
   const html = marked.parse(text || "", { gfm: true, breaks: true });
   return DOMPurify.sanitize(html);
+}
+
+async function exportActiveConversation() {
+  const conversation = liveConversation.value;
+  if (!conversation || !currentUserId.value || conversationExporting.value) return;
+  conversationExporting.value = true;
+  try {
+    // 先把最后一轮防抖写入提前落盘，保证服务端导出内容是最新的。
+    clearTimeout(_tasksSaveTimer);
+    await saveWebConversations(currentUserId.value, tasks.value);
+    const { blob, filename } = await exportWebConversation(currentUserId.value, conversation.sessionId);
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  } finally {
+    conversationExporting.value = false;
+  }
 }
 
 const activeConversation = computed(() => {
@@ -1615,11 +1648,23 @@ function summonExpert(expert) {
     return;
   }
   selectedExpert.value = expert;
+  recordExpertUse(currentUserId.value, expert.name).catch(() => {});
   selectedTeam.value = null; // 专家与团互斥
   selectSection("home");
   requestAnimationFrame(() => {
     document.querySelector("#promptInput")?.focus();
   });
+}
+
+async function setExpertSort(mode) {
+  if (!['hot', 'latest'].includes(mode) || expertSortMode.value === mode) return;
+  expertSortMode.value = mode;
+  try {
+    const ranked = await fetchRankedExperts(mode);
+    experts.value = mergeByName([...ranked, ...experts.value]).filter((expert) => expert.enabled !== false);
+  } catch {
+    // 保留当前顺序；网络恢复后刷新页面会再次从服务端加载。
+  }
 }
 
 function clearExpert() {
@@ -2525,7 +2570,9 @@ function iconPath(name) {
           </div>
           <div class="header-actions">
             <button class="ghost-button" type="button">{{ t("pause") }}</button>
-            <button class="solid-button" type="button">{{ t("exportResult") }}</button>
+            <button class="solid-button" type="button" :disabled="!liveConversation || conversationExporting" @click="exportActiveConversation">
+              {{ conversationExporting ? "导出中…" : t("exportResult") }}
+            </button>
           </div>
         </header>
 
@@ -2731,8 +2778,8 @@ function iconPath(name) {
                 </button>
               </nav>
               <div class="expert-sort-tabs" :aria-label="t('expertSort')">
-                <button class="active" type="button">{{ t("hottest") }}</button>
-                <button type="button">{{ t("latest") }}</button>
+                <button :class="{ active: expertSortMode === 'hot' }" type="button" @click="setExpertSort('hot')">{{ t("hottest") }}</button>
+                <button :class="{ active: expertSortMode === 'latest' }" type="button" @click="setExpertSort('latest')">{{ t("latest") }}</button>
               </div>
             </div>
 

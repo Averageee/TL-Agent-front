@@ -756,6 +756,38 @@ export async function saveWebConversations(sessionKey, data) {
   });
 }
 
+/** 导出当前工号拥有的一条任务对话，返回 Markdown Blob 与服务端文件名。 */
+export async function exportWebConversation(sessionKey, sessionId) {
+  const res = await fetch(`/api/web-conversations/${encodeURIComponent(sessionId)}/export`, {
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  if (!res.ok) throw new Error(`导出对话失败 ${res.status}`);
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  return {
+    blob: await res.blob(),
+    filename: encodedName ? decodeURIComponent(encodedName) : "conversation.md",
+  };
+}
+
+/** 获取服务端按热度或创建时间排序的专家。 */
+export async function fetchRankedExperts(sort = "hot") {
+  const res = await fetch(`/api/experts?sort=${encodeURIComponent(sort)}`);
+  if (!res.ok) throw new Error(`加载专家排序失败 ${res.status}`);
+  const json = await res.json();
+  return Array.isArray(json.data) ? json.data : [];
+}
+
+/** 记录一次真实专家召唤，用于热门排序。 */
+export async function recordExpertUse(sessionKey, name) {
+  if (!sessionKey || !name) return;
+  const res = await fetch(`/api/experts/${encodeURIComponent(name)}/use`, {
+    method: "POST",
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  if (!res.ok) throw new Error(`记录专家使用失败 ${res.status}`);
+}
+
 // ── 定时任务(cron jobs,按工号隔离) ──────────────────────────────────
 
 /** 列出当前工号的定时任务。 */
