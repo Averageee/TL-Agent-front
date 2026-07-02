@@ -29,6 +29,7 @@ import DOMPurify from "dompurify";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
 import { seedExperts, seedKnowledgeBases } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
+import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 
 const storedLocale = localStorage.getItem("hermes_locale");
@@ -344,12 +345,15 @@ function _hashStr(s) {
 // 把后端真实技能补上展示用字段(首字母图标 + 稳定配色)。
 function enrichSkill(skill) {
   const name = String(skill.name || "").trim();
+  const displayName = localizedSkillName(skill);
   return {
     name,
     description: String(skill.description || "暂无描述").trim(),
+    displayName,
+    displayDescription: localizedSkillDescription(skill),
     category: String(skill.category || "").trim() || "未分类",
     version: String(skill.version || "").trim(),
-    initials: (Array.from(name)[0] || "S").toUpperCase(),
+    initials: Array.from(displayName)[0] || "技",
     color: _skillPalette[_hashStr(name) % _skillPalette.length]
   };
 }
@@ -1047,7 +1051,7 @@ const filteredInstalledSkills = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
   if (!keyword) return installedSkills.value;
   return installedSkills.value.filter((skill) => {
-    return `${skill.name} ${skill.description}`.toLowerCase().includes(keyword);
+    return `${skill.name} ${skill.description} ${skill.displayName} ${skill.displayDescription}`.toLowerCase().includes(keyword);
   });
 });
 
@@ -1055,7 +1059,7 @@ const skillSelectItems = computed(() => {
   const keyword = skillSelectSearch.value.trim().toLowerCase();
   if (!keyword) return installedSkills.value;
   return installedSkills.value.filter((skill) =>
-    `${skill.name} ${skill.description}`.toLowerCase().includes(keyword)
+    `${skill.name} ${skill.description} ${skill.displayName} ${skill.displayDescription}`.toLowerCase().includes(keyword)
   );
 });
 
@@ -1096,7 +1100,7 @@ const currentSkillItems = computed(() => {
     const inCategory =
       activeSkillCategory.value === "全部" || skillDisplayCat(skill) === activeSkillCategory.value;
     const inKeyword =
-      !keyword || `${skill.name} ${skill.description} ${skill.category}`.toLowerCase().includes(keyword);
+      !keyword || `${skill.name} ${skill.description} ${skill.displayName} ${skill.displayDescription} ${skill.category}`.toLowerCase().includes(keyword);
     return inCategory && inKeyword;
   });
 });
@@ -1636,7 +1640,7 @@ function pickModel(model) {
 }
 
 function pickKnowledgeBase(knowledgeBase) {
-  selectedKnowledgeBase.value = knowledgeBase;
+  selectedKnowledgeBase.value = selectedKnowledgeBase.value?.name === knowledgeBase.name ? null : knowledgeBase;
   knowledgeSelectOpen.value = false;
 }
 
@@ -2354,13 +2358,13 @@ function iconPath(name) {
               :key="skill.name"
               class="composer-skill-chip"
               type="button"
-              :title="skill.description || skill.name"
+              :title="skill.displayDescription || skill.displayName"
               @click="toggleSelectedSkill(skill.name)"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('skills')" :key="path" :d="path" />
               </svg>
-              <span>{{ skill.name }}</span>
+              <span>{{ skill.displayName }}</span>
             </button>
           </div>
           <div v-if="selectedFiles.length" class="file-strip">
@@ -2477,8 +2481,8 @@ function iconPath(name) {
                     >
                       <span class="skill-logo" :class="skill.color">{{ skill.initials }}</span>
                       <span class="skill-select-meta">
-                        <strong>{{ skill.name }}</strong>
-                        <span>{{ skill.description }}</span>
+                        <strong>{{ skill.displayName }}</strong>
+                        <span>{{ skill.displayDescription }}</span>
                       </span>
                       <span v-if="selectedSkillNames.includes(skill.name)" class="skill-select-tick">✓</span>
                     </button>
@@ -2587,7 +2591,7 @@ function iconPath(name) {
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <path v-for="path in iconPath('skills')" :key="path" :d="path" />
                       </svg>
-                      {{ skill.name }}
+                      {{ skill.displayName || localizedSkillName(skill) }}
                     </span>
                   </div>
                   <p>{{ turn.user }}</p>
@@ -2902,11 +2906,11 @@ function iconPath(name) {
               <span class="skill-logo" :class="skill.color">{{ skill.initials }}</span>
               <div>
                 <h3>
-                  {{ skill.name }}
-                  <span v-if="skill.category">{{ skill.category }}</span>
+                  {{ skill.displayName }}
+                  <span v-if="skill.category">{{ localizedCategory(skillDisplayCat(skill)) }}</span>
                   <span v-if="skill.version">v{{ skill.version }}</span>
                 </h3>
-                <p>{{ skill.description }}</p>
+                <p>{{ skill.displayDescription }}</p>
               </div>
               <button class="skill-uninstall-btn" type="button" @click="toggleInstallSkill(skill.name)">
                 {{ t("remove") }}
@@ -2950,8 +2954,8 @@ function iconPath(name) {
             <article v-for="skill in currentSkillItems" :key="skill.name" class="skill-directory-item">
               <span class="skill-logo" :class="skill.color">{{ skill.initials }}</span>
               <div>
-                <h3>{{ skill.name }}</h3>
-                <p>{{ skill.description }}</p>
+                <h3>{{ skill.displayName }}</h3>
+                <p>{{ skill.displayDescription }}</p>
                 <span class="skill-cat-tag">{{ localizedCategory(skillDisplayCat(skill)) }}<template v-if="skill.version"> · v{{ skill.version }}</template></span>
               </div>
               <button

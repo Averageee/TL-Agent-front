@@ -2471,6 +2471,52 @@
   }
 }
 
+.admin-kb-selected-files {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.admin-kb-selected-files article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #d9e5e2;
+  border-radius: 10px;
+  background: #f8fbfa;
+}
+
+.admin-kb-selected-files article span,
+.admin-kb-selected-files article strong,
+.admin-kb-selected-files article small {
+  display: block;
+  min-width: 0;
+}
+
+.admin-kb-selected-files article strong {
+  overflow: hidden;
+  color: #173b35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-kb-selected-files article small,
+.admin-kb-selected-files > p {
+  margin: 3px 0 0;
+  color: #718681;
+}
+
+.admin-kb-selected-files article button {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: #8b9d99;
+  font-size: 22px;
+  cursor: pointer;
+}
+
 .admin-skill-db-scope-list {
   display: grid;
   gap: 10px;

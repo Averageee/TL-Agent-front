@@ -53,6 +53,12 @@ import {
   uploadKbDocument
 } from "./api/runsClient";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
+import {
+  localizedPluginDescription,
+  localizedPluginName,
+  localizedSkillDescription,
+  localizedSkillName
+} from "./resourceLocalization";
 
 const seedSkills = [
   {
@@ -1233,6 +1239,9 @@ const selectedKnowledgeName = ref("");
 const activeEditorDialog = ref("");
 const dbDeleteTarget = ref(null);
 const dbDeleteBusy = ref(false);
+const knowledgeDeleteTarget = ref(null);
+const knowledgeDeleteBusy = ref(false);
+const knowledgeDeleteError = ref("");
 const openKnowledgeMenuName = ref("");
 const knowledgeCreateStep = ref("upload");
 const knowledgeUploadSource = ref("file");
@@ -1313,7 +1322,7 @@ const brandForm = ref({ ...adminCatalog.value.brand });
 const skillForm = ref(createEmptySkill());
 const expertForm = ref(createEmptyExpert());
 const knowledgeForm = ref(createEmptyKnowledgeBase());
-const knowledgeCreateFile = ref(null);    // 新建流程里选中的真实文件(待上传)
+const knowledgeCreateFiles = ref([]);     // 新建流程里选中的真实文件(待批量上传)
 const knowledgeCreateBusy = ref(false);   // 创建+上传进行中
 const knowledgeCreateError = ref("");     // 创建/上传错误提示
 const knowledgeCreateResult = ref(null);  // 入库结果 {doc_id, chunks, vectors}
@@ -1505,12 +1514,11 @@ const ADMIN_SKILL_CN_NAMES = {
 };
 
 function adminSkillName(skill) {
-  return ADMIN_SKILL_CN_NAMES[String(skill?.name || "").trim()] || String(skill?.name || "未命名技能");
+  return localizedSkillName(skill, ADMIN_SKILL_CN_NAMES);
 }
 
 function adminSkillDescription(skill) {
-  const name = String(skill?.name || "").trim();
-  return ADMIN_SKILL_CN_DESCRIPTIONS[name] || String(skill?.description || "暂无中文简介，可稍后在技能正文中补充。").trim();
+  return localizedSkillDescription(skill, ADMIN_SKILL_CN_DESCRIPTIONS);
 }
 
 function adminSkillColor(skill) {
@@ -1608,7 +1616,7 @@ const ADMIN_TOOLSET_CN = {
 };
 
 function adminToolsetName(toolset) {
-  return ADMIN_TOOLSET_CN[toolset?.name]?.name || toolset?.label || toolset?.name || "未命名工具集";
+  return ADMIN_TOOLSET_CN[toolset?.name]?.name || "系统工具";
 }
 
 function adminToolsetDescription(toolset) {
@@ -1640,7 +1648,7 @@ const filteredPlugins = computed(() => {
   const items = availablePlugins.value || [];
   if (!keyword) return items;
   return items.filter((plugin) =>
-    `${plugin.name} ${plugin.key || ""} ${plugin.kind || ""} ${plugin.version || ""} ${plugin.description || ""} ${plugin.error || ""}`
+    `${plugin.name} ${plugin.key || ""} ${localizedPluginName(plugin)} ${plugin.kind || ""} ${plugin.version || ""} ${plugin.description || ""} ${localizedPluginDescription(plugin)} ${plugin.error || ""}`
       .toLowerCase()
       .includes(keyword)
   );
@@ -2306,7 +2314,7 @@ function openKnowledgeCreator() {
   openKnowledgeMenuName.value = "";
   knowledgeCreateStep.value = "upload";
   knowledgeUploadSource.value = "file";
-  knowledgeCreateFile.value = null;
+  knowledgeCreateFiles.value = [];
   knowledgeCreateError.value = "";
   knowledgeCreateResult.value = null;
   knowledgeCreateBusy.value = false;
@@ -2358,7 +2366,7 @@ function saveKnowledgeBase() {
 // 新建知识库:先建目录卡片(kb_name),再把选中的文件真正上传入库(解析→切块→建索引+向量)。
 async function createKnowledgeFromUpload() {
   if (!knowledgeForm.value.name.trim()) return;
-  if (knowledgeCreateFile.value && !adminId.value) {
+  if (knowledgeCreateFiles.value.length && !adminId.value) {
     knowledgeCreateError.value = "未登录管理员工号，无法上传文档。";
     return;
   }
@@ -2370,12 +2378,32 @@ async function createKnowledgeFromUpload() {
       knowledgeCreateBusy.value = false;
       return;
     }
-    if (knowledgeCreateFile.value) {
-      knowledgeCreateResult.value = await uploadKbDocument(adminId.value, saved.name, knowledgeCreateFile.value, saved);
-      kbStats.value = await fetchKbStats();
+    const uploaded = [];
+    const failed = [];
+    for (const file of knowledgeCreateFiles.value) {
+      try {
+        const result = await uploadKbDocument(adminId.value, saved.name, file, saved);
+        uploaded.push({ file: file.name, ...result });
+      } catch (error) {
+        failed.push({ file, message: String(error?.message || error) });
+      }
     }
-    const chunks = knowledgeCreateResult.value && knowledgeCreateResult.value.chunks;
-    pushLog("知识库已创建", `${saved.name} · ${chunks ? chunks + " 个分段已入库" : "空库（可在文件明细补传）"}`);
+    knowledgeCreateResult.value = {
+      files: uploaded,
+      chunks: uploaded.reduce((sum, item) => sum + (Number(item.chunks) || 0), 0)
+    };
+    kbStats.value = await fetchKbStats();
+    knowledgeForm.value.documentCount = (knowledgeForm.value.documentCount || 0) + uploaded.length;
+    knowledgeForm.value.uploadedFile = failed.map(({ file }) => `${file.name} · ${formatFileSize(file.size)}`).join("；");
+    persistKnowledgeBase();
+    if (failed.length) {
+      knowledgeCreateFiles.value = failed.map(({ file }) => file);
+      knowledgeCreateError.value = `${uploaded.length} 个文件已入库，${failed.length} 个失败：${failed.map(({ file, message }) => `${file.name}（${message}）`).join("；")}`;
+      return;
+    }
+    knowledgeCreateFiles.value = [];
+    const chunks = knowledgeCreateResult.value.chunks;
+    pushLog("知识库已创建", `${saved.name} · ${uploaded.length} 个文件、${chunks} 个分段已入库`);
     knowledgeCreateStep.value = "success";
   } catch (err) {
     knowledgeCreateError.value = `创建/上传失败：${String((err && err.message) || err)}`;
@@ -2410,19 +2438,31 @@ function toggleKnowledgeBase(knowledgeBase) {
   pushLog(updated.enabled ? "知识库已启用" : "知识库已停用", updated.name);
 }
 
-// 删除知识库:先清服务器上该库的文档/FTS5/向量(DELETE /api/kb/{kb}),再移除目录定义。带二次确认。
-async function removeKnowledgeBase(knowledgeBase) {
-  const name = knowledgeBase.name;
+// 删除知识库:先弹站内确认,确认后清服务器文档/索引并移除目录定义。
+function removeKnowledgeBase(knowledgeBase) {
   openKnowledgeMenuName.value = "";
   if (!adminId.value) {
     window.alert("未登录管理员工号，无法删除。");
     return;
   }
-  if (!window.confirm(`确定删除知识库「${name}」？将同时删除该库已上传的全部文档与向量索引，不可恢复。`)) return;
+  knowledgeDeleteError.value = "";
+  knowledgeDeleteTarget.value = knowledgeBase;
+}
+
+function closeKnowledgeDeleteConfirm() {
+  if (!knowledgeDeleteBusy.value) knowledgeDeleteTarget.value = null;
+}
+
+async function confirmRemoveKnowledgeBase() {
+  const target = knowledgeDeleteTarget.value;
+  if (!target || knowledgeDeleteBusy.value) return;
+  const name = target.name;
+  knowledgeDeleteBusy.value = true;
   try {
     await purgeKb(adminId.value, name); // 清服务器内容
   } catch (err) {
-    window.alert(`删除失败：${String((err && err.message) || err)}`);
+    knowledgeDeleteError.value = `删除失败：${String((err && err.message) || err)}`;
+    knowledgeDeleteBusy.value = false;
     return;
   }
   const nextKnowledgeBases = adminCatalog.value.knowledgeBases.filter((item) => !sameName(item.name, name));
@@ -2432,37 +2472,62 @@ async function removeKnowledgeBase(knowledgeBase) {
     kbStats.value = await fetchKbStats();
   } catch (_) { /* 统计刷新失败不影响删除结果 */ }
   pushLog("知识库已删除", `${name}（含服务器文档/向量）`);
+  knowledgeDeleteTarget.value = null;
+  knowledgeDeleteBusy.value = false;
 }
 
-function applyKnowledgeFile(file) {
-  const name = file.name.replace(/\.[^.]+$/, "");
+function applyKnowledgeFiles(files) {
+  const [firstFile] = files;
+  if (!firstFile) return;
+  const name = firstFile.name.replace(/\.[^.]+$/, "");
   knowledgeForm.value = {
     ...knowledgeForm.value,
     name: knowledgeForm.value.name || name,
     initials: knowledgeForm.value.initials || makeInitials(name),
-    description: knowledgeForm.value.description || `useful for when you want to answer queries about the ${name}`,
-    uploadedFile: `${file.name} · ${formatFileSize(file.size)}`,
-    documentCount: Math.max(knowledgeForm.value.documentCount || 0, 1),
+    description: knowledgeForm.value.description || `用于检索和回答与“${name}”相关的问题。`,
+    uploadedFile: files.map((file) => `${file.name} · ${formatFileSize(file.size)}`).join("；"),
+    documentCount: knowledgeForm.value.documentCount || 0,
     updatedAt: todayLabel()
   };
 }
 
-function onKnowledgeUpload(event) {
-  const [file] = Array.from(event.target.files || []);
-  if (!file) return;
+function addKnowledgeFiles(files) {
+  const next = [...knowledgeCreateFiles.value];
+  const seen = new Set(next.map((file) => `${file.name}:${file.size}:${file.lastModified}`));
+  for (const file of files) {
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      next.push(file);
+    }
+  }
+  knowledgeCreateFiles.value = next;
+  applyKnowledgeFiles(next);
+}
 
-  applyKnowledgeFile(file);
-  knowledgeCreateFile.value = file; // 记住真实文件,创建后真正入库
+function removeKnowledgeCreateFile(file) {
+  knowledgeCreateFiles.value = knowledgeCreateFiles.value.filter((item) => item !== file);
+  if (knowledgeCreateFiles.value.length) {
+    applyKnowledgeFiles(knowledgeCreateFiles.value);
+  } else {
+    knowledgeForm.value.uploadedFile = "";
+  }
+}
+
+function onKnowledgeUpload(event) {
+  const files = Array.from(event.target.files || []);
+  if (!files.length) return;
+
+  addKnowledgeFiles(files);
   knowledgeCreateError.value = "";
   event.target.value = "";
 }
 
 function onKnowledgeDrop(event) {
-  const [file] = Array.from(event.dataTransfer?.files || []);
-  if (!file) return;
+  const files = Array.from(event.dataTransfer?.files || []);
+  if (!files.length) return;
 
-  applyKnowledgeFile(file);
-  knowledgeCreateFile.value = file;
+  addKnowledgeFiles(files);
   knowledgeCreateError.value = "";
 }
 
@@ -3013,14 +3078,13 @@ function iconPath(name) {
             <article v-for="skill in filteredSkills" :key="skill.name" class="admin-catalog-card admin-skill-card">
               <header class="admin-catalog-card-head">
                 <span class="admin-logo admin-catalog-logo" :class="adminSkillColor(skill)">
-                  {{ (skill.name || "?").slice(0, 1).toUpperCase() }}
+                  {{ adminSkillName(skill).slice(0, 1) }}
                 </span>
                 <div class="admin-catalog-title">
                   <h2>
                     {{ adminSkillName(skill) }}
                     <em>{{ isWebManagedSkill(skill.name) ? "网页" : "预置" }}</em>
                   </h2>
-                  <p>{{ skill.name }}</p>
                 </div>
                 <span class="admin-status" :class="{ off: !isWebManagedSkill(skill.name) }">
                   {{ isWebManagedSkill(skill.name) ? "可编辑" : "只读" }}
@@ -3115,17 +3179,12 @@ function iconPath(name) {
                     {{ adminToolsetName(toolset) }}
                     <em>{{ toolset.enabled ? "可用" : "未启用" }}</em>
                   </h2>
-                  <p>{{ toolset.name }}</p>
                 </div>
                 <span class="admin-status" :class="{ off: !toolset.enabled }">
                   {{ toolset.enabled ? "启用" : "停用" }}
                 </span>
               </header>
               <p class="admin-catalog-description">{{ adminToolsetDescription(toolset) }}</p>
-              <div class="admin-catalog-tags">
-                <span v-for="tool in (toolset.tools || []).slice(0, 4)" :key="`${toolset.name}-${tool}`">{{ tool }}</span>
-                <span v-if="(toolset.tools || []).length > 4">+{{ (toolset.tools || []).length - 4 }}</span>
-              </div>
               <footer class="admin-catalog-foot">
                 <span>{{ toolset.configured ? "已配置密钥/环境" : "默认配置" }} · {{ (toolset.tools || []).length }} 个工具</span>
               </footer>
@@ -3195,22 +3254,20 @@ function iconPath(name) {
               <article v-for="(plugin, index) in filteredPlugins" :key="plugin.key || plugin.name" class="admin-catalog-card admin-tool-card">
                 <header class="admin-catalog-card-head">
                   <span class="admin-logo admin-catalog-logo" :class="skillColors[(index + 4) % skillColors.length]">
-                    {{ (plugin.name || plugin.key || "?").slice(0, 1).toUpperCase() }}
+                    {{ localizedPluginName(plugin).slice(0, 1) }}
                   </span>
                   <div class="admin-catalog-title">
                     <h2>
-                      {{ plugin.name || plugin.key }}
-                      <em>{{ plugin.kind || "plugin" }}</em>
+                      {{ localizedPluginName(plugin) }}
+                      <em>{{ plugin.kind === "builtin" ? "内置插件" : "插件" }}</em>
                     </h2>
-                    <p>{{ plugin.key || plugin.source }}</p>
                   </div>
                   <span class="admin-status" :class="{ off: !plugin.enabled }">
                     {{ plugin.enabled ? "启用" : "未启用" }}
                   </span>
                 </header>
-                <p class="admin-catalog-description">{{ plugin.description || plugin.error || "暂无描述" }}</p>
+                <p class="admin-catalog-description">{{ localizedPluginDescription(plugin) }}</p>
                 <div class="admin-catalog-tags">
-                  <span>{{ plugin.source || "unknown" }}</span>
                   <span>工具 {{ plugin.tools || 0 }}</span>
                   <span v-if="plugin.version">v{{ plugin.version }}</span>
                 </div>
@@ -3635,6 +3692,30 @@ function iconPath(name) {
               <button type="button" class="admin-upload-button" :disabled="!!skillRollbackBusy" @click="closeSkillRollbackConfirm">取消</button>
               <button type="button" class="admin-save-button" :disabled="!!skillRollbackBusy" @click="confirmSkillRollback">
                 {{ skillRollbackBusy ? "回退中…" : "确认回退" }}
+              </button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div
+          v-if="knowledgeDeleteTarget"
+          class="admin-modal-backdrop admin-confirm-backdrop"
+          @click.self="closeKnowledgeDeleteConfirm"
+        >
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="knowledge-delete-title">
+            <span class="admin-confirm-icon danger">删</span>
+            <div>
+              <h2 id="knowledge-delete-title">删除知识库</h2>
+              <p>确定删除「{{ knowledgeDeleteTarget.name }}」吗？</p>
+              <small>该知识库中的全部文档、全文索引和向量索引都会一并删除，且无法恢复。</small>
+              <p v-if="knowledgeDeleteError" class="admin-catalog-error">{{ knowledgeDeleteError }}</p>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="knowledgeDeleteBusy" @click="closeKnowledgeDeleteConfirm">取消</button>
+              <button type="button" class="admin-danger-button" :disabled="knowledgeDeleteBusy" @click="confirmRemoveKnowledgeBase">
+                {{ knowledgeDeleteBusy ? "删除中…" : "确认删除" }}
               </button>
             </footer>
           </section>
@@ -4447,7 +4528,7 @@ function iconPath(name) {
             <section class="admin-upload-section">
               <h3>上传文本文件</h3>
               <label class="admin-upload-dropzone" @dragover.prevent @drop.prevent="onKnowledgeDrop">
-                <input type="file" accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx" @change="onKnowledgeUpload" />
+                <input type="file" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx" @change="onKnowledgeUpload" />
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('upload')" :key="path" :d="path" />
                 </svg>
@@ -4456,12 +4537,21 @@ function iconPath(name) {
                   <span>选择文件</span>
                 </strong>
                 <p>
-                  支持 TXT、Markdown、CSV、PDF、DOCX、XLSX，每次 1 个文件，最大 20 MB。
+                  支持 TXT、Markdown、CSV、PDF、DOCX、XLSX，可一次选择多个文件，单文件最大 20 MB。
                 </p>
               </label>
-              <div v-if="knowledgeForm.uploadedFile" class="admin-file-line">{{ knowledgeForm.uploadedFile }}</div>
+              <div v-if="knowledgeCreateFiles.length" class="admin-kb-selected-files">
+                <article v-for="file in knowledgeCreateFiles" :key="`${file.name}-${file.size}-${file.lastModified}`">
+                  <span>
+                    <strong>{{ file.name }}</strong>
+                    <small>{{ formatFileSize(file.size) }}</small>
+                  </span>
+                  <button type="button" :aria-label="`移除 ${file.name}`" @click="removeKnowledgeCreateFile(file)">×</button>
+                </article>
+                <p>已选择 {{ knowledgeCreateFiles.length }} 个文件，可继续选择或拖入更多文件。</p>
+              </div>
               <p v-if="knowledgeCreateError" class="admin-field-hint" style="color:#c0392b">{{ knowledgeCreateError }}</p>
-              <button class="admin-next-button" type="button" :disabled="!knowledgeForm.uploadedFile" @click="goToKnowledgeStep('chunk')">
+              <button class="admin-next-button" type="button" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('chunk')">
                 下一步：分段设置
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('arrowRight')" :key="path" :d="path" />
@@ -4540,7 +4630,7 @@ function iconPath(name) {
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('file')" :key="path" :d="path" />
                   </svg>
-                  {{ knowledgeForm.uploadedFile ? knowledgeForm.uploadedFile.split(' · ')[0] : knowledgeForm.name }}
+                  {{ knowledgeCreateResult?.files?.length ? `${knowledgeCreateResult.files.length} 个文件已真实入库` : knowledgeForm.name }}
                   <em>标准</em>
                 </span>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
