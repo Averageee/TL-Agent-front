@@ -22,7 +22,8 @@ import {
   setJobPaused,
   runJobNow,
   runJobNowSync,
-  fetchJobOutput
+  fetchJobOutput,
+  loginWebUser
 } from "./api/runsClient";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -474,23 +475,52 @@ function onGlobalClick(event) {
   if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
 }
 
-// ---- 登录 / 退出(轻量:工号即身份,存本地) ----
-function doLogin() {
+// ---- 登录 / 退出(工号 + 姓名由服务端白名单校验) ----
+async function doLogin() {
   const uid = loginInput.value.uid.trim();
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(uid)) {
     loginError.value = t("invalidEmployeeId");
     return;
   }
-  const name = loginInput.value.name.trim() || uid;
-  currentUserId.value = uid;
-  currentUserName.value = name;
-  localStorage.setItem("hermes_uid", uid);
-  localStorage.setItem("hermes_uname", name);
-  loadUserTasks(); // 加载该工号自己的任务列表
-  loadJobs(); // 加载该工号自己的定时任务
-  refreshMySkills(); // 加载该工号已安装的技能
-  refreshUserPreferences(); // 加载该工号的界面语言
+  const name = loginInput.value.name.trim();
+  if (!name) {
+    loginError.value = t("nameRequired");
+    return;
+  }
+  loginBusy.value = true;
   loginError.value = "";
+  try {
+    const user = await loginWebUser(uid, name);
+    currentUserId.value = user.employee_id;
+    currentUserName.value = user.name;
+    localStorage.setItem("hermes_uid", user.employee_id);
+    localStorage.setItem("hermes_uname", user.name);
+    loadUserTasks();
+    loadJobs();
+    refreshMySkills();
+    refreshUserPreferences();
+  } catch (error) {
+    loginError.value = String(error?.message || error);
+  } finally {
+    loginBusy.value = false;
+  }
+}
+
+async function validateStoredLogin() {
+  if (!currentUserId.value || !currentUserName.value) return;
+  try {
+    await loginWebUser(currentUserId.value, currentUserName.value);
+    loadUserTasks();
+    refreshMySkills();
+    refreshUserPreferences();
+  } catch {
+    localStorage.removeItem("hermes_uid");
+    localStorage.removeItem("hermes_uname");
+    currentUserId.value = "";
+    currentUserName.value = "";
+    tasks.value = [];
+    mySkillNames.value = [];
+  }
 }
 
 async function doLogout() {
@@ -811,6 +841,7 @@ const currentUserId = ref(localStorage.getItem("hermes_uid") || "");
 const currentUserName = ref(localStorage.getItem("hermes_uname") || "");
 const loginInput = ref({ uid: "", name: "" });
 const loginError = ref("");
+const loginBusy = ref(false);
 const languageDialogOpen = ref(false);
 const preferenceMessage = ref("");
 const supportDialogOpen = ref(false);
@@ -968,11 +999,7 @@ try {
   /* 忽略 */
 }
 // 页面打开时若已是登录态,异步加载该工号的任务 + 已安装技能
-if (currentUserId.value) {
-  loadUserTasks();
-  refreshMySkills();
-  refreshUserPreferences();
-}
+if (currentUserId.value) validateStoredLogin();
 // 任务台追问输入框
 const followupPrompt = ref("");
 // 历史任务操作菜单 / 重命名状态
@@ -2137,10 +2164,10 @@ function iconPath(name) {
       </label>
       <label class="login-field">
         <span>{{ t("displayNameOptional") }}</span>
-        <input v-model="loginInput.name" type="text" :placeholder="t('displayNamePlaceholder')" />
+        <input v-model="loginInput.name" type="text" :placeholder="t('displayNamePlaceholder')" autocomplete="name" />
       </label>
       <p v-if="loginError" class="login-error">{{ loginError }}</p>
-      <button class="login-button" type="submit">{{ t("login") }}</button>
+      <button class="login-button" type="submit" :disabled="loginBusy">{{ loginBusy ? t("loggingIn") : t("login") }}</button>
       <p class="login-hint">{{ t("loginHint") }}</p>
     </form>
   </div>

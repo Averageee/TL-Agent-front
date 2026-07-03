@@ -25,11 +25,13 @@ import {
   createModel,
   createPublishLog,
   createSkill,
+  createWebUser,
   deleteDbProfile,
   deleteKbDocument,
   deleteMcpServer,
   deleteModel,
   deleteSkill,
+  deleteWebUser,
   fetchDbProfiles,
   fetchDbProfileSchema,
   fetchKbDocuments,
@@ -43,6 +45,7 @@ import {
   fetchSkills,
   fetchToolsets,
   fetchUserFeedback,
+  fetchWebUsers,
   purgeKb,
   reindexKb,
   reloadPlugins,
@@ -50,6 +53,7 @@ import {
   updateDbProfile,
   updateModel,
   updateSkill,
+  updateWebUser,
   uploadKbDocument
 } from "./api/runsClient";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
@@ -525,6 +529,7 @@ const tabs = [
   { key: "experts", label: "专家管理", icon: "user" },
   { key: "teams", label: "专家团", icon: "user" },
   { key: "knowledge", label: "知识库", icon: "database" },
+  { key: "users", label: "用户管理", icon: "user" },
   { key: "feedback", label: "意见反馈", icon: "message" }
 ];
 
@@ -552,6 +557,17 @@ const modelEditingId = ref("");
 const modelSaving = ref(false);
 const modelError = ref("");
 const modelForm = ref(createEmptyModel());
+
+// 前台用户白名单:工号 + 姓名登录，无密码。
+const webUsers = ref([]);
+const userSearch = ref("");
+const userEditorOpen = ref(false);
+const userEditingId = ref("");
+const userSaving = ref(false);
+const userError = ref("");
+const userDeleteTarget = ref(null);
+const userDeleteBusy = ref(false);
+const userForm = ref(createEmptyWebUser());
 
 // 数据库管理:中心注册表(技能按 ID 引用)。密码只随请求进后端凭据池,响应恒脱敏。
 const availableDbProfiles = ref([]); // 后台配置的数据库连接(给技能选择器 + 数据库管理列表)
@@ -597,7 +613,108 @@ onMounted(async () => {
   publishLogs.value = await fetchPublishLogs();
   kbStats.value = await fetchKbStats();
   if (adminId.value) await refreshFeedbackList();
+  if (adminId.value) await refreshWebUsers();
 });
+
+function createEmptyWebUser() {
+  return { employee_id: "", name: "", department: "", role: "普通用户", enabled: true };
+}
+
+async function refreshWebUsers() {
+  if (!adminId.value) {
+    webUsers.value = [];
+    return;
+  }
+  try {
+    webUsers.value = await fetchWebUsers(adminId.value);
+    userError.value = "";
+  } catch (error) {
+    userError.value = String(error?.message || error);
+  }
+}
+
+const filteredWebUsers = computed(() => {
+  const keyword = userSearch.value.trim().toLowerCase();
+  if (!keyword) return webUsers.value;
+  return webUsers.value.filter((user) =>
+    `${user.employee_id} ${user.name} ${user.department} ${user.role}`.toLowerCase().includes(keyword)
+  );
+});
+
+function openUserCreator() {
+  userEditingId.value = "";
+  userForm.value = createEmptyWebUser();
+  userError.value = "";
+  userEditorOpen.value = true;
+}
+
+function openUserEditor(user) {
+  userEditingId.value = user.employee_id;
+  userForm.value = { ...user };
+  userError.value = "";
+  userEditorOpen.value = true;
+}
+
+function closeUserEditor() {
+  if (userSaving.value) return;
+  userEditorOpen.value = false;
+  userEditingId.value = "";
+  userError.value = "";
+}
+
+async function saveWebUserAccount() {
+  if (userSaving.value) return;
+  userSaving.value = true;
+  userError.value = "";
+  try {
+    if (userEditingId.value) {
+      await updateWebUser(adminId.value, userEditingId.value, userForm.value);
+      pushLog("用户资料已更新", `${userForm.value.name} · ${userEditingId.value}`);
+    } else {
+      await createWebUser(adminId.value, userForm.value);
+      pushLog("用户账号已创建", `${userForm.value.name} · ${userForm.value.employee_id}`);
+    }
+    await refreshWebUsers();
+    userEditorOpen.value = false;
+    userEditingId.value = "";
+  } catch (error) {
+    userError.value = String(error?.message || error);
+  } finally {
+    userSaving.value = false;
+  }
+}
+
+async function toggleWebUser(user) {
+  userError.value = "";
+  try {
+    await updateWebUser(adminId.value, user.employee_id, { ...user, enabled: user.enabled === false });
+    await refreshWebUsers();
+    pushLog(user.enabled === false ? "用户账号已启用" : "用户账号已停用", `${user.name} · ${user.employee_id}`);
+  } catch (error) {
+    userError.value = String(error?.message || error);
+  }
+}
+
+function removeWebUser(user) {
+  userDeleteTarget.value = user;
+  userError.value = "";
+}
+
+async function confirmRemoveWebUser() {
+  const user = userDeleteTarget.value;
+  if (!user || userDeleteBusy.value) return;
+  userDeleteBusy.value = true;
+  try {
+    await deleteWebUser(adminId.value, user.employee_id);
+    userDeleteTarget.value = null;
+    await refreshWebUsers();
+    pushLog("用户账号已删除", `${user.name} · ${user.employee_id}`);
+  } catch (error) {
+    userError.value = String(error?.message || error);
+  } finally {
+    userDeleteBusy.value = false;
+  }
+}
 
 // 刷新技能两份数据:全部真实技能(/v1/skills,只读展示) + 网页建技能(/api/skills,可编辑)。
 async function refreshSkillLists() {
@@ -1684,6 +1801,7 @@ const activeTitle = computed(() => {
   if (activeTab.value === "teams") return "专家团";
   if (activeTab.value === "knowledge") return "知识库";
   if (activeTab.value === "databases") return "数据库管理";
+  if (activeTab.value === "users") return "用户管理";
   if (activeTab.value === "feedback") return "意见反馈";
   return "概览";
 });
@@ -1854,6 +1972,7 @@ function switchAdminTab(tab) {
   if (tab === "models") refreshModelList();
   if (tab === "databases") refreshDbProfiles();
   if (tab === "feedback") refreshFeedbackList();
+  if (tab === "users") refreshWebUsers();
 }
 
 function closeEditorDialog() {
@@ -3510,6 +3629,50 @@ function iconPath(name) {
         </div>
       </section>
 
+      <section v-else-if="activeTab === 'users'" class="admin-workarea">
+        <div class="admin-list-panel admin-catalog-panel">
+          <div class="admin-panel-header">
+            <label class="admin-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+              <input v-model="userSearch" type="search" placeholder="搜索姓名、工号、部门或角色" />
+            </label>
+            <button class="admin-icon-button" type="button" aria-label="新增用户" @click="openUserCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+            </button>
+          </div>
+
+          <p v-if="userError && !userEditorOpen && !userDeleteTarget" class="admin-catalog-error">{{ userError }}</p>
+          <div class="admin-user-summary">
+            <span>账号总数 <strong>{{ webUsers.length }}</strong></span>
+            <span>启用 <strong>{{ webUsers.filter((user) => user.enabled !== false).length }}</strong></span>
+            <span>停用 <strong>{{ webUsers.filter((user) => user.enabled === false).length }}</strong></span>
+          </div>
+
+          <div class="admin-catalog-grid admin-user-grid">
+            <article v-for="user in filteredWebUsers" :key="user.employee_id" class="admin-catalog-card admin-user-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-user-avatar">{{ Array.from(user.name || '用')[0] }}</span>
+                <div class="admin-catalog-title">
+                  <h2>{{ user.name }} <em>{{ user.role }}</em></h2>
+                  <p>{{ user.department }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: user.enabled === false }">{{ user.enabled === false ? "停用" : "启用" }}</span>
+              </header>
+              <div class="admin-user-id"><span>工号</span><strong>{{ user.employee_id }}</strong></div>
+              <footer class="admin-catalog-foot">
+                <span>{{ user.created_at ? `创建于 ${user.created_at.slice(0, 10)}` : "已登记账号" }}</span>
+                <div class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑用户" @click="openUserEditor(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg></button>
+                  <button type="button" :aria-label="user.enabled === false ? '启用用户' : '停用用户'" @click="toggleWebUser(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('power')" :key="path" :d="path" /></svg></button>
+                  <button type="button" aria-label="删除用户" @click="removeWebUser(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg></button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredWebUsers.length" class="admin-field-hint">还没有匹配的用户账号。</p>
+          </div>
+        </div>
+      </section>
+
       <section v-else-if="activeTab === 'feedback'" class="admin-workarea admin-feedback-page">
         <header class="admin-feedback-header">
           <div>
@@ -3674,6 +3837,50 @@ function iconPath(name) {
           </ul>
         </div>
       </div>
+
+      <Teleport to="body">
+        <div v-if="userEditorOpen" class="admin-modal-backdrop" @click.self="closeUserEditor">
+          <form class="admin-modal-panel admin-user-editor" role="dialog" aria-modal="true" aria-labelledby="user-editor-title" @submit.prevent="saveWebUserAccount">
+            <header>
+              <div>
+                <h2 id="user-editor-title">{{ userEditingId ? "编辑用户" : "新增用户" }}</h2>
+                <p>前台使用工号和姓名登录，不设置密码。</p>
+              </div>
+              <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeUserEditor"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button>
+            </header>
+            <label class="admin-field"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
+            <label class="admin-field"><span>姓名</span><input v-model="userForm.name" type="text" maxlength="64" required /></label>
+            <div class="admin-kb-setting-grid">
+              <label class="admin-field"><span>部门</span><input v-model="userForm.department" type="text" maxlength="64" placeholder="如 生产运营部" /></label>
+              <label class="admin-field"><span>角色</span><input v-model="userForm.role" type="text" maxlength="64" placeholder="如 运行主管" /></label>
+            </div>
+            <label class="admin-switch-field"><span><strong>允许登录</strong><small>关闭后，该工号现有会话也会被网关拒绝。</small></span><input v-model="userForm.enabled" type="checkbox" /></label>
+            <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
+            <footer>
+              <button class="admin-cancel-button" type="button" :disabled="userSaving" @click="closeUserEditor">取消</button>
+              <button class="admin-save-button" type="submit" :disabled="userSaving">{{ userSaving ? "保存中…" : "保存用户" }}</button>
+            </footer>
+          </form>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div v-if="userDeleteTarget" class="admin-modal-backdrop admin-confirm-backdrop" @click.self="!userDeleteBusy && (userDeleteTarget = null)">
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="user-delete-title">
+            <span class="admin-confirm-icon danger">删</span>
+            <div>
+              <h2 id="user-delete-title">删除用户账号</h2>
+              <p>确定删除「{{ userDeleteTarget.name }}（{{ userDeleteTarget.employee_id }}）」吗？</p>
+              <small>删除后将立即失去前台访问权；历史对话和个人数据会保留，重新登记同一工号后可继续使用。</small>
+              <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
+            </div>
+            <footer>
+              <button class="admin-upload-button" type="button" :disabled="userDeleteBusy" @click="userDeleteTarget = null">取消</button>
+              <button class="admin-danger-button" type="button" :disabled="userDeleteBusy" @click="confirmRemoveWebUser">{{ userDeleteBusy ? "删除中…" : "确认删除" }}</button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
 
       <Teleport to="body">
         <div

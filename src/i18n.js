@@ -5,13 +5,15 @@ export const SUPPORTED_LOCALES = [
 
 const messages = {
   "zh-CN": {
-    loginSubtitle: "请输入工号登录",
+    loginSubtitle: "请输入后台登记的工号和姓名",
     employeeId: "工号",
     employeeIdPlaceholder: "如 u1001",
-    displayNameOptional: "显示名（可选）",
+    displayNameOptional: "姓名",
+    nameRequired: "请输入姓名",
+    loggingIn: "登录中…",
     displayNamePlaceholder: "如 张三",
     login: "登 录",
-    loginHint: "工号将作为你的独立工作空间标识，仅限字母 / 数字 / 下划线 / 连字符",
+    loginHint: "账号需由管理员提前登记；工号用于隔离你的任务、技能与自动化数据",
     invalidEmployeeId: "工号格式不正确：仅限字母、数字、下划线和连字符（1–64 位）",
     searchTasks: "搜索任务",
     mainNavigation: "主导航",
@@ -225,13 +227,15 @@ const messages = {
     feedbackSubmitFailed: "反馈提交失败，请稍后重试。"
   },
   "en-US": {
-    loginSubtitle: "Sign in with your employee ID",
+    loginSubtitle: "Enter the employee ID and name registered by an administrator",
     employeeId: "Employee ID",
     employeeIdPlaceholder: "e.g. u1001",
-    displayNameOptional: "Display name (optional)",
+    displayNameOptional: "Name",
+    nameRequired: "Enter your name",
+    loggingIn: "Signing in…",
     displayNamePlaceholder: "e.g. Alex",
     login: "Sign in",
-    loginHint: "Your employee ID identifies your private workspace. Letters, numbers, underscores, and hyphens only.",
+    loginHint: "An administrator must register the account first. The employee ID identifies your private workspace.",
     invalidEmployeeId: "Invalid employee ID. Use 1–64 letters, numbers, underscores, or hyphens.",
     searchTasks: "Search tasks",
     mainNavigation: "Main navigation",

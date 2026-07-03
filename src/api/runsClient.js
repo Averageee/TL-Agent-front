@@ -177,6 +177,60 @@ export async function saveMySkills(sessionKey, skills) {
 
 // ── 用户账号偏好 / 帮助与反馈 ─────────────────────────────────────
 
+/** 使用工号 + 姓名校验前台用户白名单。 */
+export async function loginWebUser(employeeId, name) {
+  const res = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ employee_id: employeeId, name })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `登录失败 ${res.status}`);
+  return json.data;
+}
+
+/** 管理员读取用户白名单。 */
+export async function fetchWebUsers(adminId) {
+  const res = await fetch("/api/users", {
+    headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载用户失败 ${res.status}`);
+  return Array.isArray(json.data) ? json.data : [];
+}
+
+export async function createWebUser(adminId, payload) {
+  const res = await fetch("/api/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Hermes-Session-Key": adminId },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `新增用户失败 ${res.status}`);
+  return json.data;
+}
+
+export async function updateWebUser(adminId, employeeId, payload) {
+  const res = await fetch(`/api/users/${encodeURIComponent(employeeId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Hermes-Session-Key": adminId },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `更新用户失败 ${res.status}`);
+  return json.data;
+}
+
+export async function deleteWebUser(adminId, employeeId) {
+  const res = await fetch(`/api/users/${encodeURIComponent(employeeId)}`, {
+    method: "DELETE",
+    headers: { "X-Hermes-Session-Key": adminId }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `删除用户失败 ${res.status}`);
+  return json;
+}
+
 /** 拉取当前工号的界面偏好。 */
 export async function fetchUserPreferences(sessionKey) {
   const res = await fetch("/api/user-preferences", {

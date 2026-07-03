@@ -4,6 +4,6 @@ import App from "./App.vue";
 import "./admin.css";
 import "./styles.css";
 
-const isAdminPort = window.location.port === "5174";
+const isAdminPort = window.location.port === "5174" || window.location.pathname.startsWith("/admin");
 
 createApp(isAdminPort ? AdminApp : App).mount("#app");
