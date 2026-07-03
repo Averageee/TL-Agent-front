@@ -546,16 +546,61 @@ async function doLogout() {
   supportDialogOpen.value = false;
 }
 
+const storedSidebarWidth = Number(localStorage.getItem("hermes_sidebar_width"));
+const sidebarWidth = ref(Number.isFinite(storedSidebarWidth) ? Math.min(360, Math.max(180, storedSidebarWidth)) : 198);
+const inspectorOpen = ref(localStorage.getItem("hermes_inspector_open") !== "0");
+let resizingSidebar = false;
+
+function setInspectorOpen(open) {
+  inspectorOpen.value = open;
+  localStorage.setItem("hermes_inspector_open", open ? "1" : "0");
+}
+
+function startSidebarResize(event) {
+  resizingSidebar = true;
+  document.body.classList.add("is-resizing-sidebar");
+  event.preventDefault();
+}
+
+function resizeSidebar(event) {
+  if (!resizingSidebar) return;
+  sidebarWidth.value = Math.min(360, Math.max(180, event.clientX));
+}
+
+function stopSidebarResize() {
+  if (!resizingSidebar) return;
+  resizingSidebar = false;
+  document.body.classList.remove("is-resizing-sidebar");
+  localStorage.setItem("hermes_sidebar_width", String(sidebarWidth.value));
+}
+
+function resizeSidebarByKeyboard(event) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const delta = event.key === "ArrowRight" ? 10 : -10;
+  sidebarWidth.value = Math.min(360, Math.max(180, sidebarWidth.value + delta));
+  localStorage.setItem("hermes_sidebar_width", String(sidebarWidth.value));
+}
+
 onMounted(() => {
   window.addEventListener("focus", refreshManagedCatalogOnFocus);
   document.addEventListener("visibilitychange", refreshManagedCatalogOnFocus);
   document.addEventListener("click", onGlobalClick);
+  window.addEventListener("pointermove", resizeSidebar);
+  window.addEventListener("pointerup", stopSidebarResize);
+  window.addEventListener("mousemove", resizeSidebar);
+  window.addEventListener("mouseup", stopSidebarResize);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", refreshManagedCatalogOnFocus);
   document.removeEventListener("visibilitychange", refreshManagedCatalogOnFocus);
   document.removeEventListener("click", onGlobalClick);
+  window.removeEventListener("pointermove", resizeSidebar);
+  window.removeEventListener("pointerup", stopSidebarResize);
+  window.removeEventListener("mousemove", resizeSidebar);
+  window.removeEventListener("mouseup", stopSidebarResize);
+  document.body.classList.remove("is-resizing-sidebar");
 });
 
 const expertTeams = ref([]); // 专家团:来自后端全局目录(catalog.teams),由 refreshManagedCatalog 填充
@@ -1250,6 +1295,36 @@ const activeConversation = computed(() => {
       }
     }
   );
+});
+
+// 右侧工作面板只投影现有任务状态，不创建新的业务数据或执行链路。
+const workspacePanelTurn = computed(() => {
+  const turns = liveConversation.value?.turns || [];
+  return turns.length ? turns[turns.length - 1] : null;
+});
+const workspacePanelSteps = computed(() => {
+  if (activeSection.value !== "task") return [];
+  const process = workspacePanelTurn.value?.process || activeConversation.value?.process || [];
+  return process
+    .filter((item) => item && item.kind !== "cmd")
+    .map((item) => item.text)
+    .filter(Boolean)
+    .slice(-4);
+});
+const workspacePanelTools = computed(() => {
+  if (activeSection.value !== "task") return [];
+  const process = workspacePanelTurn.value?.process || activeConversation.value?.process || [];
+  return process.filter((item) => item && (item.kind === "cmd" || item.kind === "step")).slice(-3);
+});
+const workspacePanelKnowledge = computed(() => {
+  if (liveConversation.value?.knowledgeBases?.length) return liveConversation.value.knowledgeBases;
+  return selectedKnowledgeBase.value ? [selectedKnowledgeBase.value.name] : [];
+});
+const workspacePanelStatus = computed(() => {
+  const turn = workspacePanelTurn.value;
+  if (!turn) return t("newTask");
+  if (turn.status === "failed") return t("executionFailed", { error: turn.error || t("unknownError") });
+  return turn.answer ? "已完成" : "执行中";
 });
 
 function selectSection(section) {
@@ -2172,11 +2247,21 @@ function iconPath(name) {
     </form>
   </div>
 
-  <div v-else class="app-shell" :data-theme="isDark ? 'dark' : 'light'">
+  <div
+    v-else
+    class="app-shell"
+    :class="{ 'inspector-collapsed': !inspectorOpen }"
+    :data-theme="isDark ? 'dark' : 'light'"
+    :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+  >
     <aside class="sidebar">
       <div class="sidebar-brand-row">
         <div class="sidebar-brand">
-          <strong>{{ brandSettings.companyName }}</strong>
+          <img :src="brandSettings.logoDataUrl || workbuddyMark" alt="" />
+          <span class="sidebar-brand-copy">
+            <strong>{{ brandSettings.companyName }}</strong>
+            <small>智能工作空间</small>
+          </span>
         </div>
       </div>
 
@@ -2341,34 +2426,48 @@ function iconPath(name) {
           </svg>
         </button>
       </div>
+      <div
+        class="sidebar-resize-handle"
+        role="separator"
+        tabindex="0"
+        aria-label="拖动调整侧栏宽度"
+        aria-orientation="vertical"
+        :aria-valuenow="sidebarWidth"
+        aria-valuemin="180"
+        aria-valuemax="360"
+        @pointerdown="startSidebarResize"
+        @mousedown="startSidebarResize"
+        @keydown="resizeSidebarByKeyboard"
+      ></div>
     </aside>
 
     <main class="workspace">
+      <header v-if="activeSection === 'home' || activeSection === 'task'" class="workspace-chatbar">
+        <div class="workspace-chatbar-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path v-for="path in iconPath('message')" :key="path" :d="path" />
+          </svg>
+          <strong>Chat</strong>
+        </div>
+        <div class="workspace-chatbar-actions">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg>
+          <span aria-hidden="true">•••</span>
+          <button
+            v-if="!inspectorOpen"
+            class="inspector-reopen-button"
+            type="button"
+            aria-label="展开 Agent 工作面板"
+            @click="setInspectorOpen(true)"
+          >
+            <svg viewBox="0 0 24 24"><path v-for="path in iconPath('panelLeft')" :key="path" :d="path" /></svg>
+          </button>
+        </div>
+      </header>
       <section v-show="activeSection === 'home'" class="screen home-screen active">
         <div class="home-hero">
           <img class="hero-mark" :src="workbuddyMark" alt="" />
           <p class="hello">{{ t("hello", { name: currentUserName || currentUserId }) }}</p>
           <h2>{{ t("describeTask") }}</h2>
-        </div>
-
-        <div class="scenario-grid" :aria-label="t('recommendedScenarios')">
-          <button
-            v-for="scenario in scenarios"
-            :key="scenario.title"
-            class="scenario-card"
-            type="button"
-            @click="useTemplate(localizedField(scenario, 'template'))"
-          >
-            <span class="scenario-icon" :class="scenario.tone">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath(scenario.icon)" :key="path" :d="path" />
-              </svg>
-            </span>
-            <span class="scenario-body">
-              <strong>{{ localizedField(scenario, "title") }}</strong>
-              <span class="scenario-desc">{{ localizedField(scenario, "description") }}</span>
-            </span>
-          </button>
         </div>
 
         <section class="composer-panel" :aria-label="t('taskInput')">
@@ -2582,6 +2681,7 @@ function iconPath(name) {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('paperclip')" :key="path" :d="path" />
                 </svg>
+                <span>{{ currentLocale === "en-US" ? "Attach" : "附件" }}</span>
               </label>
             </div>
             <button class="send-button" type="button" :aria-label="t('send')" :disabled="attachmentUploading" @click="submitPrompt">
@@ -3080,6 +3180,67 @@ function iconPath(name) {
         </section>
       </section>
     </main>
+
+    <aside v-if="inspectorOpen && (activeSection === 'home' || activeSection === 'task')" class="workspace-inspector" aria-label="Agent 工作面板">
+      <header class="workspace-inspector-header">
+        <strong>Agent 工作面板</strong>
+        <button type="button" aria-label="收起 Agent 工作面板" @click="setInspectorOpen(false)">×</button>
+      </header>
+
+      <section class="inspector-card inspector-current-task">
+        <span>当前任务</span>
+        <strong>{{ activeSection === 'task' ? activeTask : '等待开始新任务' }}</strong>
+        <div class="inspector-progress"><i :class="{ running: workspacePanelStatus === '执行中' }"></i></div>
+      </section>
+
+      <section class="inspector-card">
+        <h2>推理步骤</h2>
+        <div v-if="workspacePanelSteps.length" class="inspector-step-list">
+          <div v-for="(step, index) in workspacePanelSteps" :key="`${step}-${index}`">
+            <span>✓</span><p>{{ step }}</p>
+          </div>
+        </div>
+        <p v-else class="inspector-empty">提交任务后将在这里显示执行过程</p>
+      </section>
+
+      <div class="inspector-grid">
+        <section class="inspector-card">
+          <h2>工具 / MCP 调用</h2>
+          <div class="inspector-code">
+            <template v-if="workspacePanelTools.length">
+              <p v-for="(tool, index) in workspacePanelTools" :key="index">{{ tool.text }}</p>
+            </template>
+            <p v-else>尚无调用</p>
+          </div>
+        </section>
+        <section class="inspector-card">
+          <h2>知识库命中</h2>
+          <div class="inspector-code inspector-knowledge">
+            <p v-for="name in workspacePanelKnowledge" :key="name">{{ name }}</p>
+            <p v-if="!workspacePanelKnowledge.length">未选择知识库</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="inspector-card">
+        <h2>模型执行状态</h2>
+        <div class="inspector-model-status">
+          <span class="inspector-model-icon"><svg viewBox="0 0 24 24"><path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" /></svg></span>
+          <span><strong>{{ selectedModel.name }}</strong><small>{{ workspacePanelStatus }}</small></span>
+          <i :class="{ running: workspacePanelStatus === '执行中' }"></i>
+        </div>
+      </section>
+
+      <section class="inspector-card inspector-files">
+        <h2>任务资源</h2>
+        <div v-if="selectedFiles.length" class="inspector-file-list">
+          <span v-for="file in selectedFiles.slice(0, 3)" :key="`${file.name}-${file.size}`">
+            <svg viewBox="0 0 24 24"><path v-for="path in iconPath('file')" :key="path" :d="path" /></svg>{{ file.name }}
+          </span>
+        </div>
+        <p v-else class="inspector-empty">暂无附件</p>
+      </section>
+    </aside>
 
     <Teleport to="body">
       <div v-if="mcpPanelOpen" class="mcp-overlay" @click.self="closeMcpPanel">

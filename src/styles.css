@@ -5724,6 +5724,545 @@ pre {
   }
 }
 
+/* 参考图结构还原：桌面端三栏工作台、主区 Chat 顶栏与实时 Agent 面板。 */
+.app-shell[data-theme="light"] {
+  grid-template-columns: 198px minmax(540px, 1fr) 396px;
+}
+
+.app-shell[data-theme="light"] .sidebar {
+  padding: 10px 11px 12px;
+}
+
+.app-shell[data-theme="light"] .workspace {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workspace-chatbar {
+  display: flex;
+  min-height: 50px;
+  flex: 0 0 50px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 17px;
+  border-bottom: 1px solid #e3e8ee;
+  background: #ffffff;
+}
+
+.workspace-chatbar-title,
+.workspace-chatbar-actions {
+  display: flex;
+  align-items: center;
+}
+
+.workspace-chatbar-title {
+  gap: 8px;
+  color: #172033;
+  font-size: 15px;
+}
+
+.workspace-chatbar-title svg,
+.workspace-chatbar-actions svg {
+  width: 17px;
+  height: 17px;
+}
+
+.workspace-chatbar-actions {
+  gap: 20px;
+  color: #677386;
+  font-weight: 700;
+}
+
+.app-shell[data-theme="light"] .home-screen {
+  min-height: 0;
+  height: calc(100vh - 50px);
+  flex: 1;
+  padding: 0 clamp(24px, 4vw, 48px) 24px;
+  overflow: hidden;
+}
+
+.app-shell[data-theme="light"] .home-hero {
+  margin-top: clamp(28px, 6vh, 58px);
+}
+
+.app-shell[data-theme="light"] .home-hero .hero-mark {
+  display: none;
+}
+
+.app-shell[data-theme="light"] .home-hero h2 {
+  font-size: clamp(22px, 2.25vw, 30px);
+}
+
+.app-shell[data-theme="light"] .scenario-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  max-width: 820px;
+  margin-top: auto;
+  gap: 8px;
+}
+
+.app-shell[data-theme="light"] .scenario-card {
+  min-height: 68px;
+  padding: 9px;
+}
+
+.app-shell[data-theme="light"] .scenario-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.app-shell[data-theme="light"] .scenario-card strong {
+  font-size: 12px;
+}
+
+.app-shell[data-theme="light"] .scenario-desc {
+  font-size: 10px;
+}
+
+.app-shell[data-theme="light"] .composer-panel {
+  max-width: 620px;
+  margin-top: 14px;
+  border-radius: 12px;
+}
+
+.app-shell[data-theme="light"] .composer-panel textarea {
+  min-height: 76px;
+  max-height: 140px;
+  padding: 13px 14px;
+  resize: none;
+}
+
+.app-shell[data-theme="light"] .composer-footer {
+  min-height: 48px;
+  padding: 7px 8px;
+}
+
+.app-shell[data-theme="light"] .composer-tools {
+  gap: 5px;
+}
+
+.app-shell[data-theme="light"] .model-select-trigger,
+.app-shell[data-theme="light"] .expert-pick-button,
+.app-shell[data-theme="light"] .skill-select-trigger,
+.app-shell[data-theme="light"] .knowledge-select-trigger {
+  min-height: 30px;
+  padding-inline: 8px;
+  font-size: 11px;
+}
+
+.app-shell[data-theme="light"] .file-button,
+.app-shell[data-theme="light"] .send-button {
+  width: 32px;
+  height: 32px;
+}
+
+.app-shell[data-theme="light"] .task-screen {
+  min-height: 0;
+  height: calc(100vh - 50px);
+  flex: 1;
+  padding: 0 clamp(18px, 3vw, 38px);
+}
+
+.app-shell[data-theme="light"] .task-screen .workspace-header {
+  display: none;
+}
+
+.app-shell[data-theme="light"] .task-screen .workbench {
+  padding-top: 28px;
+}
+
+.app-shell[data-theme="light"] .task-screen .conversation,
+.app-shell[data-theme="light"] .followup-composer {
+  max-width: 650px;
+}
+
+.workspace-inspector {
+  display: flex;
+  min-width: 0;
+  height: 100vh;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 12px 14px;
+  overflow-y: auto;
+  color: #172033;
+  border-left: 1px solid #dce3eb;
+  background:
+    radial-gradient(circle at 30% 0%, rgba(80, 166, 225, 0.12), transparent 26%),
+    #f4f7fa;
+}
+
+.workspace-inspector-header {
+  display: flex;
+  min-height: 50px;
+  flex: 0 0 50px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: 15px;
+}
+
+.workspace-inspector-header span {
+  color: #677386;
+  font-size: 24px;
+  font-weight: 300;
+}
+
+.inspector-card {
+  padding: 13px;
+  border: 1px solid #d7dee7;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 3px 12px rgba(31, 54, 88, 0.035);
+}
+
+.inspector-card h2,
+.inspector-current-task > span {
+  display: block;
+  margin: 0 0 9px;
+  color: #273246;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.inspector-current-task strong {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-progress {
+  height: 6px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: #dbe8f2;
+}
+
+.inspector-progress i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #75d2dd, #2b89ee);
+}
+
+.inspector-progress i.running,
+.inspector-model-status > i.running {
+  animation: inspector-pulse 1.4s ease-in-out infinite;
+}
+
+.inspector-step-list {
+  display: grid;
+  gap: 7px;
+}
+
+.inspector-step-list > div {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+
+.inspector-step-list span {
+  display: grid;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: #ffffff;
+  border-radius: 50%;
+  place-items: center;
+  background: #8fd2d4;
+  font-size: 9px;
+}
+
+.inspector-step-list p,
+.inspector-empty,
+.inspector-code p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.inspector-empty {
+  color: #8993a3;
+}
+
+.inspector-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.inspector-code {
+  min-height: 94px;
+  padding: 9px;
+  overflow: hidden;
+  color: #7c4c8f;
+  border-radius: 8px;
+  background: #f7f7f9;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.inspector-code p + p {
+  margin-top: 6px;
+}
+
+.inspector-knowledge {
+  color: #56824c;
+}
+
+.inspector-model-status {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 10px;
+  gap: 9px;
+  align-items: center;
+}
+
+.inspector-model-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  color: #2878ec;
+  border-radius: 9px;
+  place-items: center;
+  background: #eaf3ff;
+}
+
+.inspector-model-status > span:nth-child(2) {
+  display: grid;
+  gap: 3px;
+}
+
+.inspector-model-status strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-model-status small {
+  color: #7b8696;
+  font-size: 10px;
+}
+
+.inspector-model-status > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4bb47a;
+}
+
+.inspector-file-list {
+  display: grid;
+  gap: 6px;
+}
+
+.inspector-file-list span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px 8px;
+  overflow: hidden;
+  border: 1px solid #e2e7ed;
+  border-radius: 8px;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-file-list svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  color: #2878ec;
+}
+
+@keyframes inspector-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+@media (max-width: 1380px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 198px minmax(540px, 1fr) 330px;
+  }
+
+  .workspace-inspector {
+    padding-inline: 9px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 198px minmax(0, 1fr);
+  }
+
+  .workspace-inspector {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+}
+
+.app-shell[data-theme="dark"] .workspace-inspector {
+  display: none;
+}
+
+.app-shell[data-theme="dark"] .workspace-chatbar {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+/* 工作区交互：可折叠右栏、可拖拽左栏，以及目标图尺寸的输入工作台。 */
+.sidebar {
+  position: relative;
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 40;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-resize-handle::after {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  bottom: 0;
+  width: 2px;
+  content: "";
+  background: transparent;
+  transition: background 140ms ease;
+}
+
+.sidebar-resize-handle:hover::after,
+.is-resizing-sidebar .sidebar-resize-handle::after {
+  background: #69a8f2;
+}
+
+.is-resizing-sidebar,
+.is-resizing-sidebar * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.workspace-inspector-header button,
+.inspector-reopen-button {
+  display: grid;
+  padding: 0;
+  color: #677386;
+  border: 0;
+  place-items: center;
+  background: transparent;
+}
+
+.workspace-inspector-header button {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 23px;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.workspace-inspector-header button:hover,
+.inspector-reopen-button:hover {
+  color: #185fbd;
+  background: #e7f1ff;
+}
+
+.inspector-reopen-button {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+
+@media (min-width: 1381px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr) 396px;
+  }
+
+  .app-shell[data-theme="light"].inspector-collapsed {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1121px) and (max-width: 1380px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr) 330px;
+  }
+
+  .app-shell[data-theme="light"].inspector-collapsed {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1121px) {
+  .app-shell[data-theme="light"] .composer-panel {
+    max-width: 565px;
+    margin-top: 12px;
+    border-radius: 12px;
+  }
+
+  .app-shell[data-theme="light"] .composer-panel textarea {
+    min-height: 54px;
+    max-height: 96px;
+    padding: 12px 13px 8px;
+  }
+
+  .app-shell[data-theme="light"] .composer-footer {
+    min-height: 43px;
+    padding: 6px 7px;
+  }
+
+  .app-shell[data-theme="light"] .model-select-trigger,
+  .app-shell[data-theme="light"] .expert-pick-button,
+  .app-shell[data-theme="light"] .skill-select-trigger,
+  .app-shell[data-theme="light"] .knowledge-select-trigger {
+    min-height: 29px;
+    padding-inline: 7px;
+    font-size: 10px;
+  }
+
+  .app-shell[data-theme="light"] .file-button,
+  .app-shell[data-theme="light"] .send-button {
+    width: 31px;
+    height: 31px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+
+  .sidebar-resize-handle {
+    display: none;
+  }
+}
+
 @media (max-width: 620px) {
   .app-shell[data-theme="light"] {
     grid-template-columns: 1fr;
@@ -5740,5 +6279,628 @@ pre {
   .app-shell[data-theme="light"] .home-screen,
   .app-shell[data-theme="light"] .screen {
     padding-inline: 14px;
+  }
+}
+
+/* 2026-07-03 前台工作空间视觉升级：参考轻量桌面 Agent 布局，功能与数据流保持不变。 */
+.app-shell[data-theme="light"] {
+  --bg: #ffffff;
+  --shell: #ffffff;
+  --surface: #ffffff;
+  --surface-soft: #f5f8fb;
+  --surface-strong: #eaf0f7;
+  --text: #101828;
+  --muted: #667085;
+  --line: #dfe6ee;
+  --accent: #4c8df6;
+  --accent-strong: #2878ec;
+  --blue: #2878ec;
+  --shadow: 0 8px 24px rgba(31, 54, 88, 0.08);
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.app-shell[data-theme="light"] .sidebar {
+  padding: 12px 11px 14px;
+  border-right: 1px solid #dce3eb;
+  background: linear-gradient(180deg, #f7fafc 0%, #f1f5f9 100%);
+  box-shadow: none;
+}
+
+.app-shell[data-theme="light"] .sidebar-brand-row {
+  min-height: 48px;
+  margin: 0 0 8px;
+  padding: 0 4px 9px;
+  border-bottom: 0;
+}
+
+.app-shell[data-theme="light"] .sidebar-brand {
+  gap: 9px;
+  justify-content: flex-start;
+}
+
+.app-shell[data-theme="light"] .sidebar-brand img {
+  display: block;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 1px solid #e4eaf1;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 3px 10px rgba(31, 54, 88, 0.08);
+}
+
+.app-shell[data-theme="light"] .sidebar-brand-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.app-shell[data-theme="light"] .sidebar-brand strong {
+  width: auto;
+  color: #172033;
+  font-size: 16px;
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+}
+
+.app-shell[data-theme="light"] .sidebar-brand small {
+  color: #7c8798;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.app-shell[data-theme="light"] .sidebar-search-row {
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.app-shell[data-theme="light"] .search-box,
+.app-shell[data-theme="light"] .inline-search,
+.app-shell[data-theme="light"] .filter-button {
+  height: 36px;
+  border-color: #d6dee8;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.app-shell[data-theme="light"] .sidebar-search-row .task-filter,
+.app-shell[data-theme="light"] .sidebar-search-row .filter-button {
+  width: 36px;
+  min-width: 36px;
+  flex-basis: 36px;
+}
+
+.app-shell[data-theme="light"] .sidebar-nav {
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.app-shell[data-theme="light"] .sidebar-nav-item {
+  height: 39px;
+  gap: 10px;
+  padding: 0 10px;
+  color: #344054;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
+}
+
+.app-shell[data-theme="light"] .sidebar-nav-item:hover {
+  color: #1f67c9;
+  border-color: #dbe7f6;
+  background: rgba(255, 255, 255, 0.72);
+  transform: none;
+}
+
+.app-shell[data-theme="light"] .sidebar-nav-item.active {
+  color: #185fbd;
+  border-color: #c8dcf5;
+  background: #e7f1ff;
+}
+
+.app-shell[data-theme="light"] .history-section {
+  margin-top: 2px;
+}
+
+.app-shell[data-theme="light"] .history-section h2 {
+  margin-left: 9px;
+  color: #8a94a4;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.app-shell[data-theme="light"] .history-item {
+  min-height: 38px;
+  border-radius: 8px;
+}
+
+.app-shell[data-theme="light"] .history-item:hover,
+.app-shell[data-theme="light"] .history-item.active {
+  border-color: #d7e4f2;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.app-shell[data-theme="light"] .history-item span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app-shell[data-theme="light"] .account-card {
+  min-height: 45px;
+  padding: 5px 7px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+}
+
+.app-shell[data-theme="light"] .account-card:hover {
+  border-color: #d7e4f2;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.app-shell[data-theme="light"] .account-card img {
+  width: 32px;
+  height: 32px;
+}
+
+.app-shell[data-theme="light"] .workspace {
+  background: #ffffff;
+}
+
+.app-shell[data-theme="light"] .screen,
+.app-shell[data-theme="light"] .home-screen {
+  padding: 24px clamp(24px, 4vw, 56px) 28px;
+}
+
+.app-shell[data-theme="light"] .home-screen {
+  background:
+    radial-gradient(circle at 50% 62%, rgba(66, 154, 232, 0.08), transparent 30%),
+    #ffffff;
+}
+
+.app-shell[data-theme="light"] .home-hero {
+  max-width: 720px;
+  margin-top: clamp(28px, 7vh, 68px);
+}
+
+.app-shell[data-theme="light"] .hero-mark {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  box-shadow: 0 10px 24px rgba(40, 120, 236, 0.14);
+}
+
+.app-shell[data-theme="light"] .hello {
+  color: #667085;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app-shell[data-theme="light"] .home-hero h2 {
+  max-width: 680px;
+  font-size: clamp(25px, 3vw, 34px);
+  line-height: 1.18;
+}
+
+.app-shell[data-theme="light"] .scenario-grid {
+  max-width: 1020px;
+  gap: 10px;
+}
+
+.app-shell[data-theme="light"] .scenario-card {
+  min-height: 72px;
+  padding: 11px;
+  border-color: #e1e7ee;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 3px 12px rgba(31, 54, 88, 0.04);
+}
+
+.app-shell[data-theme="light"] .scenario-card:hover {
+  border-color: #a9c8ef;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(31, 54, 88, 0.08);
+}
+
+.app-shell[data-theme="light"] .scenario-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.app-shell[data-theme="light"] .composer-panel {
+  max-width: 820px;
+  margin-top: 18px;
+  border-color: #d6e0eb;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 12px 30px rgba(31, 54, 88, 0.1), 0 0 0 1px rgba(54, 124, 213, 0.02);
+}
+
+.app-shell[data-theme="light"] .composer-panel textarea {
+  min-height: 88px;
+  padding: 16px 17px;
+  font-size: 14px;
+}
+
+.app-shell[data-theme="light"] .composer-footer {
+  min-height: 54px;
+  padding: 9px 10px;
+  border-top-color: #edf1f5;
+}
+
+.app-shell[data-theme="light"] .model-select-trigger,
+.app-shell[data-theme="light"] .expert-pick-button,
+.app-shell[data-theme="light"] .skill-select-trigger,
+.app-shell[data-theme="light"] .knowledge-select-trigger,
+.app-shell[data-theme="light"] .composer-tools select,
+.app-shell[data-theme="light"] .tool-chip {
+  min-height: 32px;
+  color: #344054;
+  border-color: #dde4ec;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.app-shell[data-theme="light"] .send-button,
+.app-shell[data-theme="light"] .solid-button,
+.app-shell[data-theme="light"] .automation-add-button {
+  color: #ffffff;
+  border-color: #2878ec;
+  background: #2878ec;
+  box-shadow: 0 7px 16px rgba(40, 120, 236, 0.22);
+}
+
+.app-shell[data-theme="light"] .task-screen {
+  padding: 0 clamp(22px, 4vw, 52px);
+  background: #ffffff;
+}
+
+.app-shell[data-theme="light"] .task-screen .workspace-header {
+  min-height: 64px;
+  padding: 14px 0 12px;
+  border-bottom: 1px solid #e6ebf1;
+}
+
+.app-shell[data-theme="light"] .task-screen .workspace-header h1 {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.app-shell[data-theme="light"] .task-screen .workspace-header .eyebrow {
+  margin-bottom: 3px;
+  color: #778397;
+  font-size: 10px;
+}
+
+.app-shell[data-theme="light"] .task-screen .workbench {
+  padding: 24px 0 8px;
+}
+
+.app-shell[data-theme="light"] .task-screen .conversation {
+  max-width: 780px;
+  gap: 18px;
+}
+
+.app-shell[data-theme="light"] .task-screen .message.user {
+  max-width: 78%;
+  padding: 10px 14px;
+  color: #172033;
+  border: 1px solid #e2e7ed;
+  border-radius: 12px;
+  background: #f0f3f7;
+  box-shadow: none;
+}
+
+.app-shell[data-theme="light"] .task-screen .message.assistant {
+  padding-top: 0;
+}
+
+.app-shell[data-theme="light"] .message-head img {
+  width: 28px;
+  height: 28px;
+  box-shadow: 0 4px 10px rgba(40, 120, 236, 0.13);
+}
+
+.app-shell[data-theme="light"] .process-toggle,
+.app-shell[data-theme="light"] .process-detail {
+  border-color: #dfe7f0;
+  background: #f7f9fc;
+}
+
+.app-shell[data-theme="light"] .process-skill,
+.app-shell[data-theme="light"] .eyebrow {
+  color: #2878ec;
+}
+
+.app-shell[data-theme="light"] .followup-composer {
+  max-width: 780px;
+  margin: 12px auto 18px;
+  padding: 10px 11px;
+  border-color: #d6e0eb;
+  border-radius: 13px;
+  box-shadow: 0 10px 28px rgba(31, 54, 88, 0.1);
+}
+
+.app-shell[data-theme="light"] .experts-mode-tabs button.active,
+.app-shell[data-theme="light"] .expert-tabs button.active,
+.app-shell[data-theme="light"] .expert-sort-tabs button.active,
+.app-shell[data-theme="light"] .skill-category-row button.active,
+.app-shell[data-theme="light"] .expert-summon-button,
+.app-shell[data-theme="light"] .skill-install-btn.installed {
+  color: #1f67c9;
+  border-color: #b8d1ef;
+  background: #edf5ff;
+}
+
+.app-shell[data-theme="light"] .expert-summon-button:hover,
+.app-shell[data-theme="light"] .expert-summon-button.active,
+.app-shell[data-theme="light"] .skill-install-btn {
+  color: #ffffff;
+  border-color: #2878ec;
+  background: #2878ec;
+}
+
+@media (max-width: 1180px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+
+  .app-shell[data-theme="light"] .sidebar-brand img {
+    margin-inline: auto;
+  }
+
+  .app-shell[data-theme="light"] .sidebar-brand-copy {
+    display: none;
+  }
+}
+
+/* 最终结构覆盖层：必须位于全部历史 light-theme 规则之后。 */
+@media (min-width: 1381px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr) 396px;
+  }
+
+  .app-shell[data-theme="light"].inspector-collapsed {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1121px) and (max-width: 1380px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr) 330px;
+  }
+
+  .app-shell[data-theme="light"].inspector-collapsed {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1121px) {
+  .workspace-chatbar-title {
+    font-size: 16px;
+  }
+
+  .workspace-inspector-header {
+    font-size: 16px;
+  }
+
+  .inspector-card h2,
+  .inspector-current-task > span {
+    font-size: 14px;
+  }
+
+  .inspector-step-list p,
+  .inspector-empty,
+  .inspector-code p {
+    font-size: 12px;
+  }
+
+  .app-shell[data-theme="light"] .sidebar {
+    padding: 10px 11px 12px;
+  }
+
+  .app-shell[data-theme="light"] .sidebar-brand strong {
+    font-size: 17px;
+  }
+
+  .app-shell[data-theme="light"] .sidebar-brand small {
+    font-size: 11px;
+  }
+
+  .app-shell[data-theme="light"] .search-box,
+  .app-shell[data-theme="light"] .filter-button {
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .app-shell[data-theme="light"] .sidebar-nav-item {
+    height: 43px;
+    font-size: 15px;
+  }
+
+  .app-shell[data-theme="light"] .history-item {
+    min-height: 41px;
+  }
+
+  .app-shell[data-theme="light"] .history-item span {
+    font-size: 14px;
+  }
+
+  .app-shell[data-theme="light"] .home-screen {
+    min-height: 0;
+    height: calc(100vh - 50px);
+    flex: 1;
+    padding: 0 clamp(20px, 3vw, 42px) 42px;
+    overflow: hidden;
+  }
+
+  .app-shell[data-theme="light"] .home-hero {
+    max-width: 680px;
+    margin-top: clamp(28px, 6vh, 58px);
+  }
+
+  .app-shell[data-theme="light"] .home-hero .hero-mark {
+    display: none;
+  }
+
+  .app-shell[data-theme="light"] .home-hero h2 {
+    font-size: clamp(26px, 2.5vw, 34px);
+  }
+
+  .app-shell[data-theme="light"] .hello {
+    font-size: 14px;
+  }
+
+  .app-shell[data-theme="light"] .scenario-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    max-width: 920px;
+    margin-top: auto;
+    gap: 8px;
+  }
+
+  .app-shell[data-theme="light"] .scenario-card {
+    min-height: 78px;
+    padding: 11px;
+    border-radius: 12px;
+  }
+
+  .app-shell[data-theme="light"] .scenario-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .app-shell[data-theme="light"] .scenario-card strong {
+    font-size: 14px;
+  }
+
+  .app-shell[data-theme="light"] .scenario-desc {
+    font-size: 12px;
+  }
+
+  .app-shell[data-theme="light"] .composer-panel {
+    width: min(760px, 92%);
+    max-width: 760px;
+    margin-top: auto;
+    overflow: visible;
+    border-color: #e1e7ef;
+    border-radius: 14px;
+    background: rgba(251, 253, 255, 0.98);
+    box-shadow: 0 4px 14px rgba(31, 54, 88, 0.07);
+  }
+
+  .app-shell[data-theme="light"] .composer-panel textarea {
+    display: block;
+    height: 58px;
+    min-height: 58px;
+    max-height: 58px;
+    padding: 13px 15px 8px;
+    resize: none;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .app-shell[data-theme="light"] .composer-panel textarea::placeholder {
+    color: #98a2b3;
+    font-size: 13px;
+  }
+
+  .app-shell[data-theme="light"] .composer-footer {
+    height: 38px;
+    min-height: 38px;
+    padding: 5px 7px;
+    border-top-color: rgba(226, 232, 240, 0.48);
+  }
+
+  .app-shell[data-theme="light"] .composer-tools {
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .app-shell[data-theme="light"] .composer-tools .model-select-caret,
+  .app-shell[data-theme="light"] .composer-tools .skill-select-caret,
+  .app-shell[data-theme="light"] .composer-tools .knowledge-select-caret {
+    display: none;
+  }
+
+  .app-shell[data-theme="light"] .model-select-trigger,
+  .app-shell[data-theme="light"] .expert-pick-button,
+  .app-shell[data-theme="light"] .skill-select-trigger,
+  .app-shell[data-theme="light"] .knowledge-select-trigger {
+    height: 28px;
+    min-height: 28px;
+    padding-inline: 10px;
+    border-color: #e1e7ef;
+    border-radius: 999px;
+    background: #f7f9fc;
+    font-size: 11px;
+  }
+
+  .app-shell[data-theme="light"] .send-button {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    box-shadow: 0 4px 10px rgba(40, 120, 236, 0.18);
+  }
+
+  .app-shell[data-theme="light"] .file-button {
+    display: inline-flex;
+    width: auto;
+    height: 28px;
+    min-width: 0;
+    gap: 5px;
+    padding: 0 10px;
+    color: #344054;
+    border: 1px solid #dde4ec;
+    border-color: #e1e7ef;
+    border-radius: 999px;
+    background: #f7f9fc;
+    font-size: 11px;
+  }
+
+  .app-shell[data-theme="light"] .file-button svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .app-shell[data-theme="light"] .task-screen {
+    min-height: 0;
+    height: calc(100vh - 50px);
+    flex: 1;
+    padding: 0 clamp(18px, 3vw, 38px);
+  }
+
+  .app-shell[data-theme="light"] .task-screen .workspace-header {
+    display: none;
+  }
+
+  .app-shell[data-theme="light"] .task-screen .conversation,
+  .app-shell[data-theme="light"] .followup-composer {
+    max-width: 650px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: var(--sidebar-width, 198px) minmax(0, 1fr);
+  }
+
+  .workspace-inspector {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .app-shell[data-theme="light"] {
+    grid-template-columns: 76px minmax(0, 1fr);
   }
 }

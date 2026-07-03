@@ -1975,6 +1975,10 @@ function switchAdminTab(tab) {
   if (tab === "users") refreshWebUsers();
 }
 
+function scrollToEditorSection(sectionId) {
+  document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function closeEditorDialog() {
   if (activeEditorDialog.value === "model") {
     modelFormOpen.value = false;
@@ -3648,27 +3652,26 @@ function iconPath(name) {
             <span>停用 <strong>{{ webUsers.filter((user) => user.enabled === false).length }}</strong></span>
           </div>
 
-          <div class="admin-catalog-grid admin-user-grid">
-            <article v-for="user in filteredWebUsers" :key="user.employee_id" class="admin-catalog-card admin-user-card">
-              <header class="admin-catalog-card-head">
-                <span class="admin-user-avatar">{{ Array.from(user.name || '用')[0] }}</span>
-                <div class="admin-catalog-title">
-                  <h2>{{ user.name }} <em>{{ user.role }}</em></h2>
-                  <p>{{ user.department }}</p>
-                </div>
-                <span class="admin-status" :class="{ off: user.enabled === false }">{{ user.enabled === false ? "停用" : "启用" }}</span>
-              </header>
-              <div class="admin-user-id"><span>工号</span><strong>{{ user.employee_id }}</strong></div>
-              <footer class="admin-catalog-foot">
-                <span>{{ user.created_at ? `创建于 ${user.created_at.slice(0, 10)}` : "已登记账号" }}</span>
-                <div class="admin-row-actions admin-catalog-actions">
-                  <button type="button" aria-label="编辑用户" @click="openUserEditor(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg></button>
-                  <button type="button" :aria-label="user.enabled === false ? '启用用户' : '停用用户'" @click="toggleWebUser(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('power')" :key="path" :d="path" /></svg></button>
-                  <button type="button" aria-label="删除用户" @click="removeWebUser(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg></button>
-                </div>
-              </footer>
-            </article>
-            <p v-if="!filteredWebUsers.length" class="admin-field-hint">还没有匹配的用户账号。</p>
+          <div class="admin-user-table-wrap">
+            <table class="admin-user-table">
+              <thead><tr><th>用户</th><th>工号</th><th>部门</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
+              <tbody>
+                <tr v-for="user in filteredWebUsers" :key="user.employee_id">
+                  <td><span class="admin-user-avatar">{{ Array.from(user.name || '用')[0] }}</span><strong>{{ user.name }}</strong></td>
+                  <td><code>{{ user.employee_id }}</code></td>
+                  <td>{{ user.department }}</td>
+                  <td>{{ user.role }}</td>
+                  <td><span class="admin-status" :class="{ off: user.enabled === false }">{{ user.enabled === false ? "停用" : "启用" }}</span></td>
+                  <td>{{ user.created_at ? user.created_at.slice(0, 10) : "—" }}</td>
+                  <td><div class="admin-user-row-actions">
+                    <button type="button" aria-label="编辑用户" @click="openUserEditor(user)">编辑</button>
+                    <button type="button" @click="toggleWebUser(user)">{{ user.enabled === false ? "启用" : "停用" }}</button>
+                    <button class="danger" type="button" aria-label="删除用户" @click="removeWebUser(user)">删除</button>
+                  </div></td>
+                </tr>
+                <tr v-if="!filteredWebUsers.length"><td colspan="7" class="admin-user-empty">还没有匹配的用户账号。</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -3968,17 +3971,23 @@ function iconPath(name) {
           aria-labelledby="model-editor-title"
           @submit.prevent="submitModelForm"
         >
-          <header>
+          <header class="admin-editor-header">
             <div>
               <h2 id="model-editor-title">{{ modelEditingId ? "编辑模型" : "新增模型" }}</h2>
               <p>{{ modelForm.type === "embedding" ? "Embedding 模型" : modelForm.type === "rerank" ? "Rerank 模型" : "对话模型" }}</p>
             </div>
+            <nav class="admin-editor-directory" aria-label="模型配置目录">
+              <strong>配置目录</strong>
+              <button type="button" @click="scrollToEditorSection('model-basic')">基础信息</button>
+              <button type="button" @click="scrollToEditorSection('model-connection')">真实连接</button>
+              <button type="button" @click="scrollToEditorSection('model-display')">类型与展示</button>
+            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回模型列表" @click="closeModelForm">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
             </button>
           </header>
 
-          <section class="admin-model-editor-section">
+          <section id="model-basic" class="admin-model-editor-section admin-editor-anchor-section">
             <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>用于模型目录展示和运行时路由</span></div>
             <div class="admin-field-grid">
               <label class="admin-field"><span>模型 ID <em>前台选择时提交</em></span><input v-model="modelForm.id" type="text" maxlength="96" :readonly="!!modelEditingId" placeholder="如 qwen-plus" /></label>
@@ -3987,7 +3996,7 @@ function iconPath(name) {
             </div>
           </section>
 
-          <section class="admin-model-editor-section">
+          <section id="model-connection" class="admin-model-editor-section admin-editor-anchor-section">
             <div class="admin-model-editor-section-title"><strong>真实连接</strong><span>保存后同步写入服务器 Provider 配置与受权限保护的凭据池</span></div>
             <label class="admin-field">
               <span>API Base URL <em>包含服务版本路径，如 /v1</em></span>
@@ -4016,7 +4025,7 @@ function iconPath(name) {
             </p>
           </section>
 
-          <section class="admin-model-editor-section">
+          <section id="model-display" class="admin-model-editor-section admin-editor-anchor-section">
             <div class="admin-model-editor-section-title"><strong>类型与展示</strong><span>Embedding 模型必须填写准确的输出维度</span></div>
             <div class="admin-field-grid">
               <label class="admin-field"><span>模型类型</span><select v-model="modelForm.type" :disabled="!!modelEditingId && modelForm.source === 'system'"><option value="chat">对话模型</option><option value="embedding">Embedding 模型</option><option value="rerank">Rerank 模型</option></select></label>
@@ -4043,17 +4052,22 @@ function iconPath(name) {
           aria-labelledby="database-editor-title"
           @submit.prevent="submitDbForm"
         >
-          <header>
+          <header class="admin-editor-header">
             <div>
               <h2 id="database-editor-title">{{ dbEditingId ? "编辑数据库连接" : "新增数据库连接" }}</h2>
               <p>五类数据库连接 · Skill 按连接 ID 和表级范围调用数据库 MCP</p>
             </div>
+            <nav class="admin-editor-directory" aria-label="数据库配置目录">
+              <strong>配置目录</strong>
+              <button type="button" @click="scrollToEditorSection('database-basic')">基础信息</button>
+              <button type="button" @click="scrollToEditorSection('database-connection')">连接与凭据</button>
+            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回数据库列表" @click="closeDbForm">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
             </button>
           </header>
 
-          <section class="admin-model-editor-section">
+          <section id="database-basic" class="admin-model-editor-section admin-editor-anchor-section">
             <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>连接 ID 供技能勾选，创建后不可修改</span></div>
             <div class="admin-field-grid">
               <label class="admin-field"><span>连接 ID <em>字母/数字/-_，≤48</em></span><input v-model="dbForm.id" type="text" maxlength="48" :readonly="!!dbEditingId" placeholder="如 plant_server_a" required /></label>
@@ -4062,7 +4076,7 @@ function iconPath(name) {
             </div>
           </section>
 
-          <section class="admin-model-editor-section">
+          <section id="database-connection" class="admin-model-editor-section admin-editor-anchor-section">
             <div class="admin-model-editor-section-title"><strong>连接与凭据</strong><span>保存后写入服务器凭据池并物化独立 stdio MCP</span></div>
             <div class="admin-field-grid">
               <label v-if="dbForm.type === 'sqlite'" class="admin-field admin-field-wide"><span>服务器数据库文件绝对路径</span><input v-model="dbForm.databasePath" type="text" maxlength="1024" placeholder="/data/databases/app.db" required /></label>
@@ -4102,8 +4116,11 @@ function iconPath(name) {
           aria-labelledby="skill-editor-title"
           @submit.prevent="saveSkill"
         >
-          <header>
+          <header class="admin-editor-header">
             <h2 id="skill-editor-title">{{ selectedSkillName ? "编辑技能" : "新建技能" }}</h2>
+            <nav class="admin-editor-directory" aria-label="技能配置目录">
+              <strong>配置目录</strong><button type="button" @click="scrollToEditorSection('skill-basic')">基础信息</button><button type="button" @click="scrollToEditorSection('skill-content')">技能正文</button><button type="button" @click="scrollToEditorSection('skill-tools')">可用工具</button><button type="button" @click="scrollToEditorSection('skill-database')">数据库授权</button><button v-if="selectedSkillName" type="button" @click="scrollToEditorSection('skill-versions')">版本历史</button>
+            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4115,7 +4132,7 @@ function iconPath(name) {
             纯文本 SOP 技能：写清楚“何时触发、按什么步骤做、输出什么”。保存后即写入服务器技能库，可被专家绑定、被用户在技能市场安装。
           </p>
 
-          <div class="admin-field-grid">
+          <div id="skill-basic" class="admin-field-grid admin-editor-anchor-section">
             <label class="admin-field">
               <span>技能名称（英文 / 数字 / - _，创建后不可改）</span>
               <input
@@ -4143,7 +4160,7 @@ function iconPath(name) {
             <span>描述（一句话说明这个技能是干什么的）</span>
             <textarea v-model="skillForm.description" rows="2" maxlength="300" required></textarea>
           </label>
-          <label class="admin-field">
+          <label id="skill-content" class="admin-field admin-editor-anchor-section">
             <span>技能正文 / SOP（Markdown，Agent 启用后按此执行）</span>
             <textarea
               v-model="skillForm.content"
@@ -4153,7 +4170,7 @@ function iconPath(name) {
             ></textarea>
           </label>
 
-          <label class="admin-field">
+          <label id="skill-tools" class="admin-field admin-editor-anchor-section">
             <span>技能可用工具 <em>（启用该技能时自动加载；未勾选则沿用会话默认工具）</em></span>
           </label>
           <div class="admin-toolset-grid admin-expert-picker-grid compact">
@@ -4191,7 +4208,7 @@ function iconPath(name) {
             </label>
           </div>
 
-          <label class="admin-field">
+          <label id="skill-database" class="admin-field admin-editor-anchor-section">
             <span>数据库授权范围 <em>（连接 → 库 / Schema → 表）</em></span>
           </label>
           <p class="admin-field-hint">
@@ -4250,7 +4267,7 @@ function iconPath(name) {
             </section>
           </div>
 
-          <section v-if="selectedSkillName" class="admin-skill-version-panel">
+          <section v-if="selectedSkillName" id="skill-versions" class="admin-skill-version-panel admin-editor-anchor-section">
             <div class="admin-skill-version-title">
               <strong>版本历史</strong>
               <span>当前生效：v{{ activeSkillVersion || skillForm.version }}</span>
@@ -4293,8 +4310,11 @@ function iconPath(name) {
           aria-labelledby="expert-editor-title"
           @submit.prevent="saveExpert"
         >
-          <header>
+          <header class="admin-editor-header">
             <h2 id="expert-editor-title">{{ selectedExpertName ? "编辑专家" : "新增专家" }}</h2>
+            <nav class="admin-editor-directory" aria-label="专家配置目录">
+              <strong>配置目录</strong><button type="button" @click="scrollToEditorSection('expert-basic')">基础信息</button><button type="button" @click="scrollToEditorSection('expert-persona')">人设方法</button><button type="button" @click="scrollToEditorSection('expert-tools')">工具链</button><button type="button" @click="scrollToEditorSection('expert-skills')">技能</button><button type="button" @click="scrollToEditorSection('expert-knowledge')">知识库</button><button type="button" @click="scrollToEditorSection('expert-display')">展示设置</button>
+            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4302,7 +4322,7 @@ function iconPath(name) {
             </button>
           </header>
 
-          <div class="admin-field-grid">
+          <div id="expert-basic" class="admin-field-grid admin-editor-anchor-section">
             <label class="admin-field">
               <span>专家昵称</span>
               <input v-model="expertForm.name" type="text" maxlength="16" required />
@@ -4316,7 +4336,7 @@ function iconPath(name) {
             <span>描述</span>
             <textarea v-model="expertForm.description" rows="3" maxlength="140" required></textarea>
           </label>
-          <label class="admin-field">
+          <label id="expert-persona" class="admin-field admin-editor-anchor-section">
             <span>人设 <em>（专家身份/口吻/边界，留空则用角色+描述自动合成）</em></span>
             <textarea
               v-model="expertForm.rolePrompt"
@@ -4343,7 +4363,7 @@ function iconPath(name) {
           <p class="admin-field-hint">
             以上"人设 + 方法论 + 输出格式"会合成为该专家的指令，用户召唤后随任务下发给 AI。知识库 / 专家团为后续阶段。
           </p>
-          <label class="admin-field">
+          <label id="expert-tools" class="admin-field admin-editor-anchor-section">
             <span>工具链 <em>（勾选该专家可用的工具集；不勾 = 用平台默认全部）</em></span>
           </label>
           <div class="admin-toolset-grid admin-expert-picker-grid">
@@ -4387,7 +4407,7 @@ function iconPath(name) {
             </label>
           </div>
 
-          <label class="admin-field">
+          <label id="expert-skills" class="admin-field admin-editor-anchor-section">
             <span>技能 <em>（勾选该专家加载的技能/SOP；召唤时随任务下发，让它按技能说明执行）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
@@ -4420,7 +4440,7 @@ function iconPath(name) {
             <p v-else-if="!filteredExpertSkills.length" class="admin-field-hint">没有匹配的技能，换个关键词。</p>
           </div>
 
-          <label class="admin-field">
+          <label id="expert-knowledge" class="admin-field admin-editor-anchor-section">
             <span>知识库 <em>（勾选该专家可检索的知识库；召唤时随任务授权 kb_search 的检索范围）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
@@ -4453,7 +4473,7 @@ function iconPath(name) {
             <p v-else-if="!filteredExpertKnowledge.length" class="admin-field-hint">没有匹配的知识库，换个关键词。</p>
           </div>
 
-          <div class="admin-field-grid">
+          <div id="expert-display" class="admin-field-grid admin-editor-anchor-section">
             <label class="admin-field">
               <span>分类</span>
               <select v-model="expertForm.category">
@@ -4503,8 +4523,11 @@ function iconPath(name) {
           aria-labelledby="team-editor-title"
           @submit.prevent="saveTeam"
         >
-          <header>
+          <header class="admin-editor-header">
             <h2 id="team-editor-title">{{ selectedTeamName ? "编辑专家团" : "新增专家团" }}</h2>
+            <nav class="admin-editor-directory" aria-label="专家团配置目录">
+              <strong>配置目录</strong><button type="button" @click="scrollToEditorSection('team-basic')">基础信息</button><button type="button" @click="scrollToEditorSection('team-leader')">团长编排</button><button type="button" @click="scrollToEditorSection('team-members')">成员专家</button>
+            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4512,7 +4535,7 @@ function iconPath(name) {
             </button>
           </header>
 
-          <label class="admin-field">
+          <label id="team-basic" class="admin-field admin-editor-anchor-section">
             <span>团名</span>
             <input v-model="teamForm.name" type="text" maxlength="20" required />
           </label>
@@ -4532,11 +4555,11 @@ function iconPath(name) {
               <input v-model="teamForm.initials" type="text" maxlength="2" />
             </label>
           </div>
-          <label class="admin-field">
+          <label id="team-leader" class="admin-field admin-editor-anchor-section">
             <span>团长编排说明 <em>（可选；团长拆解/分派/整合的总体要求，系统会自动补默认编排指令）</em></span>
             <textarea v-model="teamForm.leaderPrompt" rows="4" placeholder="例：按「现状 → 分析 → 建议 → 风险」组织；各成员结果须注明出处后再整合。"></textarea>
           </label>
-          <label class="admin-field">
+          <label id="team-members" class="admin-field admin-editor-anchor-section">
             <span>成员专家 <em>（从已发布专家里选；召唤本团时由团长拆解任务并委派给他们）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
