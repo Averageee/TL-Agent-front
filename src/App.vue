@@ -49,59 +49,6 @@ const sections = computed(() => [
   { key: "automation", label: t("automation"), icon: "automation" }
 ]);
 
-const scenarios = [
-  {
-    title: "运行日报",
-    description: "生成污水厂日报",
-    titleEn: "Operating report",
-    descriptionEn: "Generate a daily plant report",
-    tone: "cyan",
-    icon: "book",
-    template: "汇总今日进出水指标、设备运行、药剂投加、污泥处置和异常事项，生成污水厂运行日报。",
-    templateEn: "Summarize today's influent and effluent indicators, equipment operation, chemical dosing, sludge disposal, and exceptions into a daily wastewater plant report."
-  },
-  {
-    title: "化验分析",
-    description: "识别水质异常",
-    titleEn: "Lab analysis",
-    descriptionEn: "Identify water-quality anomalies",
-    tone: "amber",
-    icon: "chart",
-    template: "分析本周 COD、氨氮、总氮、总磷、SS 和 pH 数据，找出异常波动并给出处置建议。",
-    templateEn: "Analyze this week's COD, ammonia nitrogen, total nitrogen, total phosphorus, SS, and pH data, identify anomalies, and recommend actions."
-  },
-  {
-    title: "设备巡检",
-    description: "整理维保计划",
-    titleEn: "Equipment inspection",
-    descriptionEn: "Prepare a maintenance plan",
-    tone: "blue",
-    icon: "file",
-    template: "整理提升泵、鼓风机、脱泥机、加药系统和在线仪表巡检记录，输出维保计划和风险清单。",
-    templateEn: "Review inspection records for lift pumps, blowers, dewatering machines, dosing systems, and online instruments, then produce a maintenance plan and risk list."
-  },
-  {
-    title: "合规自查",
-    description: "排污许可检查",
-    titleEn: "Compliance review",
-    descriptionEn: "Check discharge-permit compliance",
-    tone: "rose",
-    icon: "checklist",
-    template: "根据排污许可证、自行监测和在线监测要求，生成本月环保合规自查清单。",
-    templateEn: "Create this month's environmental compliance checklist based on discharge permits, self-monitoring, and online-monitoring requirements."
-  },
-  {
-    title: "污泥台账",
-    description: "核对处置联单",
-    titleEn: "Sludge ledger",
-    descriptionEn: "Reconcile disposal manifests",
-    tone: "green",
-    icon: "clipboard",
-    template: "核对本月污泥产量、含水率、药耗、转运联单和处置去向，生成污泥处置台账摘要。",
-    templateEn: "Reconcile this month's sludge output, moisture content, chemical use, transfer manifests, and disposal destinations, then summarize the sludge ledger."
-  }
-];
-
 function localizedField(item, field) {
   if (currentLocale.value === "en-US") return item[`${field}En`] || item[field];
   return item[field];
@@ -548,10 +495,11 @@ async function doLogout() {
   supportDialogOpen.value = false;
 }
 
-const storedSidebarWidth = Number(localStorage.getItem("hermes_sidebar_width"));
-const sidebarWidth = ref(Number.isFinite(storedSidebarWidth) && storedSidebarWidth >= 220
-  ? Math.min(300, storedSidebarWidth)
-  : 256);
+const sidebarWidthStorageKey = "hermes_workspace_sidebar_width_v3";
+const storedSidebarWidth = Number(localStorage.getItem(sidebarWidthStorageKey));
+const sidebarWidth = ref(Number.isFinite(storedSidebarWidth) && storedSidebarWidth >= 180
+  ? Math.min(360, storedSidebarWidth)
+  : 288);
 const inspectorOpen = ref(localStorage.getItem("hermes_inspector_open") !== "0");
 let resizingSidebar = false;
 
@@ -568,22 +516,22 @@ function startSidebarResize(event) {
 
 function resizeSidebar(event) {
   if (!resizingSidebar) return;
-  sidebarWidth.value = Math.min(300, Math.max(220, event.clientX));
+  sidebarWidth.value = Math.min(360, Math.max(180, event.clientX));
 }
 
 function stopSidebarResize() {
   if (!resizingSidebar) return;
   resizingSidebar = false;
   document.body.classList.remove("is-resizing-sidebar");
-  localStorage.setItem("hermes_sidebar_width", String(sidebarWidth.value));
+  localStorage.setItem(sidebarWidthStorageKey, String(sidebarWidth.value));
 }
 
 function resizeSidebarByKeyboard(event) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
   const delta = event.key === "ArrowRight" ? 10 : -10;
-  sidebarWidth.value = Math.min(300, Math.max(220, sidebarWidth.value + delta));
-  localStorage.setItem("hermes_sidebar_width", String(sidebarWidth.value));
+  sidebarWidth.value = Math.min(360, Math.max(180, sidebarWidth.value + delta));
+  localStorage.setItem(sidebarWidthStorageKey, String(sidebarWidth.value));
 }
 
 onMounted(() => {
@@ -1034,15 +982,6 @@ watch(
   },
   { deep: true }
 );
-// 清理旧版遗留的本地任务存储(已改为服务端存储,这些 key 不再使用)
-try {
-  for (let i = localStorage.length - 1; i >= 0; i--) {
-    const k = localStorage.key(i);
-    if (k && k.startsWith("hermes_tasks_")) localStorage.removeItem(k);
-  }
-} catch {
-  /* 忽略 */
-}
 // 页面打开时若已是登录态,异步加载该工号的任务 + 已安装技能
 if (currentUserId.value) validateStoredLogin();
 // 任务台追问输入框
@@ -1386,14 +1325,6 @@ function startNewTask() {
   selectedFiles.value = [];
   pendingAttachmentSessionId.value = "";
   attachmentPage.value = 1;
-  selectSection("home");
-  requestAnimationFrame(() => {
-    document.querySelector("#promptInput")?.focus();
-  });
-}
-
-function useTemplate(text) {
-  prompt.value = text;
   selectSection("home");
   requestAnimationFrame(() => {
     document.querySelector("#promptInput")?.focus();
@@ -2080,24 +2011,6 @@ function resetJobLive() {
   jobLiveStatus.value = "idle";
 }
 
-// 后端旧版(无 run_id、无 run-now SSE)时的兜底:沿用轮询。
-async function legacyPollJobOutput(job, beforeLatest) {
-  for (let i = 0; i < 90; i++) {
-    await new Promise((r) => setTimeout(r, i === 0 ? 1000 : 2000));
-    let runs = [];
-    try {
-      runs = await fetchJobOutput(currentUserId.value, job.id);
-    } catch {
-      /* 忽略,继续轮询 */
-    }
-    if (runs[0] && runs[0].timestamp !== beforeLatest) {
-      jobOutputRuns.value = runs;
-      jobLiveStatus.value = "done";
-      break;
-    }
-  }
-}
-
 async function triggerJob(job) {
   if (!currentUserId.value || jobRunningId.value) return;
   jobRunningId.value = job.id;
@@ -2117,22 +2030,11 @@ async function triggerJob(job) {
     jobLiveRunning.value = false;
     jobRunningId.value = null;
   };
-  // 兜底用:记录触发前最新记录时间戳
-  let beforeLatest = "";
-  try {
-    const before = await fetchJobOutput(currentUserId.value, job.id);
-    beforeLatest = before[0] ? before[0].timestamp : "";
-  } catch {
-    /* 忽略 */
-  }
   try {
     const res = await runJobNowSync(currentUserId.value, job.id); // {run_id, status}
     const runId = res && res.run_id;
     if (!runId) {
-      // 后端旧版:退回轮询
-      await legacyPollJobOutput(job, beforeLatest);
-      finish();
-      return;
+      throw new Error("运行接口未返回 run_id");
     }
     // 订阅既有的 /v1/runs/{run_id}/events,实时渲染过程
     jobLiveAbort.value = streamRunEvents(runId, {
@@ -2316,7 +2218,7 @@ function iconPath(name) {
   <div
     v-else
     class="app-shell"
-    :class="{ 'inspector-collapsed': !inspectorOpen }"
+    :class="{ 'inspector-collapsed': !inspectorOpen || (activeSection !== 'home' && activeSection !== 'task') }"
     :data-theme="isDark ? 'dark' : 'light'"
     :style="{ '--sidebar-width': `${sidebarWidth}px` }"
   >
@@ -2904,11 +2806,34 @@ function iconPath(name) {
             :placeholder="t('followupPlaceholder')"
             @keydown="onFollowupKeydown"
           ></textarea>
-          <button class="send-button followup-send" type="button" :aria-label="t('send')" @click="sendFollowup">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('send')" :key="path" :d="path" />
-            </svg>
-          </button>
+          <div class="followup-toolbar">
+            <div class="composer-tools">
+              <button class="model-select-trigger" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" /></svg>
+                <span>{{ selectedModel.name }}</span>
+              </button>
+              <button class="expert-pick-button" type="button" @click="selectSection('experts')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('cap')" :key="path" :d="path" /></svg>
+                <span>{{ t("selectExpert") }}</span>
+              </button>
+              <button class="skill-select-trigger" type="button" @click="selectSection('skills')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('skills')" :key="path" :d="path" /></svg>
+                <span>{{ t("selectSkill") }}</span>
+              </button>
+              <button class="knowledge-select-trigger" type="button" @click="knowledgeSelectOpen = !knowledgeSelectOpen">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('database')" :key="path" :d="path" /></svg>
+                <span>{{ t("knowledgeBase") }}</span>
+              </button>
+              <label class="icon-button file-button" :aria-label="t('selectFile')">
+                <input type="file" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp" @change="onFilesChange" />
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('paperclip')" :key="path" :d="path" /></svg>
+                <span>{{ currentLocale === "en-US" ? "Attach" : "附件" }}</span>
+              </label>
+            </div>
+            <button class="send-button followup-send" type="button" :aria-label="t('send')" @click="sendFollowup">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('send')" :key="path" :d="path" /></svg>
+            </button>
+          </div>
         </div>
       </section>
 

@@ -551,7 +551,15 @@ const ADMIN_TAB_PATHS = Object.freeze({
   users: "/admin/users",
   feedback: "/admin/feedback"
 });
-const ADMIN_PATH_TABS = Object.freeze(Object.fromEntries(Object.entries(ADMIN_TAB_PATHS).map(([tab, path]) => [path, tab])));
+const ADMIN_MODEL_PATHS = Object.freeze({
+  chat: "/admin/models/chat",
+  embedding: "/admin/models/embedding",
+  rerank: "/admin/models/rerank"
+});
+const ADMIN_PATH_TABS = Object.freeze({
+  ...Object.fromEntries(Object.entries(ADMIN_TAB_PATHS).map(([tab, path]) => [path, tab])),
+  ...Object.fromEntries(Object.values(ADMIN_MODEL_PATHS).map((path) => [path, "models"]))
+});
 
 function normalizeAdminPath(pathname = window.location.pathname) {
   const normalized = String(pathname || "/").replace(/\/+$/, "") || "/";
@@ -561,6 +569,11 @@ function normalizeAdminPath(pathname = window.location.pathname) {
 
 function adminTabFromLocation() {
   return ADMIN_PATH_TABS[normalizeAdminPath()] || "overview";
+}
+
+function modelCategoryFromLocation() {
+  const path = normalizeAdminPath();
+  return Object.entries(ADMIN_MODEL_PATHS).find(([, modelPath]) => modelPath === path)?.[0] || "chat";
 }
 
 const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
@@ -663,11 +676,14 @@ async function setDashboardRange(range) {
 
 onMounted(async () => {
   const initialTab = adminTabFromLocation();
+  if (initialTab === "models") modelCategory.value = modelCategoryFromLocation();
   activeTab.value = initialTab;
   const currentPath = String(window.location.pathname || "/").replace(/\/+$/, "") || "/";
-  if (currentPath !== ADMIN_TAB_PATHS[initialTab]) {
-    window.history.replaceState({ adminTab: initialTab }, "", ADMIN_TAB_PATHS[initialTab]);
+  const initialPath = initialTab === "models" ? ADMIN_MODEL_PATHS[modelCategory.value] : ADMIN_TAB_PATHS[initialTab];
+  if (currentPath !== initialPath) {
+    window.history.replaceState({ adminTab: initialTab }, "", initialPath);
   }
+  rememberAdminPage(initialTab);
   window.addEventListener("popstate", syncAdminTabFromHistory);
   adminCatalog.value = await fetchAdminCatalog();
   brandForm.value = { ...adminCatalog.value.brand };
@@ -2074,7 +2090,7 @@ const modelShareGradient = computed(() => {
 const activeTitle = computed(() => {
   if (activeTab.value === "overview") return "概览";
   if (activeTab.value === "brand") return "基础设置";
-  if (activeTab.value === "models") return "模型管理";
+  if (activeTab.value === "models") return modelCategoryTabs.value.find((item) => item.key === modelCategory.value)?.label || "模型管理";
   if (activeTab.value === "skills") return "技能管理";
   if (activeTab.value === "tools") return "工具管理";
   if (activeTab.value === "experts") return "专家管理";
@@ -2085,6 +2101,41 @@ const activeTitle = computed(() => {
   if (activeTab.value === "feedback") return "意见反馈";
   return "概览";
 });
+const adminOpenTabs = ref([{ key: "overview", tab: "overview", label: "概览" }]);
+const currentAdminPageKey = computed(() => activeTab.value === "models" ? `models:${modelCategory.value}` : activeTab.value);
+
+function adminPageLabel(tab) {
+  if (tab === "models") return modelCategoryTabs.value.find((item) => item.key === modelCategory.value)?.label || "模型管理";
+  return tabs.find((item) => item.key === tab)?.label || "概览";
+}
+
+function rememberAdminPage(tab) {
+  const key = tab === "models" ? `models:${modelCategory.value}` : tab;
+  const item = { key, tab, category: tab === "models" ? modelCategory.value : "", label: adminPageLabel(tab) };
+  if (!adminOpenTabs.value.some((openTab) => openTab.key === key)) adminOpenTabs.value.push(item);
+}
+
+function selectModelCategory(category) {
+  const target = ADMIN_MODEL_PATHS[category] ? category : "chat";
+  modelCategory.value = target;
+  const path = ADMIN_MODEL_PATHS[target];
+  if (normalizeAdminPath() !== path) window.history.pushState({ adminTab: "models", modelCategory: target }, "", path);
+  activateAdminTab("models");
+}
+
+function openAdminPage(item) {
+  if (item.tab === "models") selectModelCategory(item.category);
+  else switchAdminTab(item.tab);
+}
+
+function closeAdminPage(item) {
+  if (item.key === "overview") return;
+  const index = adminOpenTabs.value.findIndex((openTab) => openTab.key === item.key);
+  if (index < 0) return;
+  const wasActive = currentAdminPageKey.value === item.key;
+  adminOpenTabs.value.splice(index, 1);
+  if (wasActive) openAdminPage(adminOpenTabs.value[Math.max(0, index - 1)] || adminOpenTabs.value[0]);
+}
 
 function formatCompact(value) {
   const number = Number(value) || 0;
@@ -2274,11 +2325,12 @@ function activateAdminTab(tab) {
   if (tab === "databases") refreshDbProfiles();
   if (tab === "feedback") refreshFeedbackList();
   if (tab === "users") refreshWebUsers();
+  rememberAdminPage(tab);
 }
 
 function switchAdminTab(tab) {
   const targetTab = ADMIN_TAB_PATHS[tab] ? tab : "overview";
-  const targetPath = ADMIN_TAB_PATHS[targetTab];
+  const targetPath = targetTab === "models" ? ADMIN_MODEL_PATHS[modelCategory.value] : ADMIN_TAB_PATHS[targetTab];
   if (normalizeAdminPath() !== targetPath) {
     window.history.pushState({ adminTab: targetTab }, "", targetPath);
   }
@@ -2286,7 +2338,9 @@ function switchAdminTab(tab) {
 }
 
 function syncAdminTabFromHistory() {
-  activateAdminTab(adminTabFromLocation());
+  const tab = adminTabFromLocation();
+  if (tab === "models") modelCategory.value = modelCategoryFromLocation();
+  activateAdminTab(tab);
 }
 
 function closeEditorDialog() {
@@ -3097,33 +3151,36 @@ function iconPath(name) {
   <div v-else class="admin-shell">
     <aside class="admin-sidebar">
       <div class="admin-brand">
-        <span>水</span>
+        <span><img :src="adminCatalog.brand.logoDataUrl || workbuddyMark" alt="" /></span>
         <div>
-          <strong>水务 Agent 后台管理系统</strong>
-          <em>Institutional Data Center</em>
+          <strong>TL-Agent 管理平台</strong>
+          <em>智能体运营控制台</em>
         </div>
       </div>
 
       <nav class="admin-nav" aria-label="后台导航">
-        <button
-          v-for="tab in tabs"
-          :key="tab.key"
-          type="button"
-          :class="{ active: activeTab === tab.key }"
-          @click="switchAdminTab(tab.key)"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path v-for="path in iconPath(tab.icon)" :key="path" :d="path" />
-          </svg>
-          {{ tab.label }}
-        </button>
+        <template v-for="tab in tabs" :key="tab.key">
+          <button type="button" :class="{ active: activeTab === tab.key }" @click="switchAdminTab(tab.key)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(tab.icon)" :key="path" :d="path" /></svg>
+            {{ tab.label }}
+            <span v-if="tab.key === 'models'" class="admin-nav-caret">⌄</span>
+          </button>
+          <div v-if="tab.key === 'models' && activeTab === 'models'" class="admin-model-subnav" aria-label="模型管理子菜单">
+            <button v-for="category in modelCategoryTabs" :key="category.key" type="button" :class="{ active: modelCategory === category.key }" @click="selectModelCategory(category.key)">
+              <i aria-hidden="true"></i><span>{{ category.label }}</span><small>{{ category.count }}</small>
+            </button>
+          </div>
+        </template>
       </nav>
-
+      <div class="admin-sidebar-footer">
+        <i aria-hidden="true"></i>
+        <span><strong>服务运行正常</strong><small>管理员 {{ adminId }}</small></span>
+      </div>
     </aside>
 
     <main class="admin-main">
       <header class="admin-topbar admin-global-topbar">
-        <span class="admin-current-title">水务 Agent 后台管理系统</span>
+        <span class="admin-current-title"><em>控制台</em><b>/</b>{{ activeTitle }}</span>
         <label class="admin-topbar-search" aria-label="全局搜索">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
           <input v-model="adminGlobalSearch" type="search" :placeholder="'搜索' + activeTitle" />
@@ -3133,6 +3190,13 @@ function iconPath(name) {
           <button class="admin-logout-btn" type="button" @click="adminLogout">退出</button>
         </div>
       </header>
+      <nav class="admin-page-tabs" aria-label="已打开页面">
+        <button v-for="item in adminOpenTabs" :key="item.key" type="button" :class="{ active: currentAdminPageKey === item.key }" @click="openAdminPage(item)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(item.tab === 'overview' ? 'spark' : item.tab === 'models' ? 'bot' : (tabs.find((tab) => tab.key === item.tab)?.icon || 'file'))" :key="path" :d="path" /></svg>
+          <span>{{ item.label }}</span>
+          <i v-if="item.key !== 'overview'" role="button" aria-label="关闭页面" @click.stop="closeAdminPage(item)">×</i>
+        </button>
+      </nav>
       <p v-if="catalogError" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
 
       <section v-if="activeTab === 'overview'" class="admin-overview-page">
@@ -3291,25 +3355,6 @@ function iconPath(name) {
       </section>
 
       <section v-else-if="activeTab === 'models'" class="admin-page admin-model-management-page">
-        <div class="admin-model-flat-top">
-          <nav class="admin-model-category-switch" aria-label="模型分类">
-            <button
-              v-for="tab in modelCategoryTabs"
-              :key="tab.key"
-              type="button"
-              :class="{ active: modelCategory === tab.key }"
-              @click="modelCategory = tab.key"
-            >
-              <span>{{ tab.label }}</span>
-              <strong>{{ tab.count }}</strong>
-            </button>
-          </nav>
-          <button class="admin-primary-button" type="button" @click="openModelCreator">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
-            新增模型
-          </button>
-        </div>
-
         <section class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
@@ -3324,6 +3369,9 @@ function iconPath(name) {
             <option value="enabled">已启用</option>
             <option value="disabled">已停用</option>
           </select>
+          <button class="admin-primary-button admin-add-icon-button" type="button" aria-label="新增模型" title="新增模型" @click="openModelCreator">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+          </button>
         </section>
 
         <p v-if="modelError" class="admin-catalog-error">{{ modelError }}</p>
