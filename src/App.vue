@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   startRun,
+  stopRun,
   fetchRunStatus,
   streamRunEvents,
   uploadAttachment,
@@ -548,7 +549,9 @@ async function doLogout() {
 }
 
 const storedSidebarWidth = Number(localStorage.getItem("hermes_sidebar_width"));
-const sidebarWidth = ref(Number.isFinite(storedSidebarWidth) ? Math.min(360, Math.max(180, storedSidebarWidth)) : 198);
+const sidebarWidth = ref(Number.isFinite(storedSidebarWidth) && storedSidebarWidth >= 220
+  ? Math.min(300, storedSidebarWidth)
+  : 256);
 const inspectorOpen = ref(localStorage.getItem("hermes_inspector_open") !== "0");
 let resizingSidebar = false;
 
@@ -565,7 +568,7 @@ function startSidebarResize(event) {
 
 function resizeSidebar(event) {
   if (!resizingSidebar) return;
-  sidebarWidth.value = Math.min(360, Math.max(180, event.clientX));
+  sidebarWidth.value = Math.min(300, Math.max(220, event.clientX));
 }
 
 function stopSidebarResize() {
@@ -579,7 +582,7 @@ function resizeSidebarByKeyboard(event) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
   const delta = event.key === "ArrowRight" ? 10 : -10;
-  sidebarWidth.value = Math.min(360, Math.max(180, sidebarWidth.value + delta));
+  sidebarWidth.value = Math.min(300, Math.max(220, sidebarWidth.value + delta));
   localStorage.setItem("hermes_sidebar_width", String(sidebarWidth.value));
 }
 
@@ -701,13 +704,6 @@ const expertRanking = [
   ["达标卫士", "出水达标分析师", "达", "teal"],
   ["药剂优化师", "药剂投加优化专家", "药", "blue"],
   ["报告匠", "运行报告生成专家", "报", "amber"]
-];
-
-const integrations = [
-  ["企业微信", "班组通知、巡检群和知识库协作", true],
-  ["飞书", "运行日报、会议纪要和整改待办", false],
-  ["钉钉", "设备报修、审批流和项目群汇总", false],
-  ["在线监测平台", "出水指标、报警事件和历史曲线", false]
 ];
 
 const automationTemplates = [
@@ -837,6 +833,7 @@ function normalizeModelOption(model) {
     icon: String(model.icon || (id === "auto" ? "layers" : "square")).trim(),
     tone: String(model.tone || (id === "auto" ? "neutral" : "slate")).trim(),
     badge: String(model.badge || "").trim(),
+    credentialConfigured: model.credential_configured === true,
     enabled: model.enabled !== false,
     source: model.source || "system"
   };
@@ -1055,8 +1052,6 @@ const taskMenuFor = ref(null);
 const renamingTask = ref(null);
 const renameText = ref("");
 const showAllInstalled = ref(false);
-const mcpPanelOpen = ref(false);
-const mcpMode = ref("list");
 const expertFormOpen = ref(false);
 const automationFormOpen = ref(false);
 const automationError = ref("");
@@ -1236,6 +1231,24 @@ const liveConversation = computed(() => {
   const conv = currentTask?.conversation;
   return conv && conv.live ? conv : null;
 });
+const activeRunningTurn = computed(() => {
+  const turns = liveConversation.value?.turns || [];
+  return [...turns].reverse().find((turn) => turn.status === "running" && turn.runId) || null;
+});
+
+async function stopActiveRun() {
+  const turn = activeRunningTurn.value;
+  if (!turn || !currentUserId.value) return;
+  try {
+    await stopRun(turn.runId, currentUserId.value);
+    turn.status = "failed";
+    turn.error = "已停止";
+    const task = tasks.value.find((item) => item.title === activeTask.value);
+    if (task) task.status = "paused";
+  } catch (error) {
+    turn.error = String(error?.message || error);
+  }
+}
 
 // 把 Agent 回复的 markdown 渲染为安全的 HTML(dompurify 防 XSS)
 function renderMarkdown(text) {
@@ -1342,7 +1355,15 @@ const workspacePanelStatus = computed(() => {
   if (status === "queued") return "排队中";
   return "执行中";
 });
-const workspacePanelModel = computed(() => workspacePanelBackend.value?.model || liveConversation.value?.modelLabel || selectedModel.value.name);
+const runtimeDefaultModelName = computed(() => modelOptions.value.find((model) =>
+  model.id !== "auto" && model.enabled && model.credentialConfigured
+)?.id || "deepseek-v4-pro");
+const workspacePanelModel = computed(() => {
+  const value = workspacePanelBackend.value?.model || liveConversation.value?.modelLabel || selectedModel.value.name;
+  return ["hermes agent", "hermes-agent", "auto"].includes(String(value || "").trim().toLowerCase())
+    ? runtimeDefaultModelName.value
+    : value;
+});
 const workspacePanelAttachments = computed(() => liveConversation.value?.attachments || []);
 
 function selectSection(section) {
@@ -1771,16 +1792,6 @@ function onFilesChange(event) {
   selectedFiles.value.push(...additions);
   attachmentPage.value = attachmentPageCount.value;
   event.target.value = "";
-}
-
-function openMcpPanel(mode = "list") {
-  mcpMode.value = mode;
-  mcpPanelOpen.value = true;
-}
-
-function closeMcpPanel() {
-  mcpPanelOpen.value = false;
-  mcpMode.value = "list";
 }
 
 function removeSelectedFile(name, size) {
@@ -2755,7 +2766,7 @@ function iconPath(name) {
             <h1>{{ activeTask }}</h1>
           </div>
           <div class="header-actions">
-            <button class="ghost-button" type="button">{{ t("pause") }}</button>
+            <button v-if="activeRunningTurn" class="ghost-button" type="button" @click="stopActiveRun">{{ t("pause") }}</button>
             <button class="solid-button" type="button" :disabled="!liveConversation || conversationExporting" @click="exportActiveConversation">
               {{ conversationExporting ? "导出中…" : t("exportResult") }}
             </button>
@@ -3154,23 +3165,6 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-show="activeSection === 'plugins'" class="screen active">
-        <header class="workspace-header">
-          <div>
-            <span class="eyebrow">Connectors</span>
-            <h1>{{ t("plugins") }}</h1>
-          </div>
-          <button class="solid-button" type="button">{{ t("addPlugin") }}</button>
-        </header>
-        <div class="integration-grid">
-          <article v-for="[name, description, connected] in integrations" :key="name" class="integration-card">
-            <strong>{{ name }}</strong>
-            <p>{{ description }}</p>
-            <span :class="{ connected }">{{ connected ? t("connected") : t("disconnected") }}</span>
-          </article>
-        </div>
-      </section>
-
       <section v-show="activeSection === 'automation'" class="screen automation-screen active">
         <header class="automation-header">
           <div>
@@ -3296,85 +3290,6 @@ function iconPath(name) {
         <p v-else class="inspector-empty">后端记录附件 {{ workspacePanelBackend?.attachment_count || 0 }} 个</p>
       </section>
     </aside>
-
-    <Teleport to="body">
-      <div v-if="mcpPanelOpen" class="mcp-overlay" @click.self="closeMcpPanel">
-        <section class="mcp-modal" role="dialog" aria-modal="true" aria-labelledby="mcpTitle">
-          <header class="mcp-modal-header">
-            <span class="mcp-header-icon">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('server')" :key="path" :d="path" />
-              </svg>
-            </span>
-            <div>
-              <h2 id="mcpTitle">{{ t("mcpManagement") }}</h2>
-              <p>{{ t("mcpDescription") }}</p>
-            </div>
-            <button v-if="mcpMode === 'list'" class="mcp-config-button" type="button" @click="openMcpPanel('editor')">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('gear')" :key="path" :d="path" />
-              </svg>
-              {{ t("configureMcp") }}
-            </button>
-            <button class="mcp-close-button" type="button" :aria-label="t('close')" @click="closeMcpPanel">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('close')" :key="path" :d="path" />
-              </svg>
-            </button>
-          </header>
-
-          <div v-if="mcpMode === 'list'" class="mcp-list-view">
-            <div class="mcp-search-row">
-              <label class="mcp-search">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('search')" :key="path" :d="path" />
-                </svg>
-                <input type="search" :placeholder="t('searchServers')" />
-              </label>
-              <button class="mcp-hub-button" type="button">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('external')" :key="path" :d="path" />
-                </svg>
-                MCP Hub
-              </button>
-            </div>
-
-            <div class="mcp-empty-state">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('server')" :key="path" :d="path" />
-              </svg>
-              <h3>{{ t("noMcpServers") }}</h3>
-              <p>{{ t("noMcpServersHint") }}</p>
-              <button type="button" @click="openMcpPanel('editor')">{{ t("configure") }}</button>
-            </div>
-          </div>
-
-          <div v-else class="mcp-editor-view">
-            <div class="mcp-editor-toolbar">
-              <button class="mcp-back-button" type="button" @click="openMcpPanel('list')">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('arrowLeft')" :key="path" :d="path" />
-                </svg>
-                {{ t("backToMcp") }}
-              </button>
-              <div>
-                <button class="mcp-cancel-button" type="button" @click="openMcpPanel('list')">{{ t("cancel") }}</button>
-                <button class="mcp-save-button" type="button">{{ t("save") }}</button>
-              </div>
-            </div>
-
-            <div class="mcp-config-path">{{ t("configFilePath") }}C:\Users\15475\.workbuddy\mcp.json</div>
-            <div class="mcp-code-editor" :aria-label="t('mcpPreview')">
-              <ol>
-                <li><span>{</span></li>
-                <li><span>  "mcpServers": {}</span></li>
-                <li><span>}</span></li>
-              </ol>
-            </div>
-          </div>
-        </section>
-      </div>
-    </Teleport>
 
     <Teleport to="body">
       <div v-if="automationFormOpen" class="automation-form-overlay" @click.self="closeAutomationForm">

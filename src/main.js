@@ -3,6 +3,7 @@ import AdminApp from "./AdminApp.vue";
 import App from "./App.vue";
 import "./admin.css";
 import "./styles.css";
+import "./workspace-theme.css";
 
 const isAdminPort = window.location.port === "5174" || window.location.pathname.startsWith("/admin");
 
