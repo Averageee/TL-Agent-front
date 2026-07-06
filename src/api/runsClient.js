@@ -46,6 +46,16 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   return data.run_id;
 }
 
+/** 读取后端保存的真实 run 状态，供工作面板与 SSE 断线恢复使用。 */
+export async function fetchRunStatus(runId, sessionKey) {
+  const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}`, {
+    headers: sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {},
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `读取运行状态失败 ${res.status}`);
+  return json;
+}
+
 function attachmentHeaders(sessionKey, extra = {}) {
   return { ...extra, ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) };
 }
@@ -285,6 +295,20 @@ export async function fetchUserFeedback(adminId) {
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `加载反馈失败 ${res.status}`);
   return Array.isArray(json.data) ? json.data : [];
+}
+
+export async function updateUserFeedbackStatus(adminId, feedbackId, status) {
+  const res = await fetch(`/api/feedback/${encodeURIComponent(feedbackId)}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    body: JSON.stringify({ status })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `更新反馈状态失败 ${res.status}`);
+  return json.data;
 }
 
 // ── 网页建"文本 SOP 技能"(仅管理员;含正文,供编辑/删除) ──────────────
@@ -549,6 +573,38 @@ export async function createPublishLog(adminId, payload) {
 }
 
 // ── 模型管理:后台配置,前台只读选择 ─────────────────────────────
+
+// 概览分析接口尚未实现时返回 null，页面使用明确标记的模拟数据。
+async function fetchDashboardMetric(path) {
+  try {
+    const res = await fetch(path, { headers: { Accept: "application/json" } });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json && json.data ? json.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Agent 调用趋势(GET /api/dashboard/agent-trend?range=24h|7d|30d)。 */
+export function fetchAgentCallTrend(range = "7d") {
+  return fetchDashboardMetric(`/api/dashboard/agent-trend?range=${encodeURIComponent(range)}`);
+}
+
+/** 模型实际调用占比(GET /api/dashboard/model-usage-share)。 */
+export function fetchModelUsageShare() {
+  return fetchDashboardMetric("/api/dashboard/model-usage-share");
+}
+
+/** 知识库命中率(GET /api/dashboard/kb-hit-rates)。 */
+export function fetchKnowledgeHitRates() {
+  return fetchDashboardMetric("/api/dashboard/kb-hit-rates");
+}
+
+/** 概览顶部统计的统一服务端口径。 */
+export function fetchDashboardSummary() {
+  return fetchDashboardMetric("/api/dashboard/summary");
+}
 
 /** 读取可选模型清单(GET /api/models)。模型目录不包含密钥。 */
 export async function fetchModels(adminId = "") {

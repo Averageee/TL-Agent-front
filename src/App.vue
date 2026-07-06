@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   startRun,
+  fetchRunStatus,
   streamRunEvents,
   uploadAttachment,
   fetchWebConversations,
@@ -600,6 +601,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointerup", stopSidebarResize);
   window.removeEventListener("mousemove", resizeSidebar);
   window.removeEventListener("mouseup", stopSidebarResize);
+  runStatusPollers.forEach((timer) => clearTimeout(timer));
+  runStatusPollers.clear();
   document.body.classList.remove("is-resizing-sidebar");
 });
 
@@ -1302,8 +1305,11 @@ const workspacePanelTurn = computed(() => {
   const turns = liveConversation.value?.turns || [];
   return turns.length ? turns[turns.length - 1] : null;
 });
+const workspacePanelBackend = computed(() => workspacePanelTurn.value?.backendStatus || null);
 const workspacePanelSteps = computed(() => {
   if (activeSection.value !== "task") return [];
+  const activity = workspacePanelBackend.value?.activity || [];
+  if (activity.length) return activity.map((item) => item.label).filter(Boolean).slice(-4);
   const process = workspacePanelTurn.value?.process || activeConversation.value?.process || [];
   return process
     .filter((item) => item && item.kind !== "cmd")
@@ -1313,19 +1319,31 @@ const workspacePanelSteps = computed(() => {
 });
 const workspacePanelTools = computed(() => {
   if (activeSection.value !== "task") return [];
+  const calls = workspacePanelBackend.value?.tool_calls || [];
+  if (calls.length) return calls.slice(-4).map((item) => ({
+    text: `${item.tool} · ${item.status === "running" ? "执行中" : item.status === "failed" ? "失败" : "已完成"}${item.duration != null ? ` · ${item.duration}s` : ""}`
+  }));
   const process = workspacePanelTurn.value?.process || activeConversation.value?.process || [];
   return process.filter((item) => item && (item.kind === "cmd" || item.kind === "step")).slice(-3);
 });
 const workspacePanelKnowledge = computed(() => {
+  if (workspacePanelBackend.value?.knowledge_bases?.length) return workspacePanelBackend.value.knowledge_bases;
   if (liveConversation.value?.knowledgeBases?.length) return liveConversation.value.knowledgeBases;
   return selectedKnowledgeBase.value ? [selectedKnowledgeBase.value.name] : [];
 });
 const workspacePanelStatus = computed(() => {
   const turn = workspacePanelTurn.value;
   if (!turn) return t("newTask");
-  if (turn.status === "failed") return t("executionFailed", { error: turn.error || t("unknownError") });
-  return turn.answer ? "已完成" : "执行中";
+  const status = workspacePanelBackend.value?.status || turn.status;
+  if (status === "failed") return t("executionFailed", { error: workspacePanelBackend.value?.error || turn.error || t("unknownError") });
+  if (status === "completed" || status === "done") return "已完成";
+  if (status === "cancelled") return "已中断";
+  if (status === "waiting_for_approval") return "等待审批";
+  if (status === "queued") return "排队中";
+  return "执行中";
 });
+const workspacePanelModel = computed(() => workspacePanelBackend.value?.model || liveConversation.value?.modelLabel || selectedModel.value.name);
+const workspacePanelAttachments = computed(() => liveConversation.value?.attachments || []);
 
 function selectSection(section) {
   taskFilterOpen.value = false;
@@ -1539,6 +1557,41 @@ function onFollowupKeydown(event) {
   }
 }
 
+const runStatusPollers = new Set();
+
+function pollRunStatus(turn, runId) {
+  let timer = null;
+  const poll = async () => {
+    if (timer !== null) runStatusPollers.delete(timer);
+    try {
+      const status = await fetchRunStatus(runId, currentUserId.value);
+      // 只保留工作面板所需的最小状态，避免把完整 output 再写入对话缓存。
+      turn.backendStatus = {
+        status: status.status,
+        error: status.error || "",
+        model: status.model || "",
+        active_tool: status.active_tool || null,
+        activity: Array.isArray(status.activity) ? status.activity : [],
+        tool_calls: Array.isArray(status.tool_calls) ? status.tool_calls : [],
+        knowledge_bases: Array.isArray(status.knowledge_bases) ? status.knowledge_bases : [],
+        toolsets: Array.isArray(status.toolsets) ? status.toolsets : [],
+        skills: Array.isArray(status.skills) ? status.skills : [],
+        team_members: Array.isArray(status.team_members) ? status.team_members : [],
+        attachment_count: Number(status.attachment_count) || 0,
+      };
+      if (["completed", "failed", "cancelled"].includes(turn.backendStatus.status)) {
+        runStatusPollers.delete(timer);
+        return;
+      }
+    } catch {
+      // SSE remains the primary delivery path; transient polling failures retry.
+    }
+    timer = window.setTimeout(poll, 1000);
+    runStatusPollers.add(timer);
+  };
+  poll();
+}
+
 // 发起一轮:新增一个 turn,调用后端,把流式事件灌进这个 turn
 function runTurn(conversation, task, userMessage) {
   const turn = reactive({
@@ -1548,7 +1601,8 @@ function runTurn(conversation, task, userMessage) {
     status: "running", // running | done | failed
     error: "",
     expanded: false,
-    runId: ""
+    runId: "",
+    backendStatus: null
   });
   conversation.turns.push(turn);
   task.status = "processing";
@@ -1569,6 +1623,7 @@ function runTurn(conversation, task, userMessage) {
         attachmentIds: conversation.attachmentIds
       });
       turn.runId = runId;
+      pollRunStatus(turn, runId);
       streamRunEvents(runId, {
         sessionKey: currentUserId.value,
         onEvent: (evt) => applyTurnEvent(conversation, task, turn, evt, userMessage),
@@ -3226,19 +3281,19 @@ function iconPath(name) {
         <h2>模型执行状态</h2>
         <div class="inspector-model-status">
           <span class="inspector-model-icon"><svg viewBox="0 0 24 24"><path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" /></svg></span>
-          <span><strong>{{ selectedModel.name }}</strong><small>{{ workspacePanelStatus }}</small></span>
+          <span><strong>{{ workspacePanelModel }}</strong><small>{{ workspacePanelStatus }}</small></span>
           <i :class="{ running: workspacePanelStatus === '执行中' }"></i>
         </div>
       </section>
 
       <section class="inspector-card inspector-files">
         <h2>任务资源</h2>
-        <div v-if="selectedFiles.length" class="inspector-file-list">
-          <span v-for="file in selectedFiles.slice(0, 3)" :key="`${file.name}-${file.size}`">
+        <div v-if="workspacePanelAttachments.length" class="inspector-file-list">
+          <span v-for="file in workspacePanelAttachments.slice(0, 3)" :key="file.id || `${file.name}-${file.size}`">
             <svg viewBox="0 0 24 24"><path v-for="path in iconPath('file')" :key="path" :d="path" /></svg>{{ file.name }}
           </span>
         </div>
-        <p v-else class="inspector-empty">暂无附件</p>
+        <p v-else class="inspector-empty">后端记录附件 {{ workspacePanelBackend?.attachment_count || 0 }} 个</p>
       </section>
     </aside>
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   defaultBrandSettings,
   expertCategoryOptions,
@@ -32,13 +32,17 @@ import {
   deleteModel,
   deleteSkill,
   deleteWebUser,
+  fetchAgentCallTrend,
+  fetchDashboardSummary,
   fetchDbProfiles,
   fetchDbProfileSchema,
   fetchKbDocuments,
   fetchKbStats,
+  fetchKnowledgeHitRates,
   fetchManagedSkills,
   fetchMcpServers,
   fetchModels,
+  fetchModelUsageShare,
   fetchPlugins,
   fetchPublishLogs,
   fetchSkillVersions,
@@ -53,6 +57,7 @@ import {
   updateDbProfile,
   updateModel,
   updateSkill,
+  updateUserFeedbackStatus,
   updateWebUser,
   uploadKbDocument
 } from "./api/runsClient";
@@ -533,6 +538,31 @@ const tabs = [
   { key: "feedback", label: "意见反馈", icon: "message" }
 ];
 
+const ADMIN_TAB_PATHS = Object.freeze({
+  overview: "/admin/overview",
+  brand: "/admin/settings",
+  models: "/admin/models",
+  databases: "/admin/databases",
+  skills: "/admin/skills",
+  tools: "/admin/tools",
+  experts: "/admin/experts",
+  teams: "/admin/teams",
+  knowledge: "/admin/knowledge",
+  users: "/admin/users",
+  feedback: "/admin/feedback"
+});
+const ADMIN_PATH_TABS = Object.freeze(Object.fromEntries(Object.entries(ADMIN_TAB_PATHS).map(([tab, path]) => [path, tab])));
+
+function normalizeAdminPath(pathname = window.location.pathname) {
+  const normalized = String(pathname || "/").replace(/\/+$/, "") || "/";
+  if (normalized === "/" || normalized === "/admin") return "/admin/overview";
+  return normalized;
+}
+
+function adminTabFromLocation() {
+  return ADMIN_PATH_TABS[normalizeAdminPath()] || "overview";
+}
+
 const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
 const adminId = ref(localStorage.getItem("hermes_admin_uid") || ""); // 管理员工号(写入鉴权)
 const catalogError = ref(""); // 保存到后端的错误提示
@@ -552,6 +582,8 @@ const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示
 const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
 const modelSearch = ref("");
 const modelCategory = ref("chat");
+const modelVendorFilter = ref("all");
+const modelStatusFilter = ref("all");
 const modelFormOpen = ref(false);
 const modelEditingId = ref("");
 const modelSaving = ref(false);
@@ -572,6 +604,8 @@ const userForm = ref(createEmptyWebUser());
 // 数据库管理:中心注册表(技能按 ID 引用)。密码只随请求进后端凭据池,响应恒脱敏。
 const availableDbProfiles = ref([]); // 后台配置的数据库连接(给技能选择器 + 数据库管理列表)
 const dbSearch = ref("");
+const dbTypeFilter = ref("all");
+const dbStatusFilter = ref("all");
 const dbEditingId = ref("");
 const dbSaving = ref(false);
 const dbError = ref("");
@@ -587,6 +621,8 @@ const skillDbErrors = ref({});
 
 // 新增工具(MCP / 自写插件)的内联 UI 状态
 const toolAddMode = ref(""); // "" | "choice" | "mcp" | "plugin"
+const toolTypeFilter = ref("all");
+const toolStatusFilter = ref("all");
 const mcpForm = ref({ name: "", url: "", auth: "" });
 const mcpAddError = ref("");
 const mcpAdding = ref(false);
@@ -596,11 +632,43 @@ const pluginReloading = ref(false);
 // 知识库文档(阶段3a):真实入库的文档,按库现拉;文档数走后端 /api/kb/stats。
 const kbStats = ref({}); // {kbName: 文档数},卡片/明细展示真实数量
 const knowledgeDocs = ref([]); // 当前查看库的真实文档列表
+const knowledgeStatusFilter = ref("all");
 const knowledgeDocsLoading = ref(false);
 const knowledgeDocBusy = ref(false); // 上传/删除进行中
 const knowledgeDocError = ref("");
 
+const dashboardRange = ref("7d");
+const dashboardSummary = ref(null);
+const dashboardTrend = ref([]);
+const dashboardModelShare = ref([]);
+const dashboardKnowledgeRates = ref([]);
+
+async function refreshDashboardAnalytics() {
+  const [summary, trend, models, knowledge] = await Promise.all([
+    fetchDashboardSummary(),
+    fetchAgentCallTrend(dashboardRange.value),
+    fetchModelUsageShare(),
+    fetchKnowledgeHitRates()
+  ]);
+  dashboardSummary.value = summary && typeof summary === "object" ? summary : null;
+  dashboardTrend.value = Array.isArray(trend?.points) ? trend.points : [];
+  dashboardModelShare.value = Array.isArray(models?.items) ? models.items : [];
+  dashboardKnowledgeRates.value = Array.isArray(knowledge?.items) ? knowledge.items : [];
+}
+
+async function setDashboardRange(range) {
+  dashboardRange.value = range;
+  await refreshDashboardAnalytics();
+}
+
 onMounted(async () => {
+  const initialTab = adminTabFromLocation();
+  activeTab.value = initialTab;
+  const currentPath = String(window.location.pathname || "/").replace(/\/+$/, "") || "/";
+  if (currentPath !== ADMIN_TAB_PATHS[initialTab]) {
+    window.history.replaceState({ adminTab: initialTab }, "", ADMIN_TAB_PATHS[initialTab]);
+  }
+  window.addEventListener("popstate", syncAdminTabFromHistory);
   adminCatalog.value = await fetchAdminCatalog();
   brandForm.value = { ...adminCatalog.value.brand };
   catalogLoading.value = false;
@@ -612,9 +680,12 @@ onMounted(async () => {
   availablePlugins.value = await fetchPlugins();
   publishLogs.value = await fetchPublishLogs();
   kbStats.value = await fetchKbStats();
+  await refreshDashboardAnalytics();
   if (adminId.value) await refreshFeedbackList();
   if (adminId.value) await refreshWebUsers();
 });
+
+onBeforeUnmount(() => window.removeEventListener("popstate", syncAdminTabFromHistory));
 
 function createEmptyWebUser() {
   return { employee_id: "", name: "", department: "", role: "普通用户", enabled: true };
@@ -635,10 +706,12 @@ async function refreshWebUsers() {
 
 const filteredWebUsers = computed(() => {
   const keyword = userSearch.value.trim().toLowerCase();
-  if (!keyword) return webUsers.value;
-  return webUsers.value.filter((user) =>
-    `${user.employee_id} ${user.name} ${user.department} ${user.role}`.toLowerCase().includes(keyword)
-  );
+  return webUsers.value.filter((user) => {
+    if (userStatusFilter.value === "active" && user.enabled === false) return false;
+    if (userStatusFilter.value === "disabled" && user.enabled !== false) return false;
+    if (!keyword) return true;
+    return `${user.employee_id} ${user.name} ${user.department} ${user.role}`.toLowerCase().includes(keyword);
+  });
 });
 
 function openUserCreator() {
@@ -884,7 +957,13 @@ function createEmptyDbProfile() {
 
 const filteredDbProfiles = computed(() => {
   const q = String(dbSearch.value || "").trim().toLowerCase();
-  const list = availableDbProfiles.value;
+  const list = availableDbProfiles.value.filter((profile) => {
+    if (dbTypeFilter.value !== "all" && profile.type !== dbTypeFilter.value) return false;
+    const tone = dbProfileStatus(profile).tone;
+    if (dbStatusFilter.value === "configured" && tone !== "success") return false;
+    if (dbStatusFilter.value === "warning" && tone === "success") return false;
+    return true;
+  });
   if (!q) return list;
   return list.filter((p) =>
     [p.id, p.label, p.type, p.host, p.default_database, p.database_path, p.service_name, p.sid, p.username].some((v) => String(v || "").toLowerCase().includes(q))
@@ -898,6 +977,12 @@ function onDbTypeChange() {
 
 const DB_TYPE_LABELS = { mysql: "MySQL", postgres: "PostgreSQL", sqlite: "SQLite", oracle: "Oracle", timescaledb: "TimescaleDB" };
 function dbTypeLabel(type) { return DB_TYPE_LABELS[type] || type; }
+function dbProfileStatus(profile) {
+  if (profile.type === "sqlite") {
+    return profile.password_configured ? { label: "Encrypted", tone: "success" } : { label: "Read Only", tone: "info" };
+  }
+  return profile.password_configured ? { label: "Connected", tone: "success" } : { label: "Need Secret", tone: "warning" };
+}
 function dbProfileLocation(profile) {
   if (profile.type === "sqlite") return profile.database_path || "-";
   const suffix = profile.service_name || profile.sid || profile.default_database || profile.database || "";
@@ -1141,6 +1226,12 @@ function closeToolAdd() {
   toolAddMode.value = "";
 }
 
+function scrollEditorSection(sectionId) {
+  requestAnimationFrame(() => {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
 async function submitMcp() {
   mcpAddError.value = "";
   const name = mcpForm.value.name.trim();
@@ -1211,8 +1302,19 @@ function toggleExpertSkill(name) {
 // ── 专家团(一等实体,独立 tab):团长 + 成员专家 ───────────────────
 const teamSearch = ref("");
 const selectedTeamName = ref("");
+const activeTeamName = ref("");
 const teamForm = ref(createEmptyTeam());
 const teams = computed(() => adminCatalog.value.teams || []);
+function teamMemberProfile(name) {
+  return experts.value.find((expert) => sameName(expert.name, name)) || {
+    name,
+    role: "成员专家",
+    initials: makeInitials(name),
+    color: "blue",
+    enabled: true,
+    model: "Auto"
+  };
+}
 const filteredTeams = computed(() => {
   const kw = teamSearch.value.trim().toLowerCase();
   if (!kw) return teams.value;
@@ -1319,8 +1421,14 @@ function setAdminId(value) {
   else localStorage.removeItem("hermes_admin_uid");
   refreshSkillLists(); // 登录/登出后刷新可编辑技能(/api/skills 需管理员)
   refreshModelList();
-  if (adminId.value) refreshFeedbackList();
-  else feedbackItems.value = [];
+  refreshDbProfiles();
+  if (adminId.value) {
+    refreshFeedbackList();
+    refreshWebUsers();
+  } else {
+    feedbackItems.value = [];
+    webUsers.value = [];
+  }
 }
 
 const adminLoginInput = ref("");
@@ -1344,8 +1452,9 @@ function adminLogout() {
   catalogError.value = "";
 }
 
-const activeTab = ref("overview");
+const activeTab = ref(adminTabFromLocation());
 const skillSearch = ref("");
+const skillStatusFilter = ref("all");
 const toolSearch = ref("");
 const activeToolModule = ref("system");
 const expertSearch = ref("");
@@ -1370,6 +1479,7 @@ const feedbackError = ref("");
 const feedbackSearch = ref("");
 const feedbackCategory = ref("all");
 const selectedFeedbackId = ref("");
+const userStatusFilter = ref("all");
 
 const feedbackCategoryLabels = {
   issue: "问题反馈",
@@ -1397,7 +1507,6 @@ const filteredFeedbackItems = computed(() => {
 
 const selectedFeedback = computed(() =>
   filteredFeedbackItems.value.find((item) => item.id === selectedFeedbackId.value)
-    || filteredFeedbackItems.value[0]
     || null
 );
 
@@ -1407,9 +1516,7 @@ async function refreshFeedbackList() {
   feedbackError.value = "";
   try {
     feedbackItems.value = await fetchUserFeedback(adminId.value);
-    if (!feedbackItems.value.some((item) => item.id === selectedFeedbackId.value)) {
-      selectedFeedbackId.value = feedbackItems.value[0]?.id || "";
-    }
+    if (!feedbackItems.value.some((item) => item.id === selectedFeedbackId.value)) selectedFeedbackId.value = "";
   } catch (error) {
     feedbackItems.value = [];
     selectedFeedbackId.value = "";
@@ -1658,14 +1765,22 @@ const filteredSkills = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
   return availableSkills.value.filter((skill) => {
     const inCat = adminSkillCategory.value === "全部" || adminSkillDisplayCat(skill) === adminSkillCategory.value;
+    const managed = isWebManagedSkill(skill.name);
+    const inStatus =
+      skillStatusFilter.value === "all" ||
+      (skillStatusFilter.value === "managed" && managed) ||
+      (skillStatusFilter.value === "system" && !managed);
     const inKw =
       !keyword ||
       `${skill.name} ${skill.description || ""} ${adminSkillDescription(skill)} ${skill.category || ""}`
         .toLowerCase()
         .includes(keyword);
-    return inCat && inKw;
+    return inCat && inStatus && inKw;
   });
 });
+const activeTeam = computed(() =>
+  teams.value.find((team) => sameName(team.name, activeTeamName.value)) || filteredTeams.value[0] || teams.value[0] || null
+);
 
 const adminExpertCategory = ref("全部");
 const adminExpertCategoryTabs = computed(() => ["全部", ...expertCategoryOptions]);
@@ -1686,13 +1801,33 @@ const filteredExperts = computed(() => {
 
 const filteredKnowledgeBases = computed(() => {
   const keyword = knowledgeSearch.value.trim().toLowerCase();
-  if (!keyword) return knowledgeBases.value;
-  return knowledgeBases.value.filter((knowledgeBase) =>
-    `${knowledgeBase.name} ${knowledgeBase.description} ${knowledgeBase.category} ${knowledgeBase.owner} ${knowledgeBase.scope}`
+  return knowledgeBases.value.filter((knowledgeBase) => {
+    const status = knowledgeVectorStatus(knowledgeBase).key;
+    if (knowledgeStatusFilter.value !== "all" && status !== knowledgeStatusFilter.value) return false;
+    if (!keyword) return true;
+    return `${knowledgeBase.name} ${knowledgeBase.description} ${knowledgeBase.category} ${knowledgeBase.owner} ${knowledgeBase.scope}`
       .toLowerCase()
-      .includes(keyword)
-  );
+      .includes(keyword);
+  });
 });
+
+function knowledgeVectorStatus(knowledgeBase) {
+  const docs = knowledgeDocCount(knowledgeBase.name);
+  if (docs > 0) return { key: "ready", label: "已就绪", tone: "success", progress: 100 };
+  if (knowledgeBase.source === "server") return { key: "indexing", label: "索引中", tone: "info", progress: 45 };
+  return { key: "empty", label: "暂无文档", tone: "muted", progress: 0 };
+}
+
+async function setFeedbackStatus(item, status) {
+  feedbackError.value = "";
+  try {
+    const updated = await updateUserFeedbackStatus(adminId.value, item.id, status);
+    feedbackItems.value = feedbackItems.value.map((current) => current.id === item.id ? updated : current);
+    await refreshDashboardAnalytics();
+  } catch (error) {
+    feedbackError.value = String((error && error.message) || error);
+  }
+}
 
 const toolModuleTabs = [
   { key: "system", label: "系统工具" },
@@ -1771,26 +1906,130 @@ const filteredPlugins = computed(() => {
   );
 });
 
+const adminToolRows = computed(() => [
+  ...(availableToolsets.value || []).map((toolset) => ({
+    key: `system-${toolset.name}`,
+    name: adminToolsetName(toolset),
+    sub: toolset.name,
+    type: "System",
+    method: "Built-in",
+    endpoint: adminToolsetDescription(toolset),
+    status: toolset.enabled ? "Active" : "Disabled",
+    tone: toolset.enabled ? "success" : "muted",
+    raw: toolset,
+    source: "system"
+  })),
+  ...(availableMcpServers.value || []).map((mcp) => ({
+    key: `mcp-${mcp.name}`,
+    name: mcp.name,
+    sub: `${mcp.toolCount || 0} tools`,
+    type: "MCP",
+    method: mcp.transport === "stdio" ? "STDIO" : "URL",
+    endpoint: mcp.transport === "stdio" ? "服务器本地进程（stdio）" : (mcp.url || "未配置 URL"),
+    status: mcp.enabled === false ? "Disabled" : "Active",
+    tone: mcp.enabled === false ? "muted" : "success",
+    raw: mcp,
+    source: "mcp"
+  })),
+  ...(availablePlugins.value || []).map((plugin) => ({
+    key: `plugin-${plugin.key || plugin.name}`,
+    name: localizedPluginName(plugin),
+    sub: plugin.version ? `v${plugin.version}` : (plugin.kind || "plugin"),
+    type: "Plugin",
+    method: "Runtime",
+    endpoint: localizedPluginDescription(plugin),
+    status: plugin.enabled ? "Active" : "Standby",
+    tone: plugin.enabled ? "success" : "info",
+    raw: plugin,
+    source: "plugin"
+  }))
+]);
+
+const filteredToolRows = computed(() => {
+  const keyword = toolSearch.value.trim().toLowerCase();
+  return adminToolRows.value.filter((row) => {
+    if (toolTypeFilter.value !== "all" && row.source !== toolTypeFilter.value) return false;
+    if (toolStatusFilter.value !== "all") {
+      const active = row.status === "Active";
+      if (toolStatusFilter.value === "active" && !active) return false;
+      if (toolStatusFilter.value === "inactive" && active) return false;
+    }
+    if (!keyword) return true;
+    return `${row.name} ${row.sub} ${row.type} ${row.method} ${row.endpoint} ${row.status}`.toLowerCase().includes(keyword);
+  });
+});
+const toolTypeTabs = computed(() => [
+  { key: "all", label: "全部工具", count: adminToolRows.value.length },
+  { key: "system", label: "系统工具", count: adminToolRows.value.filter((item) => item.source === "system").length },
+  { key: "mcp", label: "MCP 服务", count: adminToolRows.value.filter((item) => item.source === "mcp").length },
+  { key: "plugin", label: "插件", count: adminToolRows.value.filter((item) => item.source === "plugin").length }
+]);
+
 const filteredModels = computed(() => {
   const keyword = modelSearch.value.trim().toLowerCase();
-  const items = (availableModels.value || []).filter((model) => (model.type || "chat") === modelCategory.value);
+  const items = (availableModels.value || []).filter((model) => {
+    if ((model.type || "chat") !== modelCategory.value) return false;
+    if (modelVendorFilter.value !== "all" && String(model.provider || "unknown").toLowerCase() !== modelVendorFilter.value) return false;
+    if (modelStatusFilter.value === "enabled" && model.enabled === false) return false;
+    if (modelStatusFilter.value === "disabled" && model.enabled !== false) return false;
+    return true;
+  });
   if (!keyword) return items;
   return items.filter((model) => `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.badge || ""}`
     .toLowerCase().includes(keyword));
 });
+
+const modelVendorOptions = computed(() => {
+  const vendors = new Set((availableModels.value || []).map((model) => String(model.provider || "Unknown").trim()).filter(Boolean));
+  return Array.from(vendors).sort();
+});
+
+function modelTypeLabel(type) {
+  if (type === "embedding") return "Embedding";
+  if (type === "rerank") return "Rerank";
+  return "LLM";
+}
+
+function modelEndpoint(model) {
+  if (model.id === "auto") return "Gateway default";
+  return model.base_url || "Not configured";
+}
 
 const modelCategoryTabs = computed(() => [
   { key: "chat", label: "对话模型", count: availableModels.value.filter((model) => (model.type || "chat") === "chat").length },
   { key: "embedding", label: "Embedding 模型", count: availableModels.value.filter((model) => model.type === "embedding").length },
   { key: "rerank", label: "Rerank 模型", count: availableModels.value.filter((model) => model.type === "rerank").length }
 ]);
+const currentModelCategoryCount = computed(() => modelCategoryTabs.value.find((tab) => tab.key === modelCategory.value)?.count || 0);
 
-const publishedSkillCount = computed(() => availableSkills.value.length); // 真实技能数(与技能页一致)
-const publishedExpertCount = computed(() => experts.value.filter((expert) => expert.enabled !== false).length);
 const publishedKnowledgeCount = computed(() => knowledgeBases.value.filter((knowledgeBase) => knowledgeBase.enabled !== false).length);
-const enabledToolsetCount = computed(() => availableToolsets.value.filter((toolset) => toolset.enabled).length);
-const enabledPluginCount = computed(() => availablePlugins.value.filter((plugin) => plugin.enabled).length);
 const knowledgeDocumentTotal = computed(() => Object.values(kbStats.value || {}).reduce((sum, count) => sum + (Number(count) || 0), 0));
+const knowledgeReadyCount = computed(() => knowledgeBases.value.filter((kb) => knowledgeVectorStatus(kb).key === "ready").length);
+const knowledgeIndexingCount = computed(() => knowledgeBases.value.filter((kb) => knowledgeVectorStatus(kb).key === "indexing").length);
+const knowledgeVectorSuccessRate = computed(() => knowledgeBases.value.length
+  ? Math.round((knowledgeReadyCount.value / knowledgeBases.value.length) * 100)
+  : 0);
+const dashboardKpis = computed(() => [
+  { label: "已配置 Agent", value: dashboardSummary.value?.agents?.configured ?? "—", delta: `专家 ${dashboardSummary.value?.agents?.experts ?? 0} · 专家团 ${dashboardSummary.value?.agents?.teams ?? 0}`, icon: "bot", tone: "blue" },
+  { label: "可用技能数", value: dashboardSummary.value?.skills?.available ?? "—", delta: "服务端实际可加载", icon: "spark", tone: "teal" },
+  { label: "已登记数据库", value: dashboardSummary.value?.databases?.registered ?? "—", delta: "仅表示已配置，不等于在线", icon: "database", tone: "blue" },
+  { label: "知识库文档数", value: dashboardSummary.value ? formatCompact(dashboardSummary.value.knowledge?.documents || 0) : "—", delta: `来自 ${dashboardSummary.value?.knowledge?.bases ?? 0} 个知识库`, icon: "file", tone: "cyan" },
+  { label: "可用工具数", value: dashboardSummary.value?.tools?.available ?? "—", delta: `${dashboardSummary.value?.tools?.toolsets ?? 0} 个已启用工具集`, icon: "clock", tone: "teal" },
+  { label: "待处理反馈", value: dashboardSummary.value?.feedback?.pending ?? "—", delta: `新反馈 ${dashboardSummary.value?.feedback?.new ?? 0} · 处理中 ${dashboardSummary.value?.feedback?.processing ?? 0}`, icon: "message", tone: "danger" }
+]);
+const trendMax = computed(() => Math.max(...dashboardTrend.value.map((point) => Number(point.value ?? point) || 0), 1));
+const modelShareTotal = computed(() => dashboardModelShare.value.reduce((sum, item) => sum + (Number(item.value) || 0), 0));
+const modelShareGradient = computed(() => {
+  if (!dashboardModelShare.value.length) return "#e6edf5";
+  let cursor = 0;
+  const palette = ["#0b4f82", "#087c72", "#326b9a", "#0b4650"];
+  const stops = dashboardModelShare.value.map((item, index) => {
+    const start = cursor;
+    cursor += Number(item.value) || 0;
+    return `${item.color || palette[index % palette.length]} ${start}% ${cursor}%`;
+  });
+  return `conic-gradient(${stops.join(", ")})`;
+});
 const activeTitle = computed(() => {
   if (activeTab.value === "overview") return "概览";
   if (activeTab.value === "brand") return "基础设置";
@@ -1804,6 +2043,27 @@ const activeTitle = computed(() => {
   if (activeTab.value === "users") return "用户管理";
   if (activeTab.value === "feedback") return "意见反馈";
   return "概览";
+});
+
+function formatCompact(value) {
+  const number = Number(value) || 0;
+  if (number >= 10000) return `${(number / 1000).toFixed(number >= 100000 ? 0 : 1)}k`;
+  return String(number);
+}
+
+const collaborationNodes = computed(() => {
+  const team = activeTeam.value;
+  const members = team?.members?.length ? team.members : experts.value.slice(0, 4).map((expert) => expert.name);
+  return members.slice(0, 5).map((name, index) => {
+    const expert = teamMemberProfile(name);
+    const status = expert.enabled === false ? "Standby" : (index === 2 ? "Alert" : "Active");
+    return {
+      ...expert,
+      status,
+      tone: status === "Alert" ? "danger" : status === "Standby" ? "muted" : "success",
+      model: expert.model || expert.modelId || "Auto"
+    };
+  });
 });
 
 // 网页建技能(文本 SOP)表单形态:name/description/category/version + Markdown 正文。
@@ -1937,7 +2197,7 @@ function goToKnowledgeStep(step) {
 
 function configureKnowledgeModel(type) {
   closeEditorDialog();
-  activeTab.value = "models";
+  switchAdminTab("models");
   openModelCreator();
   modelForm.value.type = type;
   if (type === "embedding") modelForm.value.dim = 1024;
@@ -1965,7 +2225,7 @@ function clearBrandImage(field) {
   brandNotice.value = field === "logoDataUrl" ? "已清除侧栏 logo，点击保存后生效。" : "已清除网页图标，点击保存后生效。";
 }
 
-function switchAdminTab(tab) {
+function activateAdminTab(tab) {
   activeTab.value = tab;
   activeEditorDialog.value = "";
   if (tab === "tools") refreshToolLists();
@@ -1975,8 +2235,17 @@ function switchAdminTab(tab) {
   if (tab === "users") refreshWebUsers();
 }
 
-function scrollToEditorSection(sectionId) {
-  document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+function switchAdminTab(tab) {
+  const targetTab = ADMIN_TAB_PATHS[tab] ? tab : "overview";
+  const targetPath = ADMIN_TAB_PATHS[targetTab];
+  if (normalizeAdminPath() !== targetPath) {
+    window.history.pushState({ adminTab: targetTab }, "", targetPath);
+  }
+  activateAdminTab(targetTab);
+}
+
+function syncAdminTabFromHistory() {
+  activateAdminTab(adminTabFromLocation());
 }
 
 function closeEditorDialog() {
@@ -2787,9 +3056,10 @@ function iconPath(name) {
   <div v-else class="admin-shell">
     <aside class="admin-sidebar">
       <div class="admin-brand">
-        <span>青</span>
+        <span>水</span>
         <div>
-          <strong>后台管理</strong>
+          <strong>水务 Agent 后台管理系统</strong>
+          <em>Institutional Data Center</em>
         </div>
       </div>
 
@@ -2807,11 +3077,21 @@ function iconPath(name) {
           {{ tab.label }}
         </button>
       </nav>
+
+      <div class="admin-sidebar-tools">
+        <button type="button">? <span>Help</span></button>
+        <button type="button">⚙ <span>Settings</span></button>
+        <button type="button"><i></i><span>System Status: Optimal</span></button>
+      </div>
     </aside>
 
     <main class="admin-main">
       <header class="admin-topbar admin-global-topbar">
-        <span class="admin-current-title">{{ activeTitle }}</span>
+        <span class="admin-current-title">水务 Agent 后台管理系统</span>
+        <label class="admin-topbar-search" aria-label="全局搜索">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+          <input type="search" :placeholder="'搜索' + activeTitle" />
+        </label>
         <div class="admin-topbar-right">
           <span class="admin-id-badge">管理员：{{ adminId }}</span>
           <button class="admin-logout-btn" type="button" @click="adminLogout">退出</button>
@@ -2820,96 +3100,63 @@ function iconPath(name) {
       <p v-if="catalogError" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
 
       <section v-if="activeTab === 'overview'" class="admin-overview-page">
-        <div class="admin-overview-hero">
-          <div>
-            <span>Admin Console</span>
-            <h1>概览</h1>
-            <p>集中查看技能、专家、知识库和工具接入状态。</p>
-          </div>
-          <button class="admin-save-button" type="button" @click="refreshToolLists">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('spark')" :key="path" :d="path" />
-            </svg>
-            刷新工具状态
-          </button>
-        </div>
-
         <section class="admin-overview-metrics" aria-label="发布概览">
-          <article>
-            <span>已发布技能</span>
-            <strong>{{ publishedSkillCount }}</strong>
-            <em>系统与网页技能总数</em>
-          </article>
-          <article>
-            <span>已发布专家</span>
-            <strong>{{ publishedExpertCount }}</strong>
-            <em>启用中的专家配置</em>
-          </article>
-          <article>
-            <span>已发布知识库</span>
-            <strong>{{ publishedKnowledgeCount }}</strong>
-            <em>公共知识库定义</em>
-          </article>
-          <article>
-            <span>入库文档</span>
-            <strong>{{ knowledgeDocumentTotal }}</strong>
-            <em>可检索资料数量</em>
+          <article v-for="kpi in dashboardKpis" :key="kpi.label" :class="[`tone-${kpi.tone}`]">
+            <div class="admin-kpi-heading">
+              <span>{{ kpi.label }}</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(kpi.icon)" :key="path" :d="path" /></svg>
+            </div>
+            <strong>{{ kpi.value }}</strong>
+            <em>{{ kpi.delta }}</em>
           </article>
         </section>
 
-        <section class="admin-overview-grid">
-          <article class="admin-overview-panel">
+        <section class="admin-dashboard-primary">
+          <article class="admin-overview-panel admin-trend-panel">
             <header>
-              <h2>工具接入</h2>
-              <button type="button" @click="activeTab = 'tools'">查看工具</button>
+              <div><h2>Agent 调用趋势</h2><small>真实运行记录</small></div>
+              <div class="admin-range-tabs">
+                <button v-for="range in ['24h', '7d', '30d']" :key="range" type="button" :class="{ active: dashboardRange === range }" @click="setDashboardRange(range)">{{ range }}</button>
+              </div>
             </header>
-            <dl class="admin-overview-stats">
-              <div>
-                <dt>系统工具</dt>
-                <dd>{{ enabledToolsetCount }} / {{ availableToolsets.length }}</dd>
-              </div>
-              <div>
-                <dt>MCP 服务</dt>
-                <dd>{{ availableMcpServers.length }}</dd>
-              </div>
-              <div>
-                <dt>已启用插件</dt>
-                <dd>{{ enabledPluginCount }} / {{ availablePlugins.length }}</dd>
-              </div>
-            </dl>
+            <div class="admin-trend-chart" aria-label="Agent 调用趋势柱状图">
+              <i v-for="(point, index) in dashboardTrend" :key="index" :style="{ height: `${((Number(point.value ?? point) || 0) / trendMax) * 88}%` }"><span>{{ point.label || '' }}</span></i>
+              <p v-if="!dashboardTrend.length" class="admin-dashboard-empty">暂无运行记录</p>
+            </div>
           </article>
 
-          <article class="admin-overview-panel">
+          <article class="admin-overview-panel admin-model-share-panel">
             <header>
-              <h2>内容资产</h2>
-              <button type="button" @click="activeTab = 'skills'">管理技能</button>
+              <div><h2>模型调用占比</h2><small>近 30 天真实调用</small></div>
             </header>
-            <dl class="admin-overview-stats">
-              <div>
-                <dt>网页技能</dt>
-                <dd>{{ managedSkills.length }}</dd>
-              </div>
-              <div>
-                <dt>专家团</dt>
-                <dd>{{ teams.length }}</dd>
-              </div>
-              <div>
-                <dt>知识库文档</dt>
-                <dd>{{ knowledgeDocumentTotal }}</dd>
-              </div>
-            </dl>
+            <div class="admin-model-donut" :style="{ background: modelShareGradient }"><span><strong>{{ Math.round(modelShareTotal) }}%</strong><small>Total</small></span></div>
+            <ul class="admin-model-legend">
+              <li v-for="item in dashboardModelShare" :key="item.label"><i :style="{ background: item.color }"></i><span>{{ item.label }}</span><strong>{{ item.value }}%</strong></li>
+              <li v-if="!dashboardModelShare.length" class="admin-dashboard-empty">暂无模型调用</li>
+            </ul>
           </article>
+        </section>
 
+        <section class="admin-dashboard-secondary">
+          <article class="admin-overview-panel admin-kb-rate-panel">
+            <header><div><h2>知识库命中率</h2><small>近 30 天真实检索</small></div></header>
+            <div class="admin-kb-rate-list">
+              <div v-for="item in dashboardKnowledgeRates" :key="item.label"><p><span>{{ item.label }}</span><strong>{{ item.value }}%</strong></p><i><b :style="{ width: `${item.value}%` }"></b></i></div>
+              <p v-if="!dashboardKnowledgeRates.length" class="admin-dashboard-empty">暂无知识库检索记录</p>
+            </div>
+          </article>
           <article class="admin-overview-panel admin-overview-log-panel">
             <header>
-              <h2>最近发布</h2>
-              <span>{{ publishLogs.length }} 条</span>
+              <h2>最近操作记录</h2>
+              <button type="button" @click="activeTab = 'overview'">共 {{ publishLogs.length }} 条</button>
             </header>
             <div class="admin-overview-log-list">
-              <p v-for="log in publishLogs" :key="`${log.title}-${log.time}`">
+              <div class="admin-log-table-head"><span>时间</span><span>操作/事件</span><span>详情</span><span>状态</span></div>
+              <p v-for="log in publishLogs.slice(0, 5)" :key="`${log.title}-${log.time}`">
+                <time>{{ log.time }}</time>
                 <strong>{{ log.title }}</strong>
                 <span>{{ log.detail }}</span>
-                <time>{{ log.time }}</time>
+                <em>已完成</em>
               </p>
               <p v-if="!publishLogs.length" class="admin-overview-empty-log">
                 <strong>暂无发布记录</strong>
@@ -2922,96 +3169,182 @@ function iconPath(name) {
       </section>
 
       <section v-else-if="activeTab === 'brand'" class="admin-brand-workarea">
-        <form class="admin-editor-panel admin-brand-form" @submit.prevent="saveBrandSettings">
-          <header>
-            <h2>基础设置</h2>
-            <button class="admin-upload-button" type="button" @click="resetBrandSettings">恢复默认</button>
-          </header>
-
-          <div class="admin-field-grid">
-            <label class="admin-field">
-              <span>公司 / 系统名称</span>
-              <input v-model="brandForm.companyName" type="text" maxlength="28" required />
-            </label>
-            <label class="admin-field">
-              <span>浏览器标题</span>
-              <input v-model="brandForm.pageTitle" type="text" maxlength="48" required />
-            </label>
+        <header class="admin-base-header">
+          <div class="admin-base-actions">
+            <button class="admin-base-reset" type="button" @click="resetBrandSettings">恢复默认</button>
+            <button class="admin-base-save" type="submit" form="admin-base-settings-form">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('save')" :key="path" :d="path" /></svg>
+              保存配置
+            </button>
           </div>
+        </header>
 
-          <div class="admin-brand-upload-grid">
-            <section class="admin-brand-uploader">
-              <div class="admin-brand-preview-logo">
+        <form id="admin-base-settings-form" class="admin-base-grid" @submit.prevent="saveBrandSettings">
+          <section class="admin-base-card">
+            <header>
+              <span class="admin-base-card-index">01</span>
+              <div><h2>公司 / 系统名称</h2><p>用于后台品牌标题和系统主要识别。</p></div>
+            </header>
+            <label class="admin-base-field">
+              <span>系统名称</span>
+              <input v-model="brandForm.companyName" type="text" maxlength="28" required />
+              <small>最多 28 个字符，保存后同步到后台品牌位置。</small>
+            </label>
+            <div class="admin-base-brand-row">
+              <div class="admin-base-logo-preview">
                 <img v-if="brandForm.logoDataUrl" :src="brandForm.logoDataUrl" alt="" />
-                <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
+                <span v-else>{{ makeInitials(brandForm.companyName, '水') }}</span>
               </div>
-              <div>
-                <h3>侧栏 Logo</h3>
-                <p>对应基础设置左上角图标。</p>
-                <div class="admin-brand-actions">
-                  <label class="admin-upload-button">
+              <div class="admin-base-upload-copy">
+                <strong>侧栏 Logo</strong>
+                <p>用于后台侧栏和系统品牌标识。</p>
+                <div class="admin-base-upload-actions">
+                  <label>
                     上传 Logo
                     <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" @change="onBrandImageUpload($event, 'logoDataUrl')" />
                   </label>
-                  <button class="admin-upload-button" type="button" @click="clearBrandImage('logoDataUrl')">清除</button>
+                  <button type="button" @click="clearBrandImage('logoDataUrl')">清除</button>
                 </div>
               </div>
-            </section>
+            </div>
+            <div class="admin-base-preview"><span>实时预览</span><strong>{{ brandForm.companyName || '未命名系统' }}</strong></div>
+          </section>
 
-            <section class="admin-brand-uploader">
-              <div class="admin-brand-preview-favicon">
-                <img v-if="brandForm.faviconDataUrl" :src="brandForm.faviconDataUrl" alt="" />
-                <img v-else-if="brandForm.logoDataUrl" :src="brandForm.logoDataUrl" alt="" />
-                <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
+          <section class="admin-base-card">
+            <header>
+              <span class="admin-base-card-index">02</span>
+              <div><h2>浏览器标题</h2><p>设置浏览器标签页和窗口中显示的名称。</p></div>
+            </header>
+            <label class="admin-base-field">
+              <span>页面标题</span>
+              <input v-model="brandForm.pageTitle" type="text" maxlength="48" required />
+              <small>最多 48 个字符，建议保持精简，便于在标签页中识别。</small>
+            </label>
+            <div class="admin-base-brand-row">
+              <div class="admin-base-favicon-preview">
+                <img v-if="brandForm.faviconDataUrl || brandForm.logoDataUrl" :src="brandForm.faviconDataUrl || brandForm.logoDataUrl" alt="" />
+                <span v-else>{{ makeInitials(brandForm.companyName, '水') }}</span>
               </div>
-              <div>
-                <h3>网页 Logo / Favicon</h3>
-                <p>对应浏览器标签页左侧图标。</p>
-                <div class="admin-brand-actions">
-                  <label class="admin-upload-button">
+              <div class="admin-base-upload-copy">
+                <strong>网页 Logo / Favicon</strong>
+                <p>用于浏览器标签页左侧图标。</p>
+                <div class="admin-base-upload-actions">
+                  <label>
                     上传图标
                     <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" @change="onBrandImageUpload($event, 'faviconDataUrl')" />
                   </label>
-                  <button class="admin-upload-button" type="button" @click="clearBrandImage('faviconDataUrl')">清除</button>
+                  <button type="button" @click="clearBrandImage('faviconDataUrl')">清除</button>
                 </div>
               </div>
-            </section>
-          </div>
-
-          <p v-if="brandNotice" class="admin-brand-notice">{{ brandNotice }}</p>
-
-          <footer>
-            <span class="admin-brand-updated">上次更新：{{ adminCatalog.brand.updatedAt || "未保存" }}</span>
-            <button class="admin-save-button" type="submit">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('save')" :key="path" :d="path" />
-              </svg>
-              保存设置
-            </button>
-          </footer>
+            </div>
+            <div class="admin-base-browser-preview">
+              <i></i><i></i><i></i>
+              <span class="admin-base-tab-icon">
+                <img v-if="brandForm.faviconDataUrl || brandForm.logoDataUrl" :src="brandForm.faviconDataUrl || brandForm.logoDataUrl" alt="" />
+                <b v-else>{{ makeInitials(brandForm.companyName, '水') }}</b>
+              </span>
+              <strong>{{ brandForm.pageTitle || '未命名页面' }}</strong><span>×</span>
+            </div>
+          </section>
         </form>
 
-        <section class="admin-brand-preview-panel" aria-label="基础设置预览">
-          <h2>基础设置预览</h2>
-          <div class="admin-browser-preview">
-            <span class="admin-browser-favicon">
-              <img v-if="brandForm.faviconDataUrl || brandForm.logoDataUrl" :src="brandForm.faviconDataUrl || brandForm.logoDataUrl" alt="" />
-              <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
-            </span>
-            <strong>{{ brandForm.pageTitle }}</strong>
-            <span class="admin-browser-close">×</span>
-          </div>
-          <div class="admin-sidebar-preview">
-            <span class="admin-sidebar-preview-logo">
-              <img v-if="brandForm.logoDataUrl" :src="brandForm.logoDataUrl" alt="" />
-              <span v-else>{{ makeInitials(brandForm.companyName, "青") }}</span>
-            </span>
-            <strong>{{ brandForm.companyName }}</strong>
-          </div>
+        <footer class="admin-base-footer">
+          <p v-if="brandNotice" class="admin-brand-notice">{{ brandNotice }}</p>
+          <span>上次更新：{{ adminCatalog.brand.updatedAt || "未保存" }}</span>
+        </footer>
+      </section>
+
+      <section v-else-if="activeTab === 'models'" class="admin-page admin-model-management-page">
+        <div class="admin-model-flat-top">
+          <nav class="admin-model-category-switch" aria-label="模型分类">
+            <button
+              v-for="tab in modelCategoryTabs"
+              :key="tab.key"
+              type="button"
+              :class="{ active: modelCategory === tab.key }"
+              @click="modelCategory = tab.key"
+            >
+              <span>{{ tab.label }}</span>
+              <strong>{{ tab.count }}</strong>
+            </button>
+          </nav>
+          <button class="admin-primary-button" type="button" @click="openModelCreator">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+            新增模型
+          </button>
+        </div>
+
+        <section class="admin-filter-bar">
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="modelSearch" type="search" placeholder="Search by model name..." />
+          </label>
+          <select v-model="modelVendorFilter">
+            <option value="all">All Vendors</option>
+            <option v-for="vendor in modelVendorOptions" :key="vendor" :value="vendor.toLowerCase()">{{ vendor }}</option>
+          </select>
+          <select v-model="modelStatusFilter">
+            <option value="all">状态：全部</option>
+            <option value="enabled">已启用</option>
+            <option value="disabled">已停用</option>
+          </select>
+        </section>
+
+        <p v-if="modelError" class="admin-catalog-error">{{ modelError }}</p>
+        <div v-if="activeEditorDialog === 'model'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <section v-else class="admin-table-card">
+          <table class="admin-data-table">
+            <thead>
+              <tr>
+                <th>模型名称</th>
+                <th>供应商</th>
+                <th>模型类型</th>
+                <th>上下文长度</th>
+                <th>调用地址</th>
+                <th>状态</th>
+                <th class="align-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="model in filteredModels" :key="model.id">
+                <td>
+                  <strong>{{ model.name || model.id }}</strong>
+                  <small>{{ model.model || model.id }}</small>
+                </td>
+                <td>{{ model.provider || "Gateway" }}</td>
+                <td><span class="admin-tag">{{ modelTypeLabel(model.type) }}</span></td>
+                <td>{{ model.type === 'embedding' ? (model.dim ? model.dim + ' 维' : '—') : (model.context_length ? model.context_length + 'k' : '—') }}</td>
+                <td class="admin-url-cell">{{ modelEndpoint(model) }}</td>
+                <td>
+                  <button
+                    class="admin-model-status-toggle"
+                    :class="{ active: model.enabled !== false }"
+                    type="button"
+                    role="switch"
+                    :aria-checked="model.enabled !== false"
+                    :aria-label="`${model.name || model.id}状态`"
+                    :disabled="model.id === 'auto'"
+                    @click="toggleModelEnabled(model)"
+                  ><i></i><span>{{ model.enabled === false ? '已停用' : '已启用' }}</span></button>
+                </td>
+                <td>
+                  <div class="admin-action-group">
+                    <button v-if="model.id !== 'auto'" type="button" title="编辑" @click="openModelEditor(model)">✎</button>
+                    <button v-if="model.source !== 'system' && model.id !== 'auto'" type="button" title="删除" @click="removeModel(model)">⌫</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!filteredModels.length"><td colspan="7" class="admin-empty-cell">没有匹配的模型。</td></tr>
+            </tbody>
+          </table>
+          <footer class="admin-table-footer">
+            <span>当前显示 {{ filteredModels.length }} 条，该分类共 {{ currentModelCategoryCount }} 条</span>
+            <div><button disabled>Prev</button><button class="active">1</button><button>Next</button></div>
+          </footer>
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'models'" class="admin-workarea">
+      <section v-else-if="false && activeTab === 'models'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header admin-expert-filter-header">
             <div class="admin-model-headline">
@@ -3103,7 +3436,73 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'databases'" class="admin-workarea">
+      <section v-else-if="activeTab === 'databases'" class="admin-page admin-database-page">
+        <section class="admin-filter-bar admin-database-filter-bar">
+          <label class="admin-database-select"><span>类型：</span><select v-model="dbTypeFilter">
+            <option value="all">全部类型</option>
+            <option value="mysql">MySQL</option>
+            <option value="postgres">PostgreSQL</option>
+            <option value="sqlite">SQLite</option>
+            <option value="oracle">Oracle</option>
+            <option value="timescaledb">TimescaleDB</option>
+          </select></label>
+          <label class="admin-database-select"><span>状态：</span><select v-model="dbStatusFilter">
+            <option value="all">全部状态</option>
+            <option value="configured">已配置</option>
+            <option value="warning">需要处理</option>
+          </select></label>
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="dbSearch" type="search" placeholder="按连接名称、ID 或地址搜索..." />
+          </label>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-secondary-button" type="button" @click="refreshDbProfiles">↻ 刷新</button>
+            <button class="admin-primary-button" type="button" @click="openDbCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
+          </div>
+        </section>
+
+        <p v-if="dbError" class="admin-catalog-error">{{ dbError }}</p>
+        <div v-if="activeEditorDialog === 'database'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <section v-else class="admin-table-card">
+          <table class="admin-data-table">
+            <thead>
+              <tr>
+                <th>数据库类型</th>
+                <th>连接名称</th>
+                <th>地址</th>
+                <th>端口</th>
+                <th>状态</th>
+                <th>最后更新</th>
+                <th class="align-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="db in filteredDbProfiles" :key="db.id">
+                <td><div class="admin-db-type-cell"><span class="admin-db-chip" :class="`type-${db.type}`">{{ dbTypeLabel(db.type).slice(0, 2).toUpperCase() }}</span><strong>{{ dbTypeLabel(db.type) }}</strong></div></td>
+                <td><strong>{{ db.label || db.id }}</strong><small>{{ db.id }}</small></td>
+                <td>{{ db.type === "sqlite" ? db.database_path : db.host }}</td>
+                <td>{{ db.port || "—" }}</td>
+                <td><span class="admin-status-badge" :class="'is-' + dbProfileStatus(db).tone">{{ dbProfileStatus(db).label }}</span></td>
+                <td>{{ db.updated_at || db.updatedAt || "—" }}</td>
+                <td>
+                  <div class="admin-action-group">
+                    <button class="admin-db-test-button" type="button" title="读取并查看数据库表结构" @click="viewDbSchema(db)">查看数据库表</button>
+                    <button type="button" title="编辑" @click="openDbEditor(db)">✎</button>
+                    <button type="button" title="删除" @click="removeDbProfile(db)">⌫</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!filteredDbProfiles.length"><td colspan="7" class="admin-empty-cell">没有匹配的数据库连接。</td></tr>
+            </tbody>
+          </table>
+          <footer class="admin-table-footer">
+            <span>当前显示 {{ filteredDbProfiles.length }} 条，共 {{ availableDbProfiles.length }} 个数据库连接</span>
+            <div><button disabled>上一页</button><button class="active">1</button><button>下一页</button></div>
+          </footer>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'databases'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header admin-expert-filter-header">
             <div class="admin-model-headline">
@@ -3168,7 +3567,60 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'skills'" class="admin-workarea">
+      <section v-else-if="activeTab === 'skills'" class="admin-page admin-skills-page">
+        <section class="admin-tab-strip">
+          <button type="button" :class="{ active: adminSkillCategory === '全部' }" @click="adminSkillCategory = '全部'">All Skills <span>{{ availableSkills.length }}</span></button>
+          <button v-for="cat in managedSkillCategories" :key="cat" type="button" :class="{ active: adminSkillCategory === cat }" @click="adminSkillCategory = cat">{{ cat }} <span>{{ countSkillsInCategory(cat) }}</span></button>
+          <button type="button" :class="{ active: adminSkillCategory === SYSTEM_SKILL_CATEGORY }" @click="adminSkillCategory = SYSTEM_SKILL_CATEGORY">{{ SYSTEM_SKILL_CATEGORY }}</button>
+        </section>
+
+        <section class="admin-filter-bar">
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="skillSearch" type="search" placeholder="搜索技能名称、ID、标签或描述..." />
+          </label>
+          <select v-model="skillStatusFilter">
+            <option value="all">全部来源</option>
+            <option value="managed">网页可编辑</option>
+            <option value="system">系统预置</option>
+          </select>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-secondary-button" type="button" @click="openSkillCatManager(false)">分类</button>
+            <button class="admin-primary-button" type="button" @click="openSkillCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
+          </div>
+        </section>
+
+        <p v-if="webSkillError" class="admin-catalog-error">{{ webSkillError }}</p>
+        <div v-if="activeEditorDialog === 'skill'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <section v-else class="admin-skill-card-grid">
+          <article v-for="skill in filteredSkills" :key="skill.name" class="admin-skill-modern-card" :class="{ managed: isWebManagedSkill(skill.name) }">
+            <header>
+              <span class="admin-skill-modern-icon" :class="adminSkillColor(skill)">{{ adminSkillName(skill).slice(0, 1) }}</span>
+              <div class="admin-skill-modern-title">
+                <h2>{{ adminSkillName(skill) }}</h2>
+                <code>{{ skill.name }}</code>
+              </div>
+              <span class="admin-skill-source" :class="{ managed: isWebManagedSkill(skill.name) }">{{ isWebManagedSkill(skill.name) ? '网页' : '预置' }}</span>
+            </header>
+            <p>{{ adminSkillDescription(skill) }}</p>
+            <div class="admin-skill-modern-tags">
+              <span>{{ adminSkillDisplayCat(skill) }}</span>
+              <span v-for="tag in adminSkillTags(skill).slice(0, 3)" :key="`${skill.name}-${tag}`">{{ tag }}</span>
+            </div>
+            <footer>
+              <span>{{ skill.version ? `v${skill.version}` : '可用于专家 / 对话' }}</span>
+              <div v-if="isWebManagedSkill(skill.name)" class="admin-skill-card-actions">
+                <button type="button" title="编辑技能" @click="openSkillEditor(skill)">✎</button>
+                <button type="button" title="删除技能" @click="removeSkill(skill)">⌫</button>
+              </div>
+              <span v-else class="admin-skill-readonly">只读</span>
+            </footer>
+          </article>
+          <p v-if="!filteredSkills.length" class="admin-skill-empty">没有匹配的技能。</p>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'skills'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header">
             <label class="admin-search">
@@ -3241,7 +3693,101 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'tools'" class="admin-workarea">
+      <section v-else-if="activeTab === 'tools'" class="admin-page admin-tools-page admin-tools-card-page">
+        <Teleport to="body">
+          <div v-if="toolAddMode" class="admin-modal-backdrop admin-tool-add-backdrop" @click.self="closeToolAdd">
+            <section v-if="toolAddMode === 'choice'" class="admin-modal-panel admin-tool-add-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-add-title">
+              <header>
+                <div><h2 id="tool-add-title">新增工具</h2><p>选择接入方式，操作会在当前页面弹窗内完成。</p></div>
+                <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeToolAdd">×</button>
+              </header>
+              <nav class="admin-editor-directory" aria-label="新增工具目录"><button type="button" class="active">选择接入方式</button></nav>
+              <div class="admin-tool-add-choices">
+                <button type="button" @click="openMcpCreator"><strong>接入 URL 型 MCP</strong><span>管理员可新增非代码 MCP 服务。</span></button>
+                <button type="button" @click="doReloadPlugins"><strong>重扫服务器插件</strong><span>插件代码需先由运维放到服务器。</span></button>
+              </div>
+              <footer><button class="admin-secondary-button" type="button" @click="closeToolAdd">取消</button></footer>
+            </section>
+            <form v-else class="admin-modal-panel admin-tool-add-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-mcp-title" @submit.prevent="submitMcp">
+              <header>
+                <div><h2 id="tool-mcp-title">接入 MCP 服务</h2><p>登记服务地址和可选鉴权信息。</p></div>
+                <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeToolAdd">×</button>
+              </header>
+              <nav class="admin-editor-directory" aria-label="MCP 配置目录">
+                <button type="button" @click="scrollEditorSection('tool-mcp-basic')">基础信息</button>
+                <button type="button" @click="scrollEditorSection('tool-mcp-auth')">鉴权信息</button>
+              </nav>
+              <div id="tool-mcp-basic" class="admin-field-grid admin-editor-anchor">
+                <label class="admin-field"><span>MCP 名称</span><input v-model="mcpForm.name" type="text" placeholder="如 plant-data-mcp" maxlength="48" /></label>
+                <label class="admin-field"><span>服务地址</span><input v-model="mcpForm.url" type="text" placeholder="https://host/mcp" /></label>
+              </div>
+              <label id="tool-mcp-auth" class="admin-field admin-editor-anchor"><span>Authorization（可选）</span><input v-model="mcpForm.auth" type="text" placeholder="Bearer ..." /></label>
+              <p v-if="mcpAddError || pluginReloadMsg" class="admin-field-hint">{{ mcpAddError || pluginReloadMsg }}</p>
+              <footer>
+                <button class="admin-secondary-button" type="button" @click="closeToolAdd">取消</button>
+                <button class="admin-primary-button" type="submit" :disabled="mcpAdding">{{ mcpAdding ? "接入中…" : "接入 MCP" }}</button>
+              </footer>
+            </form>
+          </div>
+        </Teleport>
+
+        <nav class="admin-tab-strip admin-tools-type-tabs" aria-label="工具类型">
+          <button
+            v-for="item in toolTypeTabs"
+            :key="item.key"
+            type="button"
+            :class="{ active: toolTypeFilter === item.key }"
+            @click="toolTypeFilter = item.key"
+          >
+            {{ item.label }} <span>{{ item.count }}</span>
+          </button>
+        </nav>
+
+        <section class="admin-filter-bar">
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="toolSearch" type="search" placeholder="搜索工具名称、标识或调用地址..." />
+          </label>
+          <select v-model="toolStatusFilter">
+            <option value="all">全部状态</option>
+            <option value="active">已启用</option>
+            <option value="inactive">停用 / 待命</option>
+          </select>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-secondary-button" type="button" @click="doReloadPlugins">↻ 重载插件</button>
+            <button class="admin-primary-button" type="button" @click="openToolAdd"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
+          </div>
+        </section>
+
+        <section class="admin-tool-card-grid">
+          <article v-for="tool in filteredToolRows" :key="tool.key" class="admin-tool-modern-card" :class="tool.source">
+            <header>
+              <span class="admin-tool-modern-icon">{{ String(tool.name || tool.type).slice(0, 1) }}</span>
+              <div class="admin-tool-modern-title">
+                <h2>{{ tool.name }}</h2>
+                <code>{{ tool.sub }}</code>
+              </div>
+              <span class="admin-status-badge" :class="'is-' + tool.tone">{{ tool.status }}</span>
+            </header>
+            <p>{{ tool.endpoint }}</p>
+            <div class="admin-tool-modern-meta">
+              <span>{{ tool.type }}</span>
+              <span>{{ tool.method }}</span>
+              <span>{{ tool.source === 'system' ? '系统内置' : tool.source === 'mcp' ? '外部服务' : '运行时插件' }}</span>
+            </div>
+            <footer>
+              <span>{{ tool.source === 'mcp' ? '可管理' : '只读' }}</span>
+              <div class="admin-skill-card-actions">
+                <button v-if="tool.source === 'mcp'" type="button" title="删除 MCP" @click="removeMcp(tool.raw.name)">⌫</button>
+                <span v-else class="admin-skill-readonly">Core</span>
+              </div>
+            </footer>
+          </article>
+          <p v-if="!filteredToolRows.length" class="admin-skill-empty">没有匹配的工具。</p>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'tools'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header admin-expert-filter-header">
             <nav class="admin-expert-tabs" aria-label="工具管理子模块">
@@ -3404,7 +3950,50 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'experts'" class="admin-workarea">
+      <section v-else-if="activeTab === 'experts'" class="admin-page admin-experts-page">
+        <section class="admin-tab-strip">
+          <button v-for="cat in adminExpertCategoryTabs" :key="cat" type="button" :class="{ active: adminExpertCategory === cat }" @click="adminExpertCategory = cat">
+            {{ cat }} <span>{{ countExpertsInCategory(cat) }}</span>
+          </button>
+        </section>
+        <section class="admin-filter-bar">
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="expertSearch" type="search" placeholder="搜索专家名称、角色或标签" />
+          </label>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-primary-button" type="button" @click="openExpertCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
+          </div>
+        </section>
+
+        <div v-if="activeEditorDialog === 'expert'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <section v-else class="admin-expert-card-grid">
+          <article v-for="expert in filteredExperts" :key="expert.name" class="admin-expert-modern-card">
+            <header>
+              <span class="admin-expert-avatar" :class="expert.color">{{ expert.initials }}</span>
+              <div>
+                <h2>{{ expert.name }}</h2>
+                <p>{{ expert.role }}</p>
+              </div>
+              <span class="admin-status-badge" :class="expert.enabled === false ? 'is-muted' : 'is-success'">{{ expert.enabled === false ? "Disabled" : "Active" }}</span>
+            </header>
+            <p>{{ expert.description }}</p>
+            <div class="admin-chip-row">
+              <span v-for="tag in expert.tags.slice(0, 4)" :key="expert.name + '-' + tag">{{ tag }}</span>
+            </div>
+            <footer>
+              <small>{{ expert.category }} · {{ expert.model || expert.modelId || "Auto" }} · {{ expert.updatedAt }}</small>
+              <div class="admin-action-group">
+                <button type="button" title="编辑" @click="openExpertEditor(expert)">✎</button>
+                <button type="button" :title="expert.enabled === false ? '启用专家' : '停用专家'" @click="toggleExpert(expert)">⏻</button>
+                <button type="button" title="删除" @click="removeExpert(expert)">⌫</button>
+              </div>
+            </footer>
+          </article>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'experts'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header admin-expert-filter-header">
             <nav class="admin-expert-tabs" aria-label="专家分类">
@@ -3483,7 +4072,91 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'teams'" class="admin-workarea">
+      <section v-else-if="activeTab === 'teams'" class="admin-page admin-team-page admin-team-flow-page">
+        <header class="admin-page-header">
+          <div>
+            <h1>专家团协作 <small>(Expert Team Collaboration)</small></h1>
+            <p>按专家团成员顺序展示任务从一位专家流转到下一位专家的处理关系。</p>
+          </div>
+          <button class="admin-primary-button" type="button" @click="openTeamCreator">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+            新增专家团
+          </button>
+        </header>
+
+        <div v-if="activeEditorDialog === 'team'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <section v-else class="admin-team-layout">
+          <div class="admin-agent-map">
+            <header class="admin-team-canvas-header">
+              <div>
+                <span>当前专家团</span>
+                <h2>{{ activeTeam?.name || "尚未选择专家团" }}</h2>
+                <p>{{ activeTeam?.description || "请从右侧选择或创建专家团。" }}</p>
+              </div>
+              <span v-if="activeTeam" class="admin-team-member-count">{{ collaborationNodes.length }} 位专家 · 顺序执行</span>
+            </header>
+            <svg v-if="collaborationNodes.length > 1" class="admin-team-flow-lines" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <marker id="team-flow-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+                  <path d="M0,0 L9,4.5 L0,9 Z" />
+                </marker>
+              </defs>
+              <path v-if="collaborationNodes.length > 1" d="M285 165 L390 165" />
+              <path v-if="collaborationNodes.length > 2" d="M610 165 L715 165" />
+              <path v-if="collaborationNodes.length > 3" d="M825 245 C825 315 770 330 690 365" />
+              <path v-if="collaborationNodes.length > 4" d="M555 445 L445 445" />
+            </svg>
+            <article v-for="(node, index) in collaborationNodes" :key="node.name" class="admin-agent-node" :class="'node-' + index">
+              <header>
+                <span class="admin-node-icon" :class="node.color">{{ node.initials }}</span>
+                <span class="admin-team-step">步骤 {{ index + 1 }}</span>
+              </header>
+              <h2>{{ node.name }}</h2>
+              <p>{{ node.role }}</p>
+              <footer><span>模型</span><strong>{{ node.model }}</strong></footer>
+            </article>
+            <p v-if="!collaborationNodes.length" class="admin-empty-cell">还没有可视化成员，请先创建专家或专家团。</p>
+          </div>
+
+          <aside class="admin-team-list-panel">
+            <header>
+              <div>
+                <h2>选择专家团</h2>
+                <span>共 {{ teams.length }} 个</span>
+              </div>
+              <label class="admin-team-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+                <input v-model="teamSearch" type="search" placeholder="搜索专家团或成员" />
+              </label>
+            </header>
+            <article
+              v-for="team in filteredTeams"
+              :key="team.name"
+              :class="{ active: activeTeam?.name === team.name }"
+              role="button"
+              tabindex="0"
+              @click="activeTeamName = team.name"
+              @keydown.enter="activeTeamName = team.name"
+            >
+              <div>
+                <strong>{{ team.name }}</strong>
+                <span>{{ team.members.length }} 位专家 · {{ team.category }}</span>
+              </div>
+              <p>{{ team.description }}</p>
+              <footer>
+                <span class="admin-status-badge" :class="team.enabled === false ? 'is-muted' : 'is-success'">{{ team.enabled === false ? "已停用" : "已启用" }}</span>
+                <div class="admin-action-group">
+                  <button type="button" title="编辑专家团" @click.stop="openTeamEditor(team)">✎</button>
+                  <button type="button" title="删除专家团" @click.stop="removeTeam(team)">⌫</button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredTeams.length" class="admin-team-list-empty">没有匹配的专家团。</p>
+          </aside>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'teams'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header">
             <label class="admin-search">
@@ -3544,7 +4217,81 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'knowledge'" class="admin-workarea">
+      <section v-else-if="activeTab === 'knowledge'" class="admin-page admin-knowledge-page">
+        <section class="admin-stat-grid three admin-knowledge-stats">
+          <article class="admin-stat-card"><span>文档总数</span><strong>{{ knowledgeDocumentTotal }}</strong><em>来自 {{ knowledgeBases.length }} 个知识库</em></article>
+          <article class="admin-stat-card"><span>向量化就绪率</span><strong>{{ knowledgeVectorSuccessRate }}%</strong><div class="admin-progress"><i :style="{ width: knowledgeVectorSuccessRate + '%' }"></i></div><em>{{ knowledgeReadyCount }} 个知识库已就绪</em></article>
+          <article class="admin-stat-card"><span>索引处理中</span><strong>{{ knowledgeIndexingCount }}</strong><em>{{ knowledgeIndexingCount ? "存在待完成索引" : "当前无处理任务" }}</em></article>
+        </section>
+
+        <section class="admin-filter-bar">
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="knowledgeSearch" type="search" placeholder="搜索知识库名称、分类或负责人..." />
+          </label>
+          <select v-model="knowledgeStatusFilter">
+            <option value="all">全部状态</option>
+            <option value="ready">已就绪</option>
+            <option value="indexing">索引中</option>
+            <option value="empty">暂无文档</option>
+          </select>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-primary-button" type="button" @click="openKnowledgeCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('upload')" :key="path" :d="path" /></svg>
+              上传文档
+            </button>
+          </div>
+        </section>
+
+        <div v-if="['knowledge', 'knowledgeFiles'].includes(activeEditorDialog)" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <section v-else class="admin-knowledge-card-grid">
+          <article
+            v-for="kb in filteredKnowledgeBases"
+            :key="kb.name"
+            class="admin-knowledge-modern-card"
+            :class="{ selected: selectedKnowledgeName === kb.name }"
+            @click="selectedKnowledgeName = kb.name"
+          >
+            <header>
+              <span class="admin-knowledge-modern-icon" :class="kb.color">
+                <svg class="admin-knowledge-mark" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 6.2C5 4.98 8.13 4 12 4s7 .98 7 2.2-3.13 2.2-7 2.2-7-.98-7-2.2Z" />
+                  <path d="M5 6.2v5.6C5 13.02 8.13 14 12 14s7-.98 7-2.2V6.2" />
+                  <path d="M5 11.8v5.8c0 1.22 3.13 2.2 7 2.2s7-.98 7-2.2v-5.8" />
+                </svg>
+              </span>
+              <div class="admin-knowledge-modern-title">
+                <h2>{{ kb.name }}</h2>
+                <span>{{ kb.owner }} · {{ kb.category }}</span>
+              </div>
+              <span class="admin-status-badge" :class="'is-' + knowledgeVectorStatus(kb).tone">{{ knowledgeVectorStatus(kb).label }}</span>
+            </header>
+            <p>{{ kb.description }}</p>
+            <div class="admin-knowledge-card-progress">
+              <span>向量化状态</span>
+              <div class="admin-progress"><i :style="{ width: knowledgeVectorStatus(kb).progress + '%' }"></i></div>
+              <strong>{{ knowledgeVectorStatus(kb).progress }}%</strong>
+            </div>
+            <div class="admin-knowledge-modern-meta">
+              <span>{{ knowledgeDocCount(kb.name) }} 份文档</span>
+              <span>Embedding · {{ configuredModelName(kb.embeddingModel) }}</span>
+              <span>Rerank · {{ configuredModelName(kb.rerankModel) }}</span>
+            </div>
+            <footer>
+              <span>更新于 {{ kb.updatedAt || "—" }}</span>
+              <div class="admin-skill-card-actions">
+                <button type="button" title="编辑" @click.stop="openKnowledgeEditor(kb)">✎</button>
+                <button type="button" title="管理文档" @click.stop="openKnowledgeFiles(kb)">⇧</button>
+                <button type="button" title="重建索引" @click.stop="selectedKnowledgeName = kb.name; reindexKnowledge()">↻</button>
+                <button type="button" title="删除" @click.stop="removeKnowledgeBase(kb)">⌫</button>
+              </div>
+            </footer>
+          </article>
+          <p v-if="!filteredKnowledgeBases.length" class="admin-skill-empty">没有匹配的知识库。</p>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'knowledge'" class="admin-workarea">
         <div class="admin-list-panel">
           <div class="admin-panel-header">
             <label class="admin-search">
@@ -3633,7 +4380,62 @@ function iconPath(name) {
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'users'" class="admin-workarea">
+      <section v-else-if="activeTab === 'users'" class="admin-page admin-user-management-page">
+        <section class="admin-filter-bar">
+          <label class="admin-search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <input v-model="userSearch" type="search" placeholder="搜索用户名、工号、部门或角色" />
+          </label>
+          <select v-model="userStatusFilter">
+            <option value="all">全部状态</option>
+            <option value="active">已启用</option>
+            <option value="disabled">已停用</option>
+          </select>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-primary-button" type="button" @click="openUserCreator">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+              新增用户
+            </button>
+          </div>
+        </section>
+
+        <p v-if="userError && !userEditorOpen && !userDeleteTarget" class="admin-catalog-error">{{ userError }}</p>
+        <section class="admin-table-card">
+          <table class="admin-data-table">
+            <thead>
+              <tr>
+                <th>用户名</th>
+                <th>角色</th>
+                <th>工号</th>
+                <th>来源</th>
+                <th>状态</th>
+                <th>创建时间</th>
+                <th class="align-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="user in filteredWebUsers" :key="user.employee_id">
+                <td><strong>{{ user.name }}</strong><small>{{ user.department || "未设置部门" }}</small></td>
+                <td>{{ user.role }}</td>
+                <td>{{ user.employee_id }}</td>
+                <td>前台账号</td>
+                <td><span class="admin-status-badge" :class="user.enabled === false ? 'is-muted' : 'is-success'">{{ user.enabled === false ? "已停用" : "已启用" }}</span></td>
+                <td>{{ user.created_at ? user.created_at.slice(0, 10) : "—" }}</td>
+                <td>
+                  <div class="admin-action-group">
+                    <button type="button" title="编辑" @click="openUserEditor(user)">✎</button>
+                    <button type="button" :title="user.enabled === false ? '启用用户' : '停用用户'" @click="toggleWebUser(user)">⏻</button>
+                    <button type="button" title="删除" @click="removeWebUser(user)">⌫</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!filteredWebUsers.length"><td colspan="7" class="admin-empty-cell">还没有匹配的用户账号。</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </section>
+
+      <section v-else-if="false && activeTab === 'users'" class="admin-workarea">
         <div class="admin-list-panel admin-catalog-panel">
           <div class="admin-panel-header">
             <label class="admin-search">
@@ -3652,45 +4454,32 @@ function iconPath(name) {
             <span>停用 <strong>{{ webUsers.filter((user) => user.enabled === false).length }}</strong></span>
           </div>
 
-          <div class="admin-user-table-wrap">
-            <table class="admin-user-table">
-              <thead><tr><th>用户</th><th>工号</th><th>部门</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
-              <tbody>
-                <tr v-for="user in filteredWebUsers" :key="user.employee_id">
-                  <td><span class="admin-user-avatar">{{ Array.from(user.name || '用')[0] }}</span><strong>{{ user.name }}</strong></td>
-                  <td><code>{{ user.employee_id }}</code></td>
-                  <td>{{ user.department }}</td>
-                  <td>{{ user.role }}</td>
-                  <td><span class="admin-status" :class="{ off: user.enabled === false }">{{ user.enabled === false ? "停用" : "启用" }}</span></td>
-                  <td>{{ user.created_at ? user.created_at.slice(0, 10) : "—" }}</td>
-                  <td><div class="admin-user-row-actions">
-                    <button type="button" aria-label="编辑用户" @click="openUserEditor(user)">编辑</button>
-                    <button type="button" @click="toggleWebUser(user)">{{ user.enabled === false ? "启用" : "停用" }}</button>
-                    <button class="danger" type="button" aria-label="删除用户" @click="removeWebUser(user)">删除</button>
-                  </div></td>
-                </tr>
-                <tr v-if="!filteredWebUsers.length"><td colspan="7" class="admin-user-empty">还没有匹配的用户账号。</td></tr>
-              </tbody>
-            </table>
+          <div class="admin-catalog-grid admin-user-grid">
+            <article v-for="user in filteredWebUsers" :key="user.employee_id" class="admin-catalog-card admin-user-card">
+              <header class="admin-catalog-card-head">
+                <span class="admin-user-avatar">{{ Array.from(user.name || '用')[0] }}</span>
+                <div class="admin-catalog-title">
+                  <h2>{{ user.name }} <em>{{ user.role }}</em></h2>
+                  <p>{{ user.department }}</p>
+                </div>
+                <span class="admin-status" :class="{ off: user.enabled === false }">{{ user.enabled === false ? "停用" : "启用" }}</span>
+              </header>
+              <div class="admin-user-id"><span>工号</span><strong>{{ user.employee_id }}</strong></div>
+              <footer class="admin-catalog-foot">
+                <span>{{ user.created_at ? `创建于 ${user.created_at.slice(0, 10)}` : "已登记账号" }}</span>
+                <div class="admin-row-actions admin-catalog-actions">
+                  <button type="button" aria-label="编辑用户" @click="openUserEditor(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg></button>
+                  <button type="button" :aria-label="user.enabled === false ? '启用用户' : '停用用户'" @click="toggleWebUser(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('power')" :key="path" :d="path" /></svg></button>
+                  <button type="button" aria-label="删除用户" @click="removeWebUser(user)"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg></button>
+                </div>
+              </footer>
+            </article>
+            <p v-if="!filteredWebUsers.length" class="admin-field-hint">还没有匹配的用户账号。</p>
           </div>
         </div>
       </section>
 
-      <section v-else-if="activeTab === 'feedback'" class="admin-workarea admin-feedback-page">
-        <header class="admin-feedback-header">
-          <div>
-            <span>USER VOICE</span>
-            <h1>意见反馈</h1>
-            <p>查看用户在前台提交的问题、建议和其他反馈。</p>
-          </div>
-          <button class="admin-save-button" type="button" :disabled="feedbackLoading" @click="refreshFeedbackList">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('spark')" :key="path" :d="path" />
-            </svg>
-            {{ feedbackLoading ? "刷新中…" : "刷新反馈" }}
-          </button>
-        </header>
-
+      <section v-else-if="activeTab === 'feedback'" class="admin-page admin-feedback-page admin-feedback-table-page">
         <section class="admin-feedback-metrics" aria-label="反馈统计">
           <article>
             <span>全部反馈</span>
@@ -3729,9 +4518,42 @@ function iconPath(name) {
               <span>{{ feedbackCounts[category] }}</span>
             </button>
           </div>
+          <div class="admin-inline-filter-actions">
+            <button class="admin-secondary-button" type="button" :disabled="feedbackLoading" @click="refreshFeedbackList">
+              ↻ {{ feedbackLoading ? "刷新中…" : "刷新" }}
+            </button>
+          </div>
         </div>
 
         <p v-if="feedbackError" class="admin-catalog-error" role="alert">{{ feedbackError }}</p>
+
+        <section class="admin-table-card admin-feedback-table-card">
+          <table class="admin-data-table">
+            <thead>
+              <tr><th>类型</th><th>反馈内容</th><th>提交工号</th><th>联系方式</th><th>状态</th><th>提交时间</th><th class="align-right">操作</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in filteredFeedbackItems" :key="item.id">
+                <td><span class="admin-feedback-kind" :class="`is-${item.category}`">{{ feedbackCategoryLabel(item.category) }}</span></td>
+                <td class="admin-feedback-message-cell">{{ item.message }}</td>
+                <td><strong>{{ item.user_id || "—" }}</strong></td>
+                <td class="admin-desc-cell">{{ item.contact || "未填写" }}</td>
+                <td>
+                  <select :value="item.status || 'new'" aria-label="反馈处理状态" @change="setFeedbackStatus(item, $event.target.value)">
+                    <option value="new">新反馈</option>
+                    <option value="processing">处理中</option>
+                    <option value="resolved">已完成</option>
+                  </select>
+                </td>
+                <td>{{ formatFeedbackTime(item.created_at) }}</td>
+                <td><div class="admin-action-group"><button type="button" title="查看详情" @click="selectedFeedbackId = item.id">查看</button></div></td>
+              </tr>
+              <tr v-if="feedbackLoading"><td colspan="7" class="admin-empty-cell">正在加载反馈…</td></tr>
+              <tr v-else-if="!filteredFeedbackItems.length"><td colspan="7" class="admin-empty-cell">{{ feedbackItems.length ? "没有匹配的反馈" : "暂时还没有用户反馈" }}</td></tr>
+            </tbody>
+          </table>
+          <footer class="admin-table-footer"><span>共 {{ filteredFeedbackItems.length }} 条反馈</span></footer>
+        </section>
 
         <div class="admin-feedback-layout">
           <section class="admin-feedback-list" aria-label="反馈列表">
@@ -3799,6 +4621,23 @@ function iconPath(name) {
             <p>反馈正文、工号、语言和联系方式会显示在这里。</p>
           </article>
         </div>
+
+        <div v-if="selectedFeedback" class="admin-modal-backdrop admin-feedback-detail-backdrop" @click.self="selectedFeedbackId = ''">
+          <article class="admin-feedback-detail admin-feedback-detail-dialog" role="dialog" aria-modal="true" aria-label="反馈详情">
+            <header>
+              <div><em :class="`is-${selectedFeedback.category}`">{{ feedbackCategoryLabel(selectedFeedback.category) }}</em><span>反馈详情</span></div>
+              <button class="admin-icon-button" type="button" aria-label="关闭反馈详情" @click="selectedFeedbackId = ''">×</button>
+              <time>{{ formatFeedbackTime(selectedFeedback.created_at) }}</time>
+            </header>
+            <section><h2>反馈内容</h2><p>{{ selectedFeedback.message }}</p></section>
+            <dl>
+              <div><dt>提交工号</dt><dd>{{ selectedFeedback.user_id || "—" }}</dd></div>
+              <div><dt>界面语言</dt><dd>{{ selectedFeedback.locale || "—" }}</dd></div>
+              <div><dt>联系方式</dt><dd>{{ selectedFeedback.contact || "未填写" }}</dd></div>
+              <div><dt>反馈 ID</dt><dd>{{ selectedFeedback.id }}</dd></div>
+            </dl>
+          </article>
+        </div>
       </section>
 
       <div v-if="skillCatModalOpen" class="admin-modal-backdrop" style="z-index: 40;" @click.self="closeSkillCatManager">
@@ -3851,13 +4690,17 @@ function iconPath(name) {
               </div>
               <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeUserEditor"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button>
             </header>
-            <label class="admin-field"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
+            <nav class="admin-editor-directory" aria-label="用户编辑目录">
+              <button type="button" @click="scrollEditorSection('user-account-section')">账户信息</button>
+              <button type="button" @click="scrollEditorSection('user-permission-section')">登录权限</button>
+            </nav>
+            <label id="user-account-section" class="admin-field admin-editor-anchor"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
             <label class="admin-field"><span>姓名</span><input v-model="userForm.name" type="text" maxlength="64" required /></label>
             <div class="admin-kb-setting-grid">
               <label class="admin-field"><span>部门</span><input v-model="userForm.department" type="text" maxlength="64" placeholder="如 生产运营部" /></label>
               <label class="admin-field"><span>角色</span><input v-model="userForm.role" type="text" maxlength="64" placeholder="如 运行主管" /></label>
             </div>
-            <label class="admin-switch-field"><span><strong>允许登录</strong><small>关闭后，该工号现有会话也会被网关拒绝。</small></span><input v-model="userForm.enabled" type="checkbox" /></label>
+            <label id="user-permission-section" class="admin-switch-field admin-editor-anchor"><span><strong>允许登录</strong><small>关闭后，该工号现有会话也会被网关拒绝。</small></span><input v-model="userForm.enabled" type="checkbox" /></label>
             <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
             <footer>
               <button class="admin-cancel-button" type="button" :disabled="userSaving" @click="closeUserEditor">取消</button>
@@ -3971,23 +4814,23 @@ function iconPath(name) {
           aria-labelledby="model-editor-title"
           @submit.prevent="submitModelForm"
         >
-          <header class="admin-editor-header">
+          <header>
             <div>
               <h2 id="model-editor-title">{{ modelEditingId ? "编辑模型" : "新增模型" }}</h2>
               <p>{{ modelForm.type === "embedding" ? "Embedding 模型" : modelForm.type === "rerank" ? "Rerank 模型" : "对话模型" }}</p>
             </div>
-            <nav class="admin-editor-directory" aria-label="模型配置目录">
-              <strong>配置目录</strong>
-              <button type="button" @click="scrollToEditorSection('model-basic')">基础信息</button>
-              <button type="button" @click="scrollToEditorSection('model-connection')">真实连接</button>
-              <button type="button" @click="scrollToEditorSection('model-display')">类型与展示</button>
-            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回模型列表" @click="closeModelForm">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
             </button>
           </header>
 
-          <section id="model-basic" class="admin-model-editor-section admin-editor-anchor-section">
+          <nav class="admin-editor-directory" aria-label="模型编辑目录">
+            <button type="button" @click="scrollEditorSection('model-basic-section')">基础信息</button>
+            <button type="button" @click="scrollEditorSection('model-connection-section')">连接配置</button>
+            <button type="button" @click="scrollEditorSection('model-display-section')">类型与展示</button>
+          </nav>
+
+          <section id="model-basic-section" class="admin-model-editor-section admin-editor-anchor">
             <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>用于模型目录展示和运行时路由</span></div>
             <div class="admin-field-grid">
               <label class="admin-field"><span>模型 ID <em>前台选择时提交</em></span><input v-model="modelForm.id" type="text" maxlength="96" :readonly="!!modelEditingId" placeholder="如 qwen-plus" /></label>
@@ -3996,7 +4839,7 @@ function iconPath(name) {
             </div>
           </section>
 
-          <section id="model-connection" class="admin-model-editor-section admin-editor-anchor-section">
+          <section id="model-connection-section" class="admin-model-editor-section admin-editor-anchor">
             <div class="admin-model-editor-section-title"><strong>真实连接</strong><span>保存后同步写入服务器 Provider 配置与受权限保护的凭据池</span></div>
             <label class="admin-field">
               <span>API Base URL <em>包含服务版本路径，如 /v1</em></span>
@@ -4025,7 +4868,7 @@ function iconPath(name) {
             </p>
           </section>
 
-          <section id="model-display" class="admin-model-editor-section admin-editor-anchor-section">
+          <section id="model-display-section" class="admin-model-editor-section admin-editor-anchor">
             <div class="admin-model-editor-section-title"><strong>类型与展示</strong><span>Embedding 模型必须填写准确的输出维度</span></div>
             <div class="admin-field-grid">
               <label class="admin-field"><span>模型类型</span><select v-model="modelForm.type" :disabled="!!modelEditingId && modelForm.source === 'system'"><option value="chat">对话模型</option><option value="embedding">Embedding 模型</option><option value="rerank">Rerank 模型</option></select></label>
@@ -4052,22 +4895,22 @@ function iconPath(name) {
           aria-labelledby="database-editor-title"
           @submit.prevent="submitDbForm"
         >
-          <header class="admin-editor-header">
+          <header>
             <div>
               <h2 id="database-editor-title">{{ dbEditingId ? "编辑数据库连接" : "新增数据库连接" }}</h2>
               <p>五类数据库连接 · Skill 按连接 ID 和表级范围调用数据库 MCP</p>
             </div>
-            <nav class="admin-editor-directory" aria-label="数据库配置目录">
-              <strong>配置目录</strong>
-              <button type="button" @click="scrollToEditorSection('database-basic')">基础信息</button>
-              <button type="button" @click="scrollToEditorSection('database-connection')">连接与凭据</button>
-            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回数据库列表" @click="closeDbForm">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
             </button>
           </header>
 
-          <section id="database-basic" class="admin-model-editor-section admin-editor-anchor-section">
+          <nav class="admin-editor-directory" aria-label="数据库编辑目录">
+            <button type="button" @click="scrollEditorSection('database-basic-section')">基础信息</button>
+            <button type="button" @click="scrollEditorSection('database-connection-section')">连接与凭据</button>
+          </nav>
+
+          <section id="database-basic-section" class="admin-model-editor-section admin-editor-anchor">
             <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>连接 ID 供技能勾选，创建后不可修改</span></div>
             <div class="admin-field-grid">
               <label class="admin-field"><span>连接 ID <em>字母/数字/-_，≤48</em></span><input v-model="dbForm.id" type="text" maxlength="48" :readonly="!!dbEditingId" placeholder="如 plant_server_a" required /></label>
@@ -4076,7 +4919,7 @@ function iconPath(name) {
             </div>
           </section>
 
-          <section id="database-connection" class="admin-model-editor-section admin-editor-anchor-section">
+          <section id="database-connection-section" class="admin-model-editor-section admin-editor-anchor">
             <div class="admin-model-editor-section-title"><strong>连接与凭据</strong><span>保存后写入服务器凭据池并物化独立 stdio MCP</span></div>
             <div class="admin-field-grid">
               <label v-if="dbForm.type === 'sqlite'" class="admin-field admin-field-wide"><span>服务器数据库文件绝对路径</span><input v-model="dbForm.databasePath" type="text" maxlength="1024" placeholder="/data/databases/app.db" required /></label>
@@ -4116,11 +4959,8 @@ function iconPath(name) {
           aria-labelledby="skill-editor-title"
           @submit.prevent="saveSkill"
         >
-          <header class="admin-editor-header">
+          <header>
             <h2 id="skill-editor-title">{{ selectedSkillName ? "编辑技能" : "新建技能" }}</h2>
-            <nav class="admin-editor-directory" aria-label="技能配置目录">
-              <strong>配置目录</strong><button type="button" @click="scrollToEditorSection('skill-basic')">基础信息</button><button type="button" @click="scrollToEditorSection('skill-content')">技能正文</button><button type="button" @click="scrollToEditorSection('skill-tools')">可用工具</button><button type="button" @click="scrollToEditorSection('skill-database')">数据库授权</button><button v-if="selectedSkillName" type="button" @click="scrollToEditorSection('skill-versions')">版本历史</button>
-            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4128,11 +4968,19 @@ function iconPath(name) {
             </button>
           </header>
 
-          <p class="admin-field-hint">
+          <nav class="admin-editor-directory" aria-label="技能编辑目录">
+            <button type="button" @click="scrollEditorSection('skill-basic-section')">基础信息</button>
+            <button type="button" @click="scrollEditorSection('skill-content-section')">技能正文</button>
+            <button type="button" @click="scrollEditorSection('skill-tools-section')">可用工具</button>
+            <button type="button" @click="scrollEditorSection('skill-database-section')">数据库授权</button>
+            <button v-if="selectedSkillName" type="button" @click="scrollEditorSection('skill-version-section')">版本历史</button>
+          </nav>
+
+          <p id="skill-basic-section" class="admin-field-hint admin-editor-anchor">
             纯文本 SOP 技能：写清楚“何时触发、按什么步骤做、输出什么”。保存后即写入服务器技能库，可被专家绑定、被用户在技能市场安装。
           </p>
 
-          <div id="skill-basic" class="admin-field-grid admin-editor-anchor-section">
+          <div class="admin-field-grid">
             <label class="admin-field">
               <span>技能名称（英文 / 数字 / - _，创建后不可改）</span>
               <input
@@ -4160,7 +5008,7 @@ function iconPath(name) {
             <span>描述（一句话说明这个技能是干什么的）</span>
             <textarea v-model="skillForm.description" rows="2" maxlength="300" required></textarea>
           </label>
-          <label id="skill-content" class="admin-field admin-editor-anchor-section">
+          <label id="skill-content-section" class="admin-field admin-editor-anchor">
             <span>技能正文 / SOP（Markdown，Agent 启用后按此执行）</span>
             <textarea
               v-model="skillForm.content"
@@ -4170,7 +5018,7 @@ function iconPath(name) {
             ></textarea>
           </label>
 
-          <label id="skill-tools" class="admin-field admin-editor-anchor-section">
+          <label id="skill-tools-section" class="admin-field admin-editor-anchor">
             <span>技能可用工具 <em>（启用该技能时自动加载；未勾选则沿用会话默认工具）</em></span>
           </label>
           <div class="admin-toolset-grid admin-expert-picker-grid compact">
@@ -4208,7 +5056,7 @@ function iconPath(name) {
             </label>
           </div>
 
-          <label id="skill-database" class="admin-field admin-editor-anchor-section">
+          <label id="skill-database-section" class="admin-field admin-editor-anchor">
             <span>数据库授权范围 <em>（连接 → 库 / Schema → 表）</em></span>
           </label>
           <p class="admin-field-hint">
@@ -4267,7 +5115,7 @@ function iconPath(name) {
             </section>
           </div>
 
-          <section v-if="selectedSkillName" id="skill-versions" class="admin-skill-version-panel admin-editor-anchor-section">
+          <section v-if="selectedSkillName" id="skill-version-section" class="admin-skill-version-panel admin-editor-anchor">
             <div class="admin-skill-version-title">
               <strong>版本历史</strong>
               <span>当前生效：v{{ activeSkillVersion || skillForm.version }}</span>
@@ -4310,11 +5158,8 @@ function iconPath(name) {
           aria-labelledby="expert-editor-title"
           @submit.prevent="saveExpert"
         >
-          <header class="admin-editor-header">
+          <header>
             <h2 id="expert-editor-title">{{ selectedExpertName ? "编辑专家" : "新增专家" }}</h2>
-            <nav class="admin-editor-directory" aria-label="专家配置目录">
-              <strong>配置目录</strong><button type="button" @click="scrollToEditorSection('expert-basic')">基础信息</button><button type="button" @click="scrollToEditorSection('expert-persona')">人设方法</button><button type="button" @click="scrollToEditorSection('expert-tools')">工具链</button><button type="button" @click="scrollToEditorSection('expert-skills')">技能</button><button type="button" @click="scrollToEditorSection('expert-knowledge')">知识库</button><button type="button" @click="scrollToEditorSection('expert-display')">展示设置</button>
-            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4322,7 +5167,16 @@ function iconPath(name) {
             </button>
           </header>
 
-          <div id="expert-basic" class="admin-field-grid admin-editor-anchor-section">
+          <nav class="admin-editor-directory" aria-label="专家编辑目录">
+            <button type="button" @click="scrollEditorSection('expert-basic-section')">基础信息</button>
+            <button type="button" @click="scrollEditorSection('expert-prompt-section')">人设与方法</button>
+            <button type="button" @click="scrollEditorSection('expert-tools-section')">工具链</button>
+            <button type="button" @click="scrollEditorSection('expert-skills-section')">技能</button>
+            <button type="button" @click="scrollEditorSection('expert-knowledge-section')">知识库</button>
+            <button type="button" @click="scrollEditorSection('expert-display-section')">分类与展示</button>
+          </nav>
+
+          <div id="expert-basic-section" class="admin-field-grid admin-editor-anchor">
             <label class="admin-field">
               <span>专家昵称</span>
               <input v-model="expertForm.name" type="text" maxlength="16" required />
@@ -4336,7 +5190,7 @@ function iconPath(name) {
             <span>描述</span>
             <textarea v-model="expertForm.description" rows="3" maxlength="140" required></textarea>
           </label>
-          <label id="expert-persona" class="admin-field admin-editor-anchor-section">
+          <label id="expert-prompt-section" class="admin-field admin-editor-anchor">
             <span>人设 <em>（专家身份/口吻/边界，留空则用角色+描述自动合成）</em></span>
             <textarea
               v-model="expertForm.rolePrompt"
@@ -4363,7 +5217,7 @@ function iconPath(name) {
           <p class="admin-field-hint">
             以上"人设 + 方法论 + 输出格式"会合成为该专家的指令，用户召唤后随任务下发给 AI。知识库 / 专家团为后续阶段。
           </p>
-          <label id="expert-tools" class="admin-field admin-editor-anchor-section">
+          <label id="expert-tools-section" class="admin-field admin-editor-anchor">
             <span>工具链 <em>（勾选该专家可用的工具集；不勾 = 用平台默认全部）</em></span>
           </label>
           <div class="admin-toolset-grid admin-expert-picker-grid">
@@ -4407,7 +5261,7 @@ function iconPath(name) {
             </label>
           </div>
 
-          <label id="expert-skills" class="admin-field admin-editor-anchor-section">
+          <label id="expert-skills-section" class="admin-field admin-editor-anchor">
             <span>技能 <em>（勾选该专家加载的技能/SOP；召唤时随任务下发，让它按技能说明执行）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
@@ -4440,7 +5294,7 @@ function iconPath(name) {
             <p v-else-if="!filteredExpertSkills.length" class="admin-field-hint">没有匹配的技能，换个关键词。</p>
           </div>
 
-          <label id="expert-knowledge" class="admin-field admin-editor-anchor-section">
+          <label id="expert-knowledge-section" class="admin-field admin-editor-anchor">
             <span>知识库 <em>（勾选该专家可检索的知识库；召唤时随任务授权 kb_search 的检索范围）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
@@ -4473,7 +5327,7 @@ function iconPath(name) {
             <p v-else-if="!filteredExpertKnowledge.length" class="admin-field-hint">没有匹配的知识库，换个关键词。</p>
           </div>
 
-          <div id="expert-display" class="admin-field-grid admin-editor-anchor-section">
+          <div id="expert-display-section" class="admin-field-grid admin-editor-anchor">
             <label class="admin-field">
               <span>分类</span>
               <select v-model="expertForm.category">
@@ -4523,11 +5377,8 @@ function iconPath(name) {
           aria-labelledby="team-editor-title"
           @submit.prevent="saveTeam"
         >
-          <header class="admin-editor-header">
+          <header>
             <h2 id="team-editor-title">{{ selectedTeamName ? "编辑专家团" : "新增专家团" }}</h2>
-            <nav class="admin-editor-directory" aria-label="专家团配置目录">
-              <strong>配置目录</strong><button type="button" @click="scrollToEditorSection('team-basic')">基础信息</button><button type="button" @click="scrollToEditorSection('team-leader')">团长编排</button><button type="button" @click="scrollToEditorSection('team-members')">成员专家</button>
-            </nav>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4535,7 +5386,13 @@ function iconPath(name) {
             </button>
           </header>
 
-          <label id="team-basic" class="admin-field admin-editor-anchor-section">
+          <nav class="admin-editor-directory" aria-label="专家团编辑目录">
+            <button type="button" @click="scrollEditorSection('team-basic-section')">基础信息</button>
+            <button type="button" @click="scrollEditorSection('team-orchestration-section')">编排说明</button>
+            <button type="button" @click="scrollEditorSection('team-members-section')">成员专家</button>
+          </nav>
+
+          <label id="team-basic-section" class="admin-field admin-editor-anchor">
             <span>团名</span>
             <input v-model="teamForm.name" type="text" maxlength="20" required />
           </label>
@@ -4555,11 +5412,11 @@ function iconPath(name) {
               <input v-model="teamForm.initials" type="text" maxlength="2" />
             </label>
           </div>
-          <label id="team-leader" class="admin-field admin-editor-anchor-section">
+          <label id="team-orchestration-section" class="admin-field admin-editor-anchor">
             <span>团长编排说明 <em>（可选；团长拆解/分派/整合的总体要求，系统会自动补默认编排指令）</em></span>
             <textarea v-model="teamForm.leaderPrompt" rows="4" placeholder="例：按「现状 → 分析 → 建议 → 风险」组织；各成员结果须注明出处后再整合。"></textarea>
           </label>
-          <label id="team-members" class="admin-field admin-editor-anchor-section">
+          <label id="team-members-section" class="admin-field admin-editor-anchor">
             <span>成员专家 <em>（从已发布专家里选；召唤本团时由团长拆解任务并委派给他们）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
@@ -4688,7 +5545,12 @@ function iconPath(name) {
             </button>
           </header>
 
-          <label class="admin-field">
+          <nav class="admin-editor-directory" aria-label="知识库设置目录">
+            <button type="button" @click="scrollEditorSection('knowledge-basic-section')">基础信息</button>
+            <button type="button" @click="scrollEditorSection('knowledge-index-section')">索引与检索</button>
+          </nav>
+
+          <label id="knowledge-basic-section" class="admin-field admin-editor-anchor">
             <span>知识库名称</span>
             <div class="admin-knowledge-name-field">
               <span class="admin-knowledge-settings-avatar" :class="knowledgeForm.color">{{ knowledgeForm.initials || makeInitials(knowledgeForm.name, '知') }}</span>
@@ -4701,7 +5563,7 @@ function iconPath(name) {
             <textarea v-model="knowledgeForm.description" rows="4" maxlength="180" required></textarea>
           </label>
 
-          <div class="admin-kb-settings-divider"><strong>索引与检索</strong><span>修改 Embedding 后请到文件明细执行“重建索引”</span></div>
+          <div id="knowledge-index-section" class="admin-kb-settings-divider admin-editor-anchor"><strong>索引与检索</strong><span>修改 Embedding 后请到文件明细执行“重建索引”</span></div>
           <div class="admin-kb-setting-grid">
             <label class="admin-field"><span>分段最大长度</span><input v-model.number="knowledgeForm.chunkSize" type="number" min="100" max="4000" step="50" /></label>
             <label class="admin-field"><span>分段重叠长度</span><input v-model.number="knowledgeForm.chunkOverlap" type="number" min="0" :max="Math.floor(knowledgeForm.chunkSize / 2)" step="10" /></label>
@@ -4729,6 +5591,12 @@ function iconPath(name) {
           aria-modal="true"
           aria-labelledby="knowledge-create-title"
         >
+          <nav class="admin-editor-directory admin-knowledge-create-directory" aria-label="知识库创建目录">
+            <button type="button" :class="{ active: knowledgeCreateStep === 'upload' }" @click="goToKnowledgeStep('upload')">1 数据源</button>
+            <button type="button" :class="{ active: knowledgeCreateStep === 'chunk' }" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('chunk')">2 分段</button>
+            <button type="button" :class="{ active: knowledgeCreateStep === 'index' }" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('index')">3 索引</button>
+            <button type="button" :class="{ active: knowledgeCreateStep === 'retrieval' }" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('retrieval')">4 检索</button>
+          </nav>
           <template v-if="knowledgeCreateStep === 'upload'">
             <header class="admin-knowledge-create-header">
               <h2 id="knowledge-create-title">选择数据源</h2>
