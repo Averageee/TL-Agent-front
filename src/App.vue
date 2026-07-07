@@ -496,10 +496,12 @@ async function doLogout() {
 }
 
 const sidebarWidthStorageKey = "hermes_workspace_sidebar_width_v3";
+const sidebarCollapsedStorageKey = "hermes_workspace_sidebar_collapsed_v1";
 const storedSidebarWidth = Number(localStorage.getItem(sidebarWidthStorageKey));
 const sidebarWidth = ref(Number.isFinite(storedSidebarWidth) && storedSidebarWidth >= 180
   ? Math.min(360, storedSidebarWidth)
   : 288);
+const sidebarCollapsed = ref(localStorage.getItem(sidebarCollapsedStorageKey) === "1");
 const inspectorOpen = ref(localStorage.getItem("hermes_inspector_open") !== "0");
 let resizingSidebar = false;
 
@@ -508,7 +510,20 @@ function setInspectorOpen(open) {
   localStorage.setItem("hermes_inspector_open", open ? "1" : "0");
 }
 
+function setSidebarCollapsed(collapsed) {
+  sidebarCollapsed.value = collapsed;
+  localStorage.setItem(sidebarCollapsedStorageKey, collapsed ? "1" : "0");
+}
+
+function toggleSidebarCollapsed() {
+  setSidebarCollapsed(!sidebarCollapsed.value);
+}
+
 function startSidebarResize(event) {
+  if (sidebarCollapsed.value) {
+    setSidebarCollapsed(false);
+    sidebarWidth.value = Math.min(360, Math.max(180, event.clientX || sidebarWidth.value));
+  }
   resizingSidebar = true;
   document.body.classList.add("is-resizing-sidebar");
   event.preventDefault();
@@ -516,6 +531,7 @@ function startSidebarResize(event) {
 
 function resizeSidebar(event) {
   if (!resizingSidebar) return;
+  if (sidebarCollapsed.value) setSidebarCollapsed(false);
   sidebarWidth.value = Math.min(360, Math.max(180, event.clientX));
 }
 
@@ -529,6 +545,7 @@ function stopSidebarResize() {
 function resizeSidebarByKeyboard(event) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
+  if (sidebarCollapsed.value) setSidebarCollapsed(false);
   const delta = event.key === "ArrowRight" ? 10 : -10;
   sidebarWidth.value = Math.min(360, Math.max(180, sidebarWidth.value + delta));
   localStorage.setItem(sidebarWidthStorageKey, String(sidebarWidth.value));
@@ -2218,7 +2235,10 @@ function iconPath(name) {
   <div
     v-else
     class="app-shell"
-    :class="{ 'inspector-collapsed': !inspectorOpen || (activeSection !== 'home' && activeSection !== 'task') }"
+    :class="{
+      'inspector-collapsed': !inspectorOpen || (activeSection !== 'home' && activeSection !== 'task'),
+      'sidebar-collapsed': sidebarCollapsed
+    }"
     :data-theme="isDark ? 'dark' : 'light'"
     :style="{ '--sidebar-width': `${sidebarWidth}px` }"
   >
@@ -2231,6 +2251,15 @@ function iconPath(name) {
             <small>智能工作空间</small>
           </span>
         </div>
+        <button
+          class="sidebar-brand-collapse"
+          type="button"
+          :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-expanded="!sidebarCollapsed"
+          @click="toggleSidebarCollapsed"
+        >
+          <span aria-hidden="true">{{ sidebarCollapsed ? '»' : '«' }}</span>
+        </button>
       </div>
 
       <div class="sidebar-search-row">
@@ -2417,11 +2446,8 @@ function iconPath(name) {
           </svg>
           <strong>Chat</strong>
         </div>
-        <div class="workspace-chatbar-actions">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg>
-          <span aria-hidden="true">•••</span>
+        <div v-if="!inspectorOpen" class="workspace-chatbar-actions">
           <button
-            v-if="!inspectorOpen"
             class="inspector-reopen-button"
             type="button"
             aria-label="展开 Agent 工作面板"

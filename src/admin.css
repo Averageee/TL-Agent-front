@@ -2929,76 +2929,11 @@
   font-size: 14px;
 }
 
-.admin-feedback-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.admin-feedback-metrics article {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 72px;
-  padding: 0 18px;
-  border: 1px solid #e5e8ec;
-  border-radius: 13px;
-  background: #fff;
-}
-
-.admin-feedback-metrics span {
-  color: #68727f;
-  font-size: 13px;
-}
-
-.admin-feedback-metrics strong {
-  color: #202730;
-  font-size: 25px;
-}
-
 .admin-feedback-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-}
-
-.admin-feedback-search {
-  width: min(430px, 46%);
-}
-
-.admin-feedback-filters {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.admin-feedback-filters button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0 12px;
-  color: #65707c;
-  border: 1px solid #e2e6ea;
-  border-radius: 9px;
-  background: #fff;
-  font-size: 13px;
-}
-
-.admin-feedback-filters button span {
-  min-width: 19px;
-  padding: 1px 5px;
-  border-radius: 10px;
-  background: #f0f2f4;
-  text-align: center;
-  font-size: 11px;
-}
-
-.admin-feedback-filters button.active {
-  color: #087f67;
-  border-color: rgba(19, 161, 130, 0.35);
-  background: #effaf6;
 }
 
 .admin-feedback-layout {
@@ -3188,17 +3123,9 @@
 }
 
 @media (max-width: 1050px) {
-  .admin-feedback-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .admin-feedback-toolbar {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .admin-feedback-search {
-    width: 100%;
   }
 
   .admin-feedback-layout {
@@ -4709,7 +4636,6 @@
   color: #032c55;
 }
 
-.admin-feedback-page .admin-feedback-metrics article,
 .admin-feedback-detail,
 .admin-feedback-list,
 .admin-feedback-toolbar {
@@ -5388,12 +5314,7 @@
 
 .admin-feedback-table-page .admin-feedback-header { align-items: center; justify-content: flex-end; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .admin-feedback-table-page .admin-feedback-header > div { display: none; }
-.admin-feedback-table-page .admin-feedback-metrics { display: none; }
 .admin-feedback-table-page .admin-feedback-toolbar { display: flex; flex-wrap: nowrap; gap: 12px; padding: 10px 14px; border: 1px solid var(--admin-border-strong); border-radius: 4px; background: #fff; }
-.admin-feedback-table-page .admin-feedback-search { display: flex; flex: 1 1 auto; width: auto; height: 38px; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid #c6d2df; border-radius: 3px; background: #fff; }
-.admin-feedback-table-page .admin-feedback-search input { width: 100%; border: 0; outline: 0; background: transparent; font-size: 12px; }
-.admin-feedback-table-page .admin-feedback-filters { flex: 0 0 auto; gap: 5px; }
-.admin-feedback-table-page .admin-feedback-filters button { min-height: 34px; padding: 0 9px; border-radius: 3px; font-size: 11px; }
 .admin-feedback-table-page .admin-feedback-layout { display: none; }
 .admin-feedback-table-page .admin-table-card { grid-row: 3; }
 .admin-feedback-table-page .admin-catalog-error { position: absolute; right: 18px; top: 118px; z-index: 2; }
@@ -5467,7 +5388,7 @@
 .admin-skills-page .admin-tab-strip,
 .admin-tools-page .admin-tab-strip,
 .admin-experts-page .admin-tab-strip { padding: 6px; }
-.admin-experts-page { height: calc(100vh - 64px); overflow: hidden; }
+.admin-experts-page { min-height: 0; overflow: hidden; }
 .admin-experts-page .admin-filter-bar { flex-wrap: nowrap; }
 .admin-experts-page .admin-expert-card-grid { min-height: 0; overflow-y: auto; }
 
@@ -5497,8 +5418,7 @@
 .admin-user-management-page .admin-search-field,
 .admin-user-management-page .admin-filter-bar select,
 .admin-knowledge-page .admin-search-field,
-.admin-knowledge-page .admin-filter-bar select,
-.admin-feedback-table-page .admin-feedback-search { height: 34px; }
+.admin-knowledge-page .admin-filter-bar select { height: 34px; }
 .admin-user-management-page .admin-primary-button,
 .admin-knowledge-page .admin-primary-button,
 .admin-feedback-table-page .admin-secondary-button { min-height: 32px; padding: 0 10px; font-size: 10px; }

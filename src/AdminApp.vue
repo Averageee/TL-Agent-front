@@ -595,6 +595,7 @@ const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示
 const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
 const modelSearch = ref("");
 const modelCategory = ref("chat");
+const modelSubnavOpen = ref(false);
 const modelVendorFilter = ref("all");
 const modelStatusFilter = ref("all");
 const modelFormOpen = ref(false);
@@ -606,6 +607,9 @@ const modelForm = ref(createEmptyModel());
 // 前台用户白名单:工号 + 姓名登录，无密码。
 const webUsers = ref([]);
 const userSearch = ref("");
+const userNameSearch = ref("");
+const userEmployeeSearch = ref("");
+const userDepartmentSearch = ref("");
 const userEditorOpen = ref(false);
 const userEditingId = ref("");
 const userSaving = ref(false);
@@ -677,6 +681,7 @@ async function setDashboardRange(range) {
 onMounted(async () => {
   const initialTab = adminTabFromLocation();
   if (initialTab === "models") modelCategory.value = modelCategoryFromLocation();
+  modelSubnavOpen.value = initialTab === "models";
   activeTab.value = initialTab;
   const currentPath = String(window.location.pathname || "/").replace(/\/+$/, "") || "/";
   const initialPath = initialTab === "models" ? ADMIN_MODEL_PATHS[modelCategory.value] : ADMIN_TAB_PATHS[initialTab];
@@ -722,13 +727,27 @@ async function refreshWebUsers() {
 
 const filteredWebUsers = computed(() => {
   const keyword = userSearch.value.trim().toLowerCase();
+  const nameKeyword = userNameSearch.value.trim().toLowerCase();
+  const employeeKeyword = userEmployeeSearch.value.trim().toLowerCase();
+  const departmentKeyword = userDepartmentSearch.value.trim().toLowerCase();
   return webUsers.value.filter((user) => {
     if (userStatusFilter.value === "active" && user.enabled === false) return false;
     if (userStatusFilter.value === "disabled" && user.enabled !== false) return false;
-    if (!keyword) return true;
-    return `${user.employee_id} ${user.name} ${user.department} ${user.role}`.toLowerCase().includes(keyword);
+    if (nameKeyword && !String(user.name || "").toLowerCase().includes(nameKeyword)) return false;
+    if (employeeKeyword && !String(user.employee_id || "").toLowerCase().includes(employeeKeyword)) return false;
+    if (departmentKeyword && !`${user.department || ""} ${user.role || ""}`.toLowerCase().includes(departmentKeyword)) return false;
+    if (keyword && !`${user.employee_id} ${user.name} ${user.department} ${user.role}`.toLowerCase().includes(keyword)) return false;
+    return true;
   });
 });
+
+function resetUserFilters() {
+  userSearch.value = "";
+  userNameSearch.value = "";
+  userEmployeeSearch.value = "";
+  userDepartmentSearch.value = "";
+  userStatusFilter.value = "all";
+}
 
 function openUserCreator() {
   userEditingId.value = "";
@@ -1493,6 +1512,9 @@ const feedbackItems = ref([]);
 const feedbackLoading = ref(false);
 const feedbackError = ref("");
 const feedbackSearch = ref("");
+const feedbackUserSearch = ref("");
+const feedbackMessageSearch = ref("");
+const feedbackContactSearch = ref("");
 const feedbackCategory = ref("all");
 const selectedFeedbackId = ref("");
 const userStatusFilter = ref("all");
@@ -1553,14 +1575,26 @@ const feedbackCounts = computed(() => ({
 
 const filteredFeedbackItems = computed(() => {
   const keyword = feedbackSearch.value.trim().toLowerCase();
+  const userKeyword = feedbackUserSearch.value.trim().toLowerCase();
+  const messageKeyword = feedbackMessageSearch.value.trim().toLowerCase();
+  const contactKeyword = feedbackContactSearch.value.trim().toLowerCase();
   return feedbackItems.value.filter((item) => {
     if (feedbackCategory.value !== "all" && item.category !== feedbackCategory.value) return false;
-    if (!keyword) return true;
-    return `${item.id || ""} ${item.user_id || ""} ${item.message || ""} ${item.contact || ""}`
-      .toLowerCase()
-      .includes(keyword);
+    if (userKeyword && !String(item.user_id || "").toLowerCase().includes(userKeyword)) return false;
+    if (messageKeyword && !String(item.message || "").toLowerCase().includes(messageKeyword)) return false;
+    if (contactKeyword && !String(item.contact || "").toLowerCase().includes(contactKeyword)) return false;
+    if (keyword && !`${item.id || ""} ${item.user_id || ""} ${item.message || ""} ${item.contact || ""}`.toLowerCase().includes(keyword)) return false;
+    return true;
   });
 });
+
+function resetFeedbackFilters() {
+  feedbackSearch.value = "";
+  feedbackUserSearch.value = "";
+  feedbackMessageSearch.value = "";
+  feedbackContactSearch.value = "";
+  feedbackCategory.value = "all";
+}
 
 const selectedFeedback = computed(() =>
   filteredFeedbackItems.value.find((item) => item.id === selectedFeedbackId.value)
@@ -2118,6 +2152,7 @@ function rememberAdminPage(tab) {
 function selectModelCategory(category) {
   const target = ADMIN_MODEL_PATHS[category] ? category : "chat";
   modelCategory.value = target;
+  modelSubnavOpen.value = true;
   const path = ADMIN_MODEL_PATHS[target];
   if (normalizeAdminPath() !== path) window.history.pushState({ adminTab: "models", modelCategory: target }, "", path);
   activateAdminTab("models");
@@ -2334,12 +2369,23 @@ function switchAdminTab(tab) {
   if (normalizeAdminPath() !== targetPath) {
     window.history.pushState({ adminTab: targetTab }, "", targetPath);
   }
+  modelSubnavOpen.value = targetTab === "models";
   activateAdminTab(targetTab);
+}
+
+function toggleModelNav() {
+  if (activeTab.value === "models") {
+    modelSubnavOpen.value = !modelSubnavOpen.value;
+    return;
+  }
+  modelSubnavOpen.value = true;
+  switchAdminTab("models");
 }
 
 function syncAdminTabFromHistory() {
   const tab = adminTabFromLocation();
   if (tab === "models") modelCategory.value = modelCategoryFromLocation();
+  modelSubnavOpen.value = tab === "models";
   activateAdminTab(tab);
 }
 
@@ -3160,12 +3206,12 @@ function iconPath(name) {
 
       <nav class="admin-nav" aria-label="后台导航">
         <template v-for="tab in tabs" :key="tab.key">
-          <button type="button" :class="{ active: activeTab === tab.key }" @click="switchAdminTab(tab.key)">
+          <button type="button" :class="{ active: activeTab === tab.key }" @click="tab.key === 'models' ? toggleModelNav() : switchAdminTab(tab.key)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(tab.icon)" :key="path" :d="path" /></svg>
             {{ tab.label }}
             <span v-if="tab.key === 'models'" class="admin-nav-caret">⌄</span>
           </button>
-          <div v-if="tab.key === 'models' && activeTab === 'models'" class="admin-model-subnav" aria-label="模型管理子菜单">
+          <div v-if="tab.key === 'models' && activeTab === 'models' && modelSubnavOpen" class="admin-model-subnav" aria-label="模型管理子菜单">
             <button v-for="category in modelCategoryTabs" :key="category.key" type="button" :class="{ active: modelCategory === category.key }" @click="selectModelCategory(category.key)">
               <i aria-hidden="true"></i><span>{{ category.label }}</span><small>{{ category.count }}</small>
             </button>
@@ -3843,17 +3889,15 @@ function iconPath(name) {
       </section>
 
       <section v-else-if="activeTab === 'users'" class="admin-page admin-user-management-page">
-        <section class="admin-filter-bar">
-          <label class="admin-search-field">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
-            <input v-model="userSearch" type="search" placeholder="搜索用户名、工号、部门或角色" />
-          </label>
-          <select v-model="userStatusFilter">
-            <option value="all">全部状态</option>
-            <option value="active">已启用</option>
-            <option value="disabled">已停用</option>
-          </select>
+        <section class="admin-filter-bar admin-multi-filter-bar">
+          <div class="admin-field-filter-grid">
+            <label><span>用户名称</span><input v-model="userNameSearch" type="search" placeholder="请输入用户名称" /></label>
+            <label><span>登录工号</span><input v-model="userEmployeeSearch" type="search" placeholder="请输入登录工号" /></label>
+            <label><span>部门 / 角色</span><input v-model="userDepartmentSearch" type="search" placeholder="请输入部门或角色" /></label>
+            <label><span>用户状态</span><select v-model="userStatusFilter"><option value="all">全部状态</option><option value="active">已启用</option><option value="disabled">已停用</option></select></label>
+          </div>
           <div class="admin-inline-filter-actions">
+            <button class="admin-secondary-button" type="button" @click="resetUserFilters">↻ 重置</button>
             <button class="admin-primary-button" type="button" @click="openUserCreator">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
               新增用户
@@ -3898,45 +3942,15 @@ function iconPath(name) {
       </section>
 
       <section v-else-if="activeTab === 'feedback'" class="admin-page admin-feedback-page admin-feedback-table-page">
-        <section class="admin-feedback-metrics" aria-label="反馈统计">
-          <article>
-            <span>全部反馈</span>
-            <strong>{{ feedbackCounts.all }}</strong>
-          </article>
-          <article>
-            <span>问题反馈</span>
-            <strong>{{ feedbackCounts.issue }}</strong>
-          </article>
-          <article>
-            <span>功能建议</span>
-            <strong>{{ feedbackCounts.suggestion }}</strong>
-          </article>
-          <article>
-            <span>其他</span>
-            <strong>{{ feedbackCounts.other }}</strong>
-          </article>
-        </section>
-
-        <div class="admin-feedback-toolbar">
-          <label class="admin-search admin-feedback-search">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('search')" :key="path" :d="path" />
-            </svg>
-            <input v-model="feedbackSearch" type="search" placeholder="搜索工号、反馈内容或联系方式" />
-          </label>
-          <div class="admin-feedback-filters" aria-label="反馈类型">
-            <button
-              v-for="category in ['all', 'issue', 'suggestion', 'other']"
-              :key="category"
-              type="button"
-              :class="{ active: feedbackCategory === category }"
-              @click="feedbackCategory = category"
-            >
-              {{ category === "all" ? "全部" : feedbackCategoryLabel(category) }}
-              <span>{{ feedbackCounts[category] }}</span>
-            </button>
+        <div class="admin-feedback-toolbar admin-multi-filter-bar">
+          <div class="admin-field-filter-grid">
+            <label><span>提交工号</span><input v-model="feedbackUserSearch" type="search" placeholder="请输入提交工号" /></label>
+            <label><span>反馈内容</span><input v-model="feedbackMessageSearch" type="search" placeholder="请输入反馈关键词" /></label>
+            <label><span>联系方式</span><input v-model="feedbackContactSearch" type="search" placeholder="请输入联系方式" /></label>
+            <label><span>反馈类型</span><select v-model="feedbackCategory"><option value="all">全部类型（{{ feedbackCounts.all }}）</option><option value="issue">问题反馈（{{ feedbackCounts.issue }}）</option><option value="suggestion">功能建议（{{ feedbackCounts.suggestion }}）</option><option value="other">其他（{{ feedbackCounts.other }}）</option></select></label>
           </div>
           <div class="admin-inline-filter-actions">
+            <button class="admin-secondary-button" type="button" @click="resetFeedbackFilters">↻ 重置</button>
             <button class="admin-secondary-button" type="button" :disabled="feedbackLoading" @click="refreshFeedbackList">
               ↻ {{ feedbackLoading ? "刷新中…" : "刷新" }}
             </button>
