@@ -22,6 +22,9 @@ export default defineConfig(({ mode }) => {
   const apiProxy = {
     target: apiTarget,
     changeOrigin: true,
+    secure: false,
+    timeout: 600000,
+    proxyTimeout: 600000,
     ...(apiKey ? { headers: { Authorization: "Bearer " + apiKey } } : {}),
     configure: injectAuth
   };

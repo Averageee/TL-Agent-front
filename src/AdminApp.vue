@@ -663,6 +663,16 @@ const dashboardTrend = ref([]);
 const dashboardModelShare = ref([]);
 const dashboardKnowledgeRates = ref([]);
 
+function normalizeDashboardKnowledgeRates(items) {
+  return (Array.isArray(items) ? items : []).map((item, index) => {
+    const rawLabel = String(item?.label || "").trim();
+    const fallbackName = knowledgeBases.value[index]?.name || `知识库 ${index + 1}`;
+    const label = !rawLabel || /^\?+$/.test(rawLabel) ? fallbackName : rawLabel;
+    const value = Math.max(0, Math.min(100, Math.round(Number(item?.value) || 0)));
+    return { ...item, label, value };
+  });
+}
+
 async function refreshDashboardAnalytics() {
   const [summary, trend, models, knowledge] = await Promise.all([
     fetchDashboardSummary(),
@@ -673,7 +683,7 @@ async function refreshDashboardAnalytics() {
   dashboardSummary.value = summary && typeof summary === "object" ? summary : null;
   dashboardTrend.value = Array.isArray(trend?.points) ? trend.points : [];
   dashboardModelShare.value = Array.isArray(models?.items) ? models.items : [];
-  dashboardKnowledgeRates.value = Array.isArray(knowledge?.items) ? knowledge.items : [];
+  dashboardKnowledgeRates.value = normalizeDashboardKnowledgeRates(knowledge?.items);
 }
 
 async function setDashboardRange(range) {
@@ -3255,10 +3265,6 @@ function iconPath(name) {
           </div>
         </template>
       </nav>
-      <div class="admin-sidebar-footer">
-        <i aria-hidden="true"></i>
-        <span><strong>服务运行正常</strong><small>管理员 {{ adminId }}</small></span>
-      </div>
     </aside>
 
     <main class="admin-main">
@@ -3437,8 +3443,8 @@ function iconPath(name) {
         </footer>
       </section>
 
-      <section v-else-if="activeTab === 'models'" class="admin-page admin-model-management-page">
-        <section class="admin-filter-bar">
+      <section v-else-if="activeTab === 'models'" class="admin-page admin-model-management-page" :class="{ 'admin-editor-active': activeEditorDialog === 'model' }">
+        <section v-if="activeEditorDialog !== 'model'" class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
             <input v-model="modelSearch" type="search" placeholder="Search by model name..." />
@@ -3515,8 +3521,8 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'databases'" class="admin-page admin-database-page">
-        <section class="admin-filter-bar admin-database-filter-bar">
+      <section v-else-if="activeTab === 'databases'" class="admin-page admin-database-page" :class="{ 'admin-editor-active': activeEditorDialog === 'database' }">
+        <section v-if="activeEditorDialog !== 'database'" class="admin-filter-bar admin-database-filter-bar">
           <label class="admin-database-select"><span>类型：</span><select v-model="dbTypeFilter">
             <option value="all">全部类型</option>
             <option value="mysql">MySQL</option>
@@ -3585,14 +3591,14 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'skills'" class="admin-page admin-skills-page">
-        <section class="admin-tab-strip">
+      <section v-else-if="activeTab === 'skills'" class="admin-page admin-skills-page" :class="{ 'admin-editor-active': activeEditorDialog === 'skill' }">
+        <section v-if="activeEditorDialog !== 'skill'" class="admin-tab-strip">
           <button type="button" :class="{ active: adminSkillCategory === '全部' }" @click="adminSkillCategory = '全部'">All Skills <span>{{ availableSkills.length }}</span></button>
           <button v-for="cat in managedSkillCategories" :key="cat" type="button" :class="{ active: adminSkillCategory === cat }" @click="adminSkillCategory = cat">{{ cat }} <span>{{ countSkillsInCategory(cat) }}</span></button>
           <button type="button" :class="{ active: adminSkillCategory === SYSTEM_SKILL_CATEGORY }" @click="adminSkillCategory = SYSTEM_SKILL_CATEGORY">{{ SYSTEM_SKILL_CATEGORY }}</button>
         </section>
 
-        <section class="admin-filter-bar">
+        <section v-if="activeEditorDialog !== 'skill'" class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
             <input v-model="skillSearch" type="search" placeholder="搜索技能名称、ID、标签或描述..." />
@@ -3732,13 +3738,13 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'experts'" class="admin-page admin-experts-page">
-        <section class="admin-tab-strip">
+      <section v-else-if="activeTab === 'experts'" class="admin-page admin-experts-page" :class="{ 'admin-editor-active': activeEditorDialog === 'expert' }">
+        <section v-if="activeEditorDialog !== 'expert'" class="admin-tab-strip">
           <button v-for="cat in adminExpertCategoryTabs" :key="cat" type="button" :class="{ active: adminExpertCategory === cat }" @click="adminExpertCategory = cat">
             {{ cat }} <span>{{ countExpertsInCategory(cat) }}</span>
           </button>
         </section>
-        <section class="admin-filter-bar">
+        <section v-if="activeEditorDialog !== 'expert'" class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
             <input v-model="expertSearch" type="search" placeholder="搜索专家名称、角色或标签" />
@@ -3775,18 +3781,7 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'teams'" class="admin-page admin-team-page admin-team-flow-page">
-        <header class="admin-page-header">
-          <div>
-            <h1>专家团协作 <small>(Expert Team Collaboration)</small></h1>
-            <p>按专家团成员顺序展示任务从一位专家流转到下一位专家的处理关系。</p>
-          </div>
-          <button class="admin-primary-button" type="button" @click="openTeamCreator">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
-            新增专家团
-          </button>
-        </header>
-
+      <section v-else-if="activeTab === 'teams'" class="admin-page admin-team-page admin-team-flow-page" :class="{ 'admin-editor-active': activeEditorDialog === 'team' }">
         <div v-if="activeEditorDialog === 'team'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
         <section v-else class="admin-team-layout">
           <div class="admin-agent-map">
@@ -3827,10 +3822,15 @@ function iconPath(name) {
                 <h2>选择专家团</h2>
                 <span>共 {{ teams.length }} 个</span>
               </div>
-              <label class="admin-team-search">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
-                <input v-model="teamSearch" type="search" placeholder="搜索专家团或成员" />
-              </label>
+              <div class="admin-team-search-row">
+                <label class="admin-team-search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+                  <input v-model="teamSearch" type="search" placeholder="搜索专家团或成员" />
+                </label>
+                <button class="admin-add-icon-button admin-team-add-icon-button" type="button" aria-label="新增专家团" title="新增专家团" @click="openTeamCreator">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+                </button>
+              </div>
             </header>
             <article
               v-for="team in filteredTeams"

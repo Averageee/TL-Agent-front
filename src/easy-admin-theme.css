@@ -2,7 +2,7 @@
 :root {
   --easy-primary: #409eff;
   --easy-primary-soft: #ecf5ff;
-  --easy-bg: #f2f3f5;
+  --easy-bg: #ffffff;
   --easy-card: #ffffff;
   --easy-border: #e5e7ed;
   --easy-text: #303133;
@@ -195,7 +195,15 @@
 .admin-overview-metrics strong { color: #303133; font-size: 30px; }
 .admin-overview-metrics span { color: #606266; }
 .admin-overview-metrics em { color: #909399; }
-.admin-kpi-heading svg { color: var(--easy-primary); background: var(--easy-primary-soft); }
+.admin-kpi-heading svg {
+  color: var(--easy-primary);
+  stroke: currentColor;
+  background: var(--easy-primary-soft);
+}
+
+.admin-overview-metrics .tone-teal .admin-kpi-heading svg { color: #0b8a7e; background: #e6f6f4; }
+.admin-overview-metrics .tone-cyan .admin-kpi-heading svg { color: #176b91; background: #e7f3f8; }
+.admin-overview-metrics .tone-danger .admin-kpi-heading svg { color: #c5121a; background: #fff0f0; }
 
 .admin-dashboard-primary,
 .admin-dashboard-secondary { gap: 10px; }
@@ -411,4 +419,294 @@
   .admin-multi-filter-bar { align-items: stretch; flex-direction: column; }
   .admin-field-filter-grid { width: 100%; grid-template-columns: repeat(2, minmax(150px, 1fr)); }
   .admin-multi-filter-bar .admin-inline-filter-actions { align-self: flex-end; }
+}
+
+/* 2026-07-08: admin hover and full-page editors. */
+:root {
+  --easy-primary: #409eff;
+  --easy-primary-hover: #d9ecff;
+  --easy-primary-soft: #ecf5ff;
+}
+
+.admin-nav button:hover {
+  color: var(--easy-primary);
+  background: var(--easy-primary-hover);
+}
+
+.admin-nav button.active {
+  color: var(--easy-primary);
+  background: var(--easy-primary-soft);
+}
+
+.admin-nav button.active:hover {
+  color: var(--easy-primary);
+  background: var(--easy-primary-soft);
+  box-shadow: none;
+}
+
+.admin-sidebar-footer {
+  display: none !important;
+}
+
+.admin-main > section.admin-editor-active {
+  grid-template-rows: minmax(0, 1fr) !important;
+  gap: 0 !important;
+  height: 100% !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+
+.admin-editor-active .admin-catalog-error {
+  margin: 8px 12px 0;
+}
+
+.admin-inline-editor-host {
+  min-height: 0;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-top: 0;
+}
+
+.admin-editor-page-backdrop,
+.admin-editor-page-backdrop .admin-modal-panel {
+  height: 100%;
+  min-height: 0;
+}
+
+.admin-editor-page-backdrop {
+  overflow: visible !important;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  row-gap: 14px;
+  min-height: 100%;
+  padding-top: 78px;
+  overflow: visible;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel > header {
+  position: fixed !important;
+  top: 96px !important;
+  right: 0 !important;
+  left: 224px !important;
+  z-index: 80 !important;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-height: 78px;
+  background: #fff !important;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel > .admin-editor-directory {
+  position: fixed !important;
+  top: 114px !important;
+  right: 72px !important;
+  left: calc(224px + clamp(160px, 18vw, 260px)) !important;
+  z-index: 81;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-self: center;
+  justify-self: start;
+  max-width: calc(100% - clamp(220px, 22vw, 340px));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel > .admin-editor-directory button {
+  justify-content: center;
+  width: auto;
+  min-height: 34px;
+  text-align: center;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel > :not(header):not(.admin-editor-directory):not(footer) {
+  grid-column: 1 / -1;
+  margin-right: clamp(14px, 2vw, 28px);
+  margin-left: clamp(14px, 2vw, 28px);
+}
+
+.admin-editor-page-backdrop .admin-editor-panel > footer {
+  grid-column: 1 / -1;
+  margin-right: clamp(14px, 2vw, 28px);
+  margin-left: clamp(14px, 2vw, 28px);
+}
+
+.admin-editor-page-backdrop .admin-editor-anchor {
+  scroll-margin-top: 88px;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel > :not(header):not(.admin-editor-directory):not(footer) {
+  font-size: 14px;
+}
+
+.admin-editor-page-backdrop .admin-field span,
+.admin-editor-page-backdrop .admin-field-hint,
+.admin-editor-page-backdrop .admin-model-editor-section-title span,
+.admin-editor-page-backdrop .admin-skill-selected-count,
+.admin-editor-page-backdrop .admin-toolset-text em {
+  font-size: 14px !important;
+}
+
+.admin-editor-page-backdrop .admin-field input,
+.admin-editor-page-backdrop .admin-field textarea,
+.admin-editor-page-backdrop .admin-field select,
+.admin-editor-page-backdrop .admin-toolset-text strong,
+.admin-editor-page-backdrop .admin-field-grid input,
+.admin-editor-page-backdrop .admin-field-grid textarea,
+.admin-editor-page-backdrop .admin-field-grid select {
+  font-size: 15px !important;
+}
+
+.admin-editor-page-backdrop .admin-model-editor-section-title strong {
+  font-size: 17px !important;
+}
+
+.admin-skill-modern-card::before,
+.admin-skill-modern-card.managed::before,
+.admin-tool-modern-card::before,
+.admin-tool-modern-card.mcp::before,
+.admin-tool-modern-card.plugin::before,
+.admin-knowledge-modern-card::before,
+.admin-expert-modern-card::before,
+.admin-team-list-panel article::before,
+.admin-agent-node::before {
+  background: var(--easy-primary-hover) !important;
+}
+
+.admin-tab-strip button.active,
+.admin-skills-page .admin-tab-strip button.active,
+.admin-tools-card-page .admin-tab-strip button.active {
+  color: #fff !important;
+  border-color: var(--easy-primary) !important;
+  background: var(--easy-primary) !important;
+}
+
+.admin-tab-strip button.active span,
+.admin-skills-page .admin-tab-strip button.active span,
+.admin-tools-card-page .admin-tab-strip button.active span {
+  color: var(--easy-primary) !important;
+  background: #fff !important;
+}
+
+.admin-team-flow-page:not(.admin-editor-active) {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 8px 12px 12px;
+}
+
+.admin-team-flow-page:not(.admin-editor-active) .admin-team-layout {
+  min-height: 0;
+  height: 100%;
+}
+
+.admin-team-flow-page .admin-team-list-panel article {
+  display: grid;
+  grid-template-rows: auto minmax(34px, max-content) 30px;
+  min-height: 148px;
+  align-content: start;
+  overflow: visible;
+}
+
+.admin-team-flow-page .admin-team-list-panel article > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.admin-team-flow-page .admin-team-list-panel article strong,
+.admin-team-flow-page .admin-team-list-panel article span,
+.admin-team-flow-page .admin-team-list-panel article p {
+  min-width: 0;
+}
+
+.admin-team-flow-page .admin-team-list-panel article strong,
+.admin-team-flow-page .admin-team-list-panel article > div span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-team-flow-page .admin-team-list-panel article p {
+  display: -webkit-box;
+  min-height: calc(1.45em * 2);
+  max-height: calc(1.45em * 2);
+  overflow: hidden;
+  padding-right: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.admin-team-flow-page .admin-team-list-panel article footer {
+  align-self: end;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.admin-team-flow-page .admin-team-list-panel article footer .admin-action-group {
+  flex: 0 0 auto;
+}
+
+.admin-team-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 0;
+  align-items: center;
+}
+
+.admin-team-search-row .admin-team-search {
+  min-width: 0;
+  border-right: 0;
+  border-radius: 3px 0 0 3px;
+}
+
+.admin-team-add-icon-button {
+  width: 36px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: #fff;
+  border-color: var(--easy-primary);
+  border-radius: 0 3px 3px 0;
+  background: var(--easy-primary);
+}
+
+.admin-team-add-icon-button:hover {
+  border-color: #66b1ff;
+  background: #66b1ff;
+}
+
+@media (max-width: 1100px) {
+  .admin-editor-page-backdrop .admin-editor-panel > .admin-editor-directory,
+  .admin-editor-page-backdrop .admin-editor-panel > :not(header):not(.admin-editor-directory):not(footer),
+  .admin-editor-page-backdrop .admin-editor-panel > footer {
+    grid-column: 1 / -1;
+    margin-inline: 14px;
+  }
+
+  .admin-editor-page-backdrop .admin-editor-panel > .admin-editor-directory {
+    display: flex;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+}
+
+@media (max-width: 780px) {
+  .admin-editor-page-backdrop .admin-editor-panel > header {
+    left: 0 !important;
+  }
+
+  .admin-editor-page-backdrop .admin-editor-panel > .admin-editor-directory {
+    left: clamp(130px, 34vw, 190px) !important;
+  }
 }

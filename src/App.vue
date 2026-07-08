@@ -1550,7 +1550,17 @@ function pollRunStatus(turn, runId) {
         team_members: Array.isArray(status.team_members) ? status.team_members : [],
         attachment_count: Number(status.attachment_count) || 0,
       };
-      if (["completed", "failed", "cancelled"].includes(turn.backendStatus.status)) {
+      if (turn.backendStatus.status === "completed") {
+        if (status.output && !turn.answer) turn.answer = status.output;
+        turn.status = "done";
+        if (task.status === "processing") task.status = "done";
+        runStatusPollers.delete(timer);
+        return;
+      }
+      if (["failed", "cancelled"].includes(turn.backendStatus.status)) {
+        turn.status = "failed";
+        turn.error = turn.backendStatus.error || (turn.backendStatus.status === "cancelled" ? "已中断" : "运行失败");
+        task.status = "paused";
         runStatusPollers.delete(timer);
         return;
       }
@@ -1599,9 +1609,9 @@ function runTurn(conversation, task, userMessage) {
         sessionKey: currentUserId.value,
         onEvent: (evt) => applyTurnEvent(conversation, task, turn, evt, userMessage),
         onError: (err) => {
-          turn.status = "failed";
-          turn.error = String((err && err.message) || err);
-          task.status = "paused";
+          if (turn.status === "running") {
+            turn.process.push({ kind: "msg", text: `事件流已断开，正在通过运行状态恢复：${String((err && err.message) || err)}` });
+          }
         },
         onDone: () => {
           if (turn.status === "running") {
