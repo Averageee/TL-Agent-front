@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   defaultBrandSettings,
   expertCategoryOptions,
@@ -603,6 +603,8 @@ const modelEditingId = ref("");
 const modelSaving = ref(false);
 const modelError = ref("");
 const modelForm = ref(createEmptyModel());
+const TABLE_PAGE_SIZE = 10;
+const modelPage = ref(1);
 
 // 前台用户白名单:工号 + 姓名登录，无密码。
 const webUsers = ref([]);
@@ -627,6 +629,7 @@ const dbEditingId = ref("");
 const dbSaving = ref(false);
 const dbError = ref("");
 const dbForm = ref(createEmptyDbProfile());
+const dbPage = ref(1);
 const dbSchemaDialog = ref(false); // 查看表结构弹窗
 const dbSchemaLoading = ref(false);
 const dbSchemaData = ref(null);
@@ -1003,6 +1006,23 @@ const filteredDbProfiles = computed(() => {
   return list.filter((p) =>
     [p.id, p.label, p.type, p.host, p.default_database, p.database_path, p.service_name, p.sid, p.username].some((v) => String(v || "").toLowerCase().includes(q))
   );
+});
+
+const dbPageCount = computed(() => Math.max(1, Math.ceil(filteredDbProfiles.value.length / TABLE_PAGE_SIZE)));
+const currentDbPage = computed(() => Math.min(dbPage.value, dbPageCount.value));
+const paginatedDbProfiles = computed(() => {
+  const start = (currentDbPage.value - 1) * TABLE_PAGE_SIZE;
+  return filteredDbProfiles.value.slice(start, start + TABLE_PAGE_SIZE);
+});
+const dbVisibleStart = computed(() => filteredDbProfiles.value.length ? (currentDbPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
+const dbVisibleEnd = computed(() => Math.min(currentDbPage.value * TABLE_PAGE_SIZE, filteredDbProfiles.value.length));
+
+function setDbPage(page) {
+  dbPage.value = Math.min(Math.max(1, page), dbPageCount.value);
+}
+
+watch([dbSearch, dbTypeFilter, dbStatusFilter], () => {
+  dbPage.value = 1;
 });
 
 function onDbTypeChange() {
@@ -2068,6 +2088,23 @@ const filteredModels = computed(() => {
   if (!keyword) return items;
   return items.filter((model) => `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.badge || ""}`
     .toLowerCase().includes(keyword));
+});
+
+const modelPageCount = computed(() => Math.max(1, Math.ceil(filteredModels.value.length / TABLE_PAGE_SIZE)));
+const currentModelPage = computed(() => Math.min(modelPage.value, modelPageCount.value));
+const paginatedModels = computed(() => {
+  const start = (currentModelPage.value - 1) * TABLE_PAGE_SIZE;
+  return filteredModels.value.slice(start, start + TABLE_PAGE_SIZE);
+});
+const modelVisibleStart = computed(() => filteredModels.value.length ? (currentModelPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
+const modelVisibleEnd = computed(() => Math.min(currentModelPage.value * TABLE_PAGE_SIZE, filteredModels.value.length));
+
+function setModelPage(page) {
+  modelPage.value = Math.min(Math.max(1, page), modelPageCount.value);
+}
+
+watch([modelSearch, modelCategory, modelVendorFilter, modelStatusFilter], () => {
+  modelPage.value = 1;
 });
 
 const modelVendorOptions = computed(() => {
@@ -3436,7 +3473,7 @@ function iconPath(name) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="model in filteredModels" :key="model.id">
+              <tr v-for="model in paginatedModels" :key="model.id">
                 <td>
                   <strong>{{ model.name || model.id }}</strong>
                   <small>{{ model.model || model.id }}</small>
@@ -3468,8 +3505,12 @@ function iconPath(name) {
             </tbody>
           </table>
           <footer class="admin-table-footer">
-            <span>当前显示 {{ filteredModels.length }} 条，该分类共 {{ currentModelCategoryCount }} 条</span>
-            <div><button disabled>Prev</button><button class="active">1</button><button>Next</button></div>
+            <span>当前显示 {{ modelVisibleStart }}-{{ modelVisibleEnd }} / {{ filteredModels.length }} 条，该分类共 {{ currentModelCategoryCount }} 条</span>
+            <div>
+              <button type="button" :disabled="currentModelPage <= 1" @click="setModelPage(currentModelPage - 1)">Prev</button>
+              <button class="active" type="button">{{ currentModelPage }} / {{ modelPageCount }}</button>
+              <button type="button" :disabled="currentModelPage >= modelPageCount" @click="setModelPage(currentModelPage + 1)">Next</button>
+            </div>
           </footer>
         </section>
       </section>
@@ -3515,7 +3556,7 @@ function iconPath(name) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="db in filteredDbProfiles" :key="db.id">
+              <tr v-for="db in paginatedDbProfiles" :key="db.id">
                 <td><div class="admin-db-type-cell"><span class="admin-db-chip" :class="`type-${db.type}`">{{ dbTypeLabel(db.type).slice(0, 2).toUpperCase() }}</span><strong>{{ dbTypeLabel(db.type) }}</strong></div></td>
                 <td><strong>{{ db.label || db.id }}</strong><small>{{ db.id }}</small></td>
                 <td>{{ db.type === "sqlite" ? db.database_path : db.host }}</td>
@@ -3534,8 +3575,12 @@ function iconPath(name) {
             </tbody>
           </table>
           <footer class="admin-table-footer">
-            <span>当前显示 {{ filteredDbProfiles.length }} 条，共 {{ availableDbProfiles.length }} 个数据库连接</span>
-            <div><button disabled>上一页</button><button class="active">1</button><button>下一页</button></div>
+            <span>当前显示 {{ dbVisibleStart }}-{{ dbVisibleEnd }} / {{ filteredDbProfiles.length }} 条，共 {{ availableDbProfiles.length }} 个数据库连接</span>
+            <div>
+              <button type="button" :disabled="currentDbPage <= 1" @click="setDbPage(currentDbPage - 1)">上一页</button>
+              <button class="active" type="button">{{ currentDbPage }} / {{ dbPageCount }}</button>
+              <button type="button" :disabled="currentDbPage >= dbPageCount" @click="setDbPage(currentDbPage + 1)">下一页</button>
+            </div>
           </footer>
         </section>
       </section>

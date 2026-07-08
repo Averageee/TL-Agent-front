@@ -4689,8 +4689,8 @@
 .admin-trend-chart > i:nth-child(3n+2) { background: rgba(28, 135, 126, .55); }
 .admin-trend-chart > i span { position: absolute; right: 0; bottom: -20px; left: 0; color: #667085; font-size: 10px; text-align: center; }
 .admin-model-share-panel { align-content: start; }
-.admin-model-donut { display: grid; place-items: center; width: 212px; height: 212px; margin: 10px auto 2px; border-radius: 18px; }
-.admin-model-donut::before { content: ""; width: 148px; height: 148px; border-radius: 14px; background: #fff; box-shadow: 0 2px 8px rgba(16, 24, 40, .12); }
+.admin-model-donut { position: relative; display: grid; place-items: center; width: 265px; height: 265px; margin: -10px clamp(24px, 8%, 48px) 2px auto; border-radius: 50%; }
+.admin-model-donut::before { content: ""; width: 185px; height: 185px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(16, 24, 40, .12); }
 .admin-model-donut > span { position: absolute; display: grid; gap: 4px; text-align: center; }
 .admin-model-donut > span strong { color: #101828; font-size: 34px; }
 .admin-model-donut > span small { color: #475467; }
@@ -4761,8 +4761,8 @@
 .admin-trend-panel { grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
 .admin-trend-chart { height: auto; min-height: 0; padding: 14px 14px 12px; background-size: 28px 28px; }
 .admin-model-share-panel { grid-template-rows: auto minmax(0, 1fr) auto; }
-.admin-model-donut { position: relative; width: min(154px, 20vh); height: min(154px, 20vh); margin: 2px auto; border-radius: 14px; }
-.admin-model-donut::before { width: 64%; height: 64%; border-radius: 11px; }
+.admin-model-donut { position: relative; width: min(193px, 25vh); height: min(193px, 25vh); margin: -18px clamp(22px, 8%, 40px) 2px auto; border-radius: 50%; }
+.admin-model-donut::before { width: 64%; height: 64%; border-radius: 50%; }
 .admin-model-donut > span { inset: 0; place-content: center; pointer-events: none; }
 .admin-model-donut > span strong { font-size: 27px; }
 .admin-model-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; margin-top: 4px; }
@@ -4796,7 +4796,7 @@
   .admin-sidebar-tools { display: none; }
   .admin-overview-page { grid-template-rows: 94px minmax(220px, 1.12fr) minmax(170px, .88fr); padding-block: 10px; }
   .admin-overview-panel { padding-block: 12px; }
-  .admin-model-donut { width: min(132px, 18vh); height: min(132px, 18vh); }
+  .admin-model-donut { width: min(165px, 22.5vh); height: min(165px, 22.5vh); }
 }
 
 /* 2026-07-04 侧栏颜色与真实指标空状态 */

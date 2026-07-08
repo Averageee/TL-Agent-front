@@ -419,7 +419,8 @@ refreshModelOptions(); // 模型源来自后台模型管理;失败时用内置�
 function onGlobalClick(event) {
   if (taskMenuFor.value) taskMenuFor.value = null;
   const target = event.target;
-  if (!modelSelectRoot.value?.contains(target)) modelSelectOpen.value = false;
+  const inModelSelect = modelSelectRoot.value?.contains(target) || followupModelSelectRoot.value?.contains(target);
+  if (!inModelSelect) modelSelectOpen.value = false;
   if (!skillSelectRoot.value?.contains(target)) skillSelectOpen.value = false;
   if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
 }
@@ -836,6 +837,7 @@ const skillSelectOpen = ref(false);
 const skillSelectSearch = ref("");
 const knowledgeSelectOpen = ref(false);
 const modelSelectRoot = ref(null);
+const followupModelSelectRoot = ref(null);
 const skillSelectRoot = ref(null);
 const knowledgeSelectRoot = ref(null);
 const knowledgeSelectSearch = ref("");
@@ -2446,8 +2448,19 @@ function iconPath(name) {
           </svg>
           <strong>Chat</strong>
         </div>
-        <div v-if="!inspectorOpen" class="workspace-chatbar-actions">
+        <div class="workspace-chatbar-actions">
           <button
+            v-if="activeSection === 'task' && liveConversation"
+            class="export-conversation-button chatbar-export-button"
+            type="button"
+            :disabled="conversationExporting"
+            @click="exportActiveConversation"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+            <span>{{ conversationExporting ? "导出中…" : t("exportResult") }}</span>
+          </button>
+          <button
+            v-if="!inspectorOpen"
             class="inspector-reopen-button"
             type="button"
             aria-label="展开 Agent 工作面板"
@@ -2695,9 +2708,6 @@ function iconPath(name) {
           </div>
           <div class="header-actions">
             <button v-if="activeRunningTurn" class="ghost-button" type="button" @click="stopActiveRun">{{ t("pause") }}</button>
-            <button class="solid-button" type="button" :disabled="!liveConversation || conversationExporting" @click="exportActiveConversation">
-              {{ conversationExporting ? "导出中…" : t("exportResult") }}
-            </button>
           </div>
         </header>
 
@@ -2834,10 +2844,38 @@ function iconPath(name) {
           ></textarea>
           <div class="followup-toolbar">
             <div class="composer-tools">
-              <button class="model-select-trigger" type="button">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" /></svg>
-                <span>{{ selectedModel.name }}</span>
-              </button>
+              <div ref="followupModelSelectRoot" class="model-select">
+                <button
+                  class="model-select-trigger"
+                  type="button"
+                  :aria-expanded="modelSelectOpen"
+                  @click="modelSelectOpen = !modelSelectOpen; skillSelectOpen = false; knowledgeSelectOpen = false"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" /></svg>
+                  <span>{{ selectedModel.name }}</span>
+                  <svg class="model-select-caret" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronDown')" :key="path" :d="path" /></svg>
+                </button>
+                <div v-if="modelSelectOpen" class="model-select-popover">
+                  <header class="model-select-header">{{ t("availableModels") }}</header>
+                  <div class="model-select-list">
+                    <button
+                      v-for="model in modelOptions"
+                      :key="model.id"
+                      class="model-select-item"
+                      :class="{ active: selectedModel.id === model.id }"
+                      type="button"
+                      @click="pickModel(model)"
+                    >
+                      <span class="model-mark" :class="model.tone">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(model.icon)" :key="path" :d="path" /></svg>
+                      </span>
+                      <span class="model-name">{{ model.name }}</span>
+                      <span v-if="model.badge" class="model-badge">{{ model.badge }}</span>
+                      <span class="model-rate">{{ model.rate }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
               <button class="expert-pick-button" type="button" @click="selectSection('experts')">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('cap')" :key="path" :d="path" /></svg>
                 <span>{{ t("selectExpert") }}</span>

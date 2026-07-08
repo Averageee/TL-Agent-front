@@ -19,14 +19,21 @@ export default defineConfig(({ mode }) => {
     });
   };
 
+  const apiProxy = {
+    target: apiTarget,
+    changeOrigin: true,
+    ...(apiKey ? { headers: { Authorization: "Bearer " + apiKey } } : {}),
+    configure: injectAuth
+  };
+
   return {
     plugins: [vue()],
     server: {
-      host: "127.0.0.1",
+      host: "0.0.0.0",
       port: 5173,
       proxy: {
-        "/v1": { target: apiTarget, changeOrigin: true, configure: injectAuth },
-        "/api": { target: apiTarget, changeOrigin: true, configure: injectAuth }
+        "/v1": apiProxy,
+        "/api": apiProxy
       }
     }
   };
