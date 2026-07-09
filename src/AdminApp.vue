@@ -608,16 +608,23 @@ const modelPage = ref(1);
 
 // 前台用户白名单:工号 + 姓名登录，无密码。
 const webUsers = ref([]);
+const userPage = ref(1);
+const userTotal = ref(0);
+const userPageCount = ref(1);
+const userLoading = ref(false);
 const userSearch = ref("");
 const userNameSearch = ref("");
 const userEmployeeSearch = ref("");
 const userDepartmentSearch = ref("");
+const userStatusFilter = ref("all");
 const userEditorOpen = ref(false);
 const userEditingId = ref("");
 const userSaving = ref(false);
 const userError = ref("");
 const userDeleteTarget = ref(null);
 const userDeleteBusy = ref(false);
+const genericDeleteTarget = ref(null);
+const genericDeleteBusy = ref(false);
 const userForm = ref(createEmptyWebUser());
 
 // 数据库管理:中心注册表(技能按 ID 引用)。密码只随请求进后端凭据池,响应恒脱敏。
@@ -646,6 +653,8 @@ const toolStatusFilter = ref("all");
 const mcpForm = ref({ name: "", url: "", auth: "" });
 const mcpAddError = ref("");
 const mcpAdding = ref(false);
+const mcpDeleteTarget = ref(null);
+const mcpDeleteBusy = ref(false);
 const pluginReloadMsg = ref("");
 const pluginReloading = ref(false);
 
@@ -728,30 +737,50 @@ function createEmptyWebUser() {
 async function refreshWebUsers() {
   if (!adminId.value) {
     webUsers.value = [];
+    userTotal.value = 0;
+    userPageCount.value = 1;
     return;
   }
+  userLoading.value = true;
   try {
-    webUsers.value = await fetchWebUsers(adminId.value);
+    const result = await fetchWebUsers(adminId.value, {
+      page: userPage.value,
+      page_size: TABLE_PAGE_SIZE,
+      q: userSearch.value,
+      name: userNameSearch.value,
+      employee: userEmployeeSearch.value,
+      department: userDepartmentSearch.value,
+      status: userStatusFilter.value
+    });
+    webUsers.value = result.data;
+    userPage.value = result.page;
+    userTotal.value = result.total;
+    userPageCount.value = Math.max(1, result.pageCount);
     userError.value = "";
   } catch (error) {
+    webUsers.value = [];
+    userTotal.value = 0;
+    userPageCount.value = 1;
     userError.value = String(error?.message || error);
+  } finally {
+    userLoading.value = false;
   }
 }
 
-const filteredWebUsers = computed(() => {
-  const keyword = userSearch.value.trim().toLowerCase();
-  const nameKeyword = userNameSearch.value.trim().toLowerCase();
-  const employeeKeyword = userEmployeeSearch.value.trim().toLowerCase();
-  const departmentKeyword = userDepartmentSearch.value.trim().toLowerCase();
-  return webUsers.value.filter((user) => {
-    if (userStatusFilter.value === "active" && user.enabled === false) return false;
-    if (userStatusFilter.value === "disabled" && user.enabled !== false) return false;
-    if (nameKeyword && !String(user.name || "").toLowerCase().includes(nameKeyword)) return false;
-    if (employeeKeyword && !String(user.employee_id || "").toLowerCase().includes(employeeKeyword)) return false;
-    if (departmentKeyword && !`${user.department || ""} ${user.role || ""}`.toLowerCase().includes(departmentKeyword)) return false;
-    if (keyword && !`${user.employee_id} ${user.name} ${user.department} ${user.role}`.toLowerCase().includes(keyword)) return false;
-    return true;
-  });
+const userVisibleStart = computed(() => userTotal.value ? (userPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
+const userVisibleEnd = computed(() => Math.min(userPage.value * TABLE_PAGE_SIZE, userTotal.value));
+const filteredWebUsers = computed(() => webUsers.value);
+
+function setUserPage(page) {
+  const next = Math.min(Math.max(1, page), userPageCount.value);
+  if (next === userPage.value) return;
+  userPage.value = next;
+  refreshWebUsers();
+}
+
+watch([userSearch, userNameSearch, userEmployeeSearch, userDepartmentSearch, userStatusFilter], () => {
+  userPage.value = 1;
+  refreshWebUsers();
 });
 
 function resetUserFilters() {
@@ -970,14 +999,17 @@ async function toggleModelEnabled(model) {
   }
 }
 
-async function removeModel(model) {
-  try {
-    const res = await deleteModel(adminId.value, model.id);
-    availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
-    pushLog("模型配置已删除", model.name || model.id);
-  } catch (e) {
-    modelError.value = String((e && e.message) || e);
-  }
+function removeModel(model) {
+  openDeleteConfirm({
+    title: "删除模型配置",
+    name: model.name || model.id,
+    detail: "删除后，该模型不会再出现在后台和前台可选模型列表中。",
+    action: async () => {
+      const res = await deleteModel(adminId.value, model.id);
+      availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
+      pushLog("模型配置已删除", model.name || model.id);
+    }
+  });
 }
 
 // ── 数据库管理 ─────────────────────────────────────────────────
@@ -1238,21 +1270,26 @@ async function onKnowledgeDocUpload(event) {
 }
 
 // 删一篇真实文档及其索引块。
-async function removeKnowledgeDoc(doc) {
+function removeKnowledgeDoc(doc) {
   const kbName = selectedKnowledgeName.value;
   if (!kbName || !doc) return;
-  knowledgeDocError.value = "";
-  knowledgeDocBusy.value = true;
-  try {
-    await deleteKbDocument(adminId.value, kbName, doc.id);
-    await loadKnowledgeDocs(kbName);
-    kbStats.value = await fetchKbStats();
-    pushLog("知识库文档已删除", `${kbName} · ${doc.filename}`);
-  } catch (err) {
-    knowledgeDocError.value = String((err && err.message) || err);
-  } finally {
-    knowledgeDocBusy.value = false;
-  }
+  openDeleteConfirm({
+    title: "删除知识库文档",
+    name: doc.filename,
+    detail: `将从「${kbName}」中删除该文档及其索引块，不可恢复。`,
+    action: async () => {
+      knowledgeDocError.value = "";
+      knowledgeDocBusy.value = true;
+      try {
+        await deleteKbDocument(adminId.value, kbName, doc.id);
+        await loadKnowledgeDocs(kbName);
+        kbStats.value = await fetchKbStats();
+        pushLog("知识库文档已删除", `${kbName} · ${doc.filename}`);
+      } finally {
+        knowledgeDocBusy.value = false;
+      }
+    }
+  });
 }
 
 // 重建该库的语义向量(回填老文档/换 embedding 模型后重嵌)。
@@ -1342,12 +1379,33 @@ async function doReloadPlugins() {
   }
 }
 
-async function removeMcp(name) {
+function isMcpDeletable(mcp) {
+  return !!mcp;
+}
+
+function openMcpDeleteConfirm(mcp) {
+  if (!isMcpDeletable(mcp)) return;
+  mcpAddError.value = "";
+  mcpDeleteTarget.value = mcp;
+}
+
+function closeMcpDeleteConfirm() {
+  if (!mcpDeleteBusy.value) mcpDeleteTarget.value = null;
+}
+
+async function confirmRemoveMcp() {
+  const target = mcpDeleteTarget.value;
+  const name = target && target.name;
+  if (!name || mcpDeleteBusy.value) return;
+  mcpDeleteBusy.value = true;
   try {
     await deleteMcpServer(adminId.value, name);
     await refreshToolLists();
+    mcpDeleteTarget.value = null;
   } catch (e) {
     mcpAddError.value = String((e && e.message) || e);
+  } finally {
+    mcpDeleteBusy.value = false;
   }
 }
 
@@ -1447,12 +1505,21 @@ function saveTeam() {
   activeEditorDialog.value = "";
 }
 function removeTeam(team) {
-  const nextTeams = (adminCatalog.value.teams || []).filter((t) => !sameName(t.name, team.name));
-  saveCatalog({
-    skills: adminCatalog.value.skills,
-    experts: adminCatalog.value.experts,
-    knowledgeBases: adminCatalog.value.knowledgeBases,
-    teams: nextTeams
+  openDeleteConfirm({
+    title: "删除专家团",
+    name: team.name,
+    detail: "删除后，前台将无法再召唤该专家团；成员专家本身不会被删除。",
+    action: async () => {
+      const nextTeams = (adminCatalog.value.teams || []).filter((t) => !sameName(t.name, team.name));
+      saveCatalog({
+        skills: adminCatalog.value.skills,
+        experts: adminCatalog.value.experts,
+        knowledgeBases: adminCatalog.value.knowledgeBases,
+        teams: nextTeams
+      });
+      if (sameName(activeTeamName.value, team.name)) activeTeamName.value = nextTeams[0]?.name || "";
+      pushLog("专家团已删除", team.name);
+    }
   });
 }
 
@@ -1517,6 +1584,38 @@ function adminLogout() {
   catalogError.value = "";
 }
 
+function openDeleteConfirm(options) {
+  genericDeleteTarget.value = {
+    title: options.title || "删除确认",
+    name: options.name || "",
+    message: options.message || "",
+    detail: options.detail || "删除后不可恢复，请确认是否继续。",
+    busyText: options.busyText || "删除中…",
+    confirmText: options.confirmText || "确认删除",
+    error: "",
+    action: options.action
+  };
+}
+
+function closeGenericDeleteConfirm() {
+  if (!genericDeleteBusy.value) genericDeleteTarget.value = null;
+}
+
+async function confirmGenericDelete() {
+  const target = genericDeleteTarget.value;
+  if (!target || genericDeleteBusy.value || typeof target.action !== "function") return;
+  genericDeleteBusy.value = true;
+  target.error = "";
+  try {
+    await target.action();
+    genericDeleteTarget.value = null;
+  } catch (e) {
+    target.error = String((e && e.message) || e);
+  } finally {
+    genericDeleteBusy.value = false;
+  }
+}
+
 const activeTab = ref(adminTabFromLocation());
 const skillSearch = ref("");
 const skillStatusFilter = ref("all");
@@ -1539,6 +1638,10 @@ const knowledgeUploadSource = ref("file");
 const brandNotice = ref("");
 const publishLogs = ref([]);
 const feedbackItems = ref([]);
+const feedbackPage = ref(1);
+const feedbackTotal = ref(0);
+const feedbackPageCount = ref(1);
+const feedbackServerCounts = ref(null);
 const feedbackLoading = ref(false);
 const feedbackError = ref("");
 const feedbackSearch = ref("");
@@ -1547,7 +1650,9 @@ const feedbackMessageSearch = ref("");
 const feedbackContactSearch = ref("");
 const feedbackCategory = ref("all");
 const selectedFeedbackId = ref("");
-const userStatusFilter = ref("all");
+const feedbackResolveTarget = ref(null);
+const feedbackResolveBusy = ref(false);
+const feedbackResolveError = ref("");
 const overviewSearch = ref("");
 const brandSearch = ref("");
 
@@ -1597,25 +1702,26 @@ const feedbackCategoryLabels = {
 };
 
 const feedbackCounts = computed(() => ({
-  all: feedbackItems.value.length,
-  issue: feedbackItems.value.filter((item) => item.category === "issue").length,
-  suggestion: feedbackItems.value.filter((item) => item.category === "suggestion").length,
-  other: feedbackItems.value.filter((item) => item.category === "other").length
+  all: feedbackServerCounts.value?.all ?? feedbackTotal.value,
+  issue: feedbackServerCounts.value?.issue ?? 0,
+  suggestion: feedbackServerCounts.value?.suggestion ?? 0,
+  other: feedbackServerCounts.value?.other ?? 0
 }));
 
-const filteredFeedbackItems = computed(() => {
-  const keyword = feedbackSearch.value.trim().toLowerCase();
-  const userKeyword = feedbackUserSearch.value.trim().toLowerCase();
-  const messageKeyword = feedbackMessageSearch.value.trim().toLowerCase();
-  const contactKeyword = feedbackContactSearch.value.trim().toLowerCase();
-  return feedbackItems.value.filter((item) => {
-    if (feedbackCategory.value !== "all" && item.category !== feedbackCategory.value) return false;
-    if (userKeyword && !String(item.user_id || "").toLowerCase().includes(userKeyword)) return false;
-    if (messageKeyword && !String(item.message || "").toLowerCase().includes(messageKeyword)) return false;
-    if (contactKeyword && !String(item.contact || "").toLowerCase().includes(contactKeyword)) return false;
-    if (keyword && !`${item.id || ""} ${item.user_id || ""} ${item.message || ""} ${item.contact || ""}`.toLowerCase().includes(keyword)) return false;
-    return true;
-  });
+const filteredFeedbackItems = computed(() => feedbackItems.value);
+const feedbackVisibleStart = computed(() => feedbackTotal.value ? (feedbackPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
+const feedbackVisibleEnd = computed(() => Math.min(feedbackPage.value * TABLE_PAGE_SIZE, feedbackTotal.value));
+
+function setFeedbackPage(page) {
+  const next = Math.min(Math.max(1, page), feedbackPageCount.value);
+  if (next === feedbackPage.value) return;
+  feedbackPage.value = next;
+  refreshFeedbackList();
+}
+
+watch([feedbackSearch, feedbackUserSearch, feedbackMessageSearch, feedbackContactSearch, feedbackCategory], () => {
+  feedbackPage.value = 1;
+  refreshFeedbackList();
 });
 
 function resetFeedbackFilters() {
@@ -1636,10 +1742,42 @@ async function refreshFeedbackList() {
   feedbackLoading.value = true;
   feedbackError.value = "";
   try {
-    feedbackItems.value = await fetchUserFeedback(adminId.value);
+    const result = await fetchUserFeedback(adminId.value, {
+      page: feedbackPage.value,
+      page_size: TABLE_PAGE_SIZE,
+      status: "pending",
+      category: feedbackCategory.value,
+      q: feedbackSearch.value,
+      user: feedbackUserSearch.value,
+      message: feedbackMessageSearch.value,
+      contact: feedbackContactSearch.value
+    });
+    let pageItems = result.data.filter((item) => (item.status || "new") !== "resolved");
+    if (!result.counts) {
+      const keyword = feedbackSearch.value.trim().toLowerCase();
+      const userKeyword = feedbackUserSearch.value.trim().toLowerCase();
+      const messageKeyword = feedbackMessageSearch.value.trim().toLowerCase();
+      const contactKeyword = feedbackContactSearch.value.trim().toLowerCase();
+      pageItems = pageItems.filter((item) => {
+        if (feedbackCategory.value !== "all" && item.category !== feedbackCategory.value) return false;
+        if (userKeyword && !String(item.user_id || "").toLowerCase().includes(userKeyword)) return false;
+        if (messageKeyword && !String(item.message || "").toLowerCase().includes(messageKeyword)) return false;
+        if (contactKeyword && !String(item.contact || "").toLowerCase().includes(contactKeyword)) return false;
+        if (keyword && !`${item.id || ""} ${item.user_id || ""} ${item.message || ""} ${item.contact || ""}`.toLowerCase().includes(keyword)) return false;
+        return true;
+      });
+    }
+    feedbackItems.value = pageItems;
+    feedbackPage.value = result.page;
+    feedbackTotal.value = result.counts ? result.total : pageItems.length;
+    feedbackPageCount.value = result.counts ? Math.max(1, result.pageCount) : 1;
+    feedbackServerCounts.value = result.counts;
     if (!feedbackItems.value.some((item) => item.id === selectedFeedbackId.value)) selectedFeedbackId.value = "";
   } catch (error) {
     feedbackItems.value = [];
+    feedbackTotal.value = 0;
+    feedbackPageCount.value = 1;
+    feedbackServerCounts.value = null;
     selectedFeedbackId.value = "";
     feedbackError.value = String((error && error.message) || error);
   } finally {
@@ -1943,10 +2081,45 @@ async function setFeedbackStatus(item, status) {
   feedbackError.value = "";
   try {
     const updated = await updateUserFeedbackStatus(adminId.value, item.id, status);
-    feedbackItems.value = feedbackItems.value.map((current) => current.id === item.id ? updated : current);
+    feedbackItems.value = updated?.status === "resolved"
+      ? feedbackItems.value.filter((current) => current.id !== item.id)
+      : feedbackItems.value.map((current) => current.id === item.id ? updated : current);
+    if (updated?.status === "resolved" && selectedFeedbackId.value === item.id) selectedFeedbackId.value = "";
+    if (updated?.status === "resolved") await refreshFeedbackList();
     await refreshDashboardAnalytics();
   } catch (error) {
     feedbackError.value = String((error && error.message) || error);
+  }
+}
+
+function openFeedbackResolveConfirm(item) {
+  feedbackResolveTarget.value = item;
+  feedbackResolveError.value = "";
+}
+
+function closeFeedbackResolveConfirm() {
+  if (feedbackResolveBusy.value) return;
+  feedbackResolveTarget.value = null;
+  feedbackResolveError.value = "";
+}
+
+async function confirmResolveFeedback() {
+  const target = feedbackResolveTarget.value;
+  if (!target || feedbackResolveBusy.value) return;
+  feedbackResolveBusy.value = true;
+  feedbackResolveError.value = "";
+  feedbackError.value = "";
+  try {
+    const updated = await updateUserFeedbackStatus(adminId.value, target.id, "resolved");
+    feedbackItems.value = feedbackItems.value.filter((item) => item.id !== (updated?.id || target.id));
+    if (selectedFeedbackId.value === target.id) selectedFeedbackId.value = "";
+    feedbackResolveTarget.value = null;
+    await refreshFeedbackList();
+    await refreshDashboardAnalytics();
+  } catch (error) {
+    feedbackResolveError.value = String((error && error.message) || error);
+  } finally {
+    feedbackResolveBusy.value = false;
   }
 }
 
@@ -2572,9 +2745,16 @@ function removeSkillCategory(cat) {
     skillCatError.value = `还有 ${n} 个技能在用「${cat}」，请先在技能列表里把它们改到别的分类再删除。`;
     return;
   }
-  saveCatalog({ skillCategories: managedSkillCategories.value.filter((c) => c !== cat) });
-  pushLog("技能分类已删除", cat);
-  skillCatError.value = "";
+  openDeleteConfirm({
+    title: "删除技能分类",
+    name: cat,
+    detail: "删除后，该分类会从技能筛选和新增技能分类选项中移除。",
+    action: async () => {
+      saveCatalog({ skillCategories: managedSkillCategories.value.filter((c) => c !== cat) });
+      pushLog("技能分类已删除", cat);
+      skillCatError.value = "";
+    }
+  });
 }
 function startRenameCategory(cat) {
   skillCatRenaming.value = cat;
@@ -2861,16 +3041,18 @@ async function saveSkill() {
   }
 }
 
-async function removeSkill(skill) {
-  if (!window.confirm(`确定删除技能「${skill.name}」？将从服务器移除该技能文件，不可恢复。`)) return;
-  try {
-    await deleteSkill(adminId.value, skill.name);
-    if (sameName(selectedSkillName.value, skill.name)) resetSkillForm();
-    pushLog("技能已删除", skill.name);
-    await refreshSkillLists();
-  } catch (e) {
-    window.alert(`删除失败：${String((e && e.message) || e)}`);
-  }
+function removeSkill(skill) {
+  openDeleteConfirm({
+    title: "删除技能",
+    name: skill.name,
+    detail: "删除后将从服务器移除该技能文件，不可恢复。",
+    action: async () => {
+      await deleteSkill(adminId.value, skill.name);
+      if (sameName(selectedSkillName.value, skill.name)) resetSkillForm();
+      pushLog("技能已删除", skill.name);
+      await refreshSkillLists();
+    }
+  });
 }
 
 function editKnowledgeBase(knowledgeBase) {
@@ -3173,13 +3355,24 @@ function toggleExpert(expert) {
 
 function removeExpert(expert) {
   const wasManaged = isManagedExpert(expert.name);
-  const nextExperts = adminCatalog.value.experts.filter((item) => !sameName(item.name, expert.name));
-  saveCatalog({
-    skills: adminCatalog.value.skills,
-    experts: nextExperts
+  openDeleteConfirm({
+    title: wasManaged ? "删除专家" : "还原专家",
+    name: expert.name,
+    detail: wasManaged
+      ? "删除后，前台将无法再召唤该专家；已保存的历史对话不会被删除。"
+      : "该操作会移除后台覆盖配置，使专家回到系统默认状态。",
+    confirmText: wasManaged ? "确认删除" : "确认还原",
+    busyText: wasManaged ? "删除中…" : "还原中…",
+    action: async () => {
+      const nextExperts = adminCatalog.value.experts.filter((item) => !sameName(item.name, expert.name));
+      saveCatalog({
+        skills: adminCatalog.value.skills,
+        experts: nextExperts
+      });
+      if (sameName(selectedExpertName.value, expert.name)) resetExpertForm();
+      pushLog(wasManaged ? "专家已删除" : "专家已还原", expert.name);
+    }
   });
-  if (sameName(selectedExpertName.value, expert.name)) resetExpertForm();
-  pushLog(wasManaged ? "专家已删除" : "专家已还原", expert.name);
 }
 
 function updateExpertTags(value) {
@@ -3216,6 +3409,7 @@ function iconPath(name) {
     tag: ["M20 13 13 20 4 11V4h7l9 9Z", "M7.5 7.5h.01"],
     folder: ["M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"],
     globe: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M3 12h18", "M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"],
+    refresh: ["M21 12a9 9 0 0 1-15.5 6.2L3 16", "M3 16v5h5", "M3 12A9 9 0 0 1 18.5 5.8L21 8", "M21 8V3h-5"],
     arrowRight: ["M5 12h14", "m13 6 6 6-6 6"],
     spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
     check: ["M5 12l4 4 10-10"],
@@ -3447,10 +3641,10 @@ function iconPath(name) {
         <section v-if="activeEditorDialog !== 'model'" class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
-            <input v-model="modelSearch" type="search" placeholder="Search by model name..." />
+            <input v-model="modelSearch" type="search" placeholder="按模型名称搜索..." />
           </label>
           <select v-model="modelVendorFilter">
-            <option value="all">All Vendors</option>
+            <option value="all">全部供应商</option>
             <option v-for="vendor in modelVendorOptions" :key="vendor" :value="vendor.toLowerCase()">{{ vendor }}</option>
           </select>
           <select v-model="modelStatusFilter">
@@ -3513,9 +3707,9 @@ function iconPath(name) {
           <footer class="admin-table-footer">
             <span>当前显示 {{ modelVisibleStart }}-{{ modelVisibleEnd }} / {{ filteredModels.length }} 条，该分类共 {{ currentModelCategoryCount }} 条</span>
             <div>
-              <button type="button" :disabled="currentModelPage <= 1" @click="setModelPage(currentModelPage - 1)">Prev</button>
+              <button type="button" :disabled="currentModelPage <= 1" @click="setModelPage(currentModelPage - 1)">上一页</button>
               <button class="active" type="button">{{ currentModelPage }} / {{ modelPageCount }}</button>
-              <button type="button" :disabled="currentModelPage >= modelPageCount" @click="setModelPage(currentModelPage + 1)">Next</button>
+              <button type="button" :disabled="currentModelPage >= modelPageCount" @click="setModelPage(currentModelPage + 1)">下一页</button>
             </div>
           </footer>
         </section>
@@ -3727,9 +3921,9 @@ function iconPath(name) {
               <span>{{ tool.source === 'system' ? '系统内置' : tool.source === 'mcp' ? '外部服务' : '运行时插件' }}</span>
             </div>
             <footer>
-              <span>{{ tool.source === 'mcp' ? '可管理' : '只读' }}</span>
+              <span>{{ tool.source === 'mcp' && isMcpDeletable(tool.raw) ? '可管理' : '只读' }}</span>
               <div class="admin-skill-card-actions">
-                <button v-if="tool.source === 'mcp'" type="button" title="删除 MCP" @click="removeMcp(tool.raw.name)">⌫</button>
+                <button v-if="tool.source === 'mcp' && isMcpDeletable(tool.raw)" type="button" title="删除 MCP" @click="openMcpDeleteConfirm(tool.raw)">⌫</button>
                 <span v-else class="admin-skill-readonly">Core</span>
               </div>
             </footer>
@@ -3980,9 +4174,18 @@ function iconPath(name) {
                   </div>
                 </td>
               </tr>
-              <tr v-if="!filteredWebUsers.length"><td colspan="7" class="admin-empty-cell">还没有匹配的用户账号。</td></tr>
+              <tr v-if="userLoading"><td colspan="7" class="admin-empty-cell">正在加载用户…</td></tr>
+              <tr v-else-if="!filteredWebUsers.length"><td colspan="7" class="admin-empty-cell">还没有匹配的用户账号。</td></tr>
             </tbody>
           </table>
+          <footer class="admin-table-footer">
+            <span>当前显示 {{ userVisibleStart }}-{{ userVisibleEnd }} / {{ userTotal }} 条用户</span>
+            <div>
+              <button type="button" :disabled="userPage <= 1 || userLoading" @click="setUserPage(userPage - 1)">上一页</button>
+              <button class="active" type="button">{{ userPage }} / {{ userPageCount }}</button>
+              <button type="button" :disabled="userPage >= userPageCount || userLoading" @click="setUserPage(userPage + 1)">下一页</button>
+            </div>
+          </footer>
         </section>
       </section>
 
@@ -4019,25 +4222,36 @@ function iconPath(name) {
                   <select :value="item.status || 'new'" aria-label="反馈处理状态" @change="setFeedbackStatus(item, $event.target.value)">
                     <option value="new">新反馈</option>
                     <option value="processing">处理中</option>
-                    <option value="resolved">已完成</option>
                   </select>
                 </td>
                 <td>{{ formatFeedbackTime(item.created_at) }}</td>
-                <td><div class="admin-action-group"><button type="button" title="查看详情" @click="selectedFeedbackId = item.id">查看</button></div></td>
+                <td>
+                  <div class="admin-action-group">
+                    <button type="button" title="查看详情" @click="selectedFeedbackId = item.id">查看</button>
+                    <button type="button" title="处理完成" @click="openFeedbackResolveConfirm(item)">处理</button>
+                  </div>
+                </td>
               </tr>
               <tr v-if="feedbackLoading"><td colspan="7" class="admin-empty-cell">正在加载反馈…</td></tr>
               <tr v-else-if="!filteredFeedbackItems.length"><td colspan="7" class="admin-empty-cell">{{ feedbackItems.length ? "没有匹配的反馈" : "暂时还没有用户反馈" }}</td></tr>
             </tbody>
           </table>
-          <footer class="admin-table-footer"><span>共 {{ filteredFeedbackItems.length }} 条反馈</span></footer>
+          <footer class="admin-table-footer">
+            <span>当前显示 {{ feedbackVisibleStart }}-{{ feedbackVisibleEnd }} / {{ feedbackTotal }} 条反馈</span>
+            <div>
+              <button type="button" :disabled="feedbackPage <= 1 || feedbackLoading" @click="setFeedbackPage(feedbackPage - 1)">上一页</button>
+              <button class="active" type="button">{{ feedbackPage }} / {{ feedbackPageCount }}</button>
+              <button type="button" :disabled="feedbackPage >= feedbackPageCount || feedbackLoading" @click="setFeedbackPage(feedbackPage + 1)">下一页</button>
+            </div>
+          </footer>
         </section>
 
         <div v-if="selectedFeedback" class="admin-modal-backdrop admin-feedback-detail-backdrop" @click.self="selectedFeedbackId = ''">
           <article class="admin-feedback-detail admin-feedback-detail-dialog" role="dialog" aria-modal="true" aria-label="反馈详情">
             <header>
-              <div><em :class="`is-${selectedFeedback.category}`">{{ feedbackCategoryLabel(selectedFeedback.category) }}</em><span>反馈详情</span></div>
-              <button class="admin-icon-button" type="button" aria-label="关闭反馈详情" @click="selectedFeedbackId = ''">×</button>
+              <div><em :class="`is-${selectedFeedback.category}`">反馈详情</em></div>
               <time>{{ formatFeedbackTime(selectedFeedback.created_at) }}</time>
+              <button class="admin-icon-button" type="button" aria-label="关闭反馈详情" @click="selectedFeedbackId = ''">×</button>
             </header>
             <section><h2>反馈内容</h2><p>{{ selectedFeedback.message }}</p></section>
             <dl>
@@ -4046,6 +4260,24 @@ function iconPath(name) {
               <div><dt>联系方式</dt><dd>{{ selectedFeedback.contact || "未填写" }}</dd></div>
               <div><dt>反馈 ID</dt><dd>{{ selectedFeedback.id }}</dd></div>
             </dl>
+          </article>
+        </div>
+        <div v-if="feedbackResolveTarget" class="admin-modal-backdrop admin-confirm-backdrop admin-feedback-resolve-backdrop" @click.self="closeFeedbackResolveConfirm">
+          <article class="admin-confirm-dialog admin-feedback-resolve-dialog" role="dialog" aria-modal="true" aria-label="处理反馈确认">
+            <button class="admin-icon-button admin-confirm-close" type="button" aria-label="关闭处理确认" :disabled="feedbackResolveBusy" @click="closeFeedbackResolveConfirm">×</button>
+            <div class="admin-confirm-icon info">✓</div>
+            <div>
+              <h2>确认处理完成？</h2>
+              <p>确认后，这条反馈会标记为已完成，并从当前反馈列表中移除。</p>
+              <small>{{ feedbackResolveTarget.message }}</small>
+              <p v-if="feedbackResolveError" class="admin-catalog-error" role="alert">{{ feedbackResolveError }}</p>
+            </div>
+            <footer>
+              <button class="admin-secondary-button" type="button" :disabled="feedbackResolveBusy" @click="closeFeedbackResolveConfirm">取消</button>
+              <button class="admin-save-button" type="button" :disabled="feedbackResolveBusy" @click="confirmResolveFeedback">
+                {{ feedbackResolveBusy ? "处理中..." : "确认" }}
+              </button>
+            </footer>
           </article>
         </div>
       </section>
@@ -4096,21 +4328,17 @@ function iconPath(name) {
             <header>
               <div>
                 <h2 id="user-editor-title">{{ userEditingId ? "编辑用户" : "新增用户" }}</h2>
-                <p>前台使用工号和姓名登录，不设置密码。</p>
               </div>
               <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeUserEditor"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button>
             </header>
-            <nav class="admin-editor-directory" aria-label="用户编辑目录">
-              <button type="button" @click="scrollEditorSection('user-account-section')">账户信息</button>
-              <button type="button" @click="scrollEditorSection('user-permission-section')">登录权限</button>
-            </nav>
             <label id="user-account-section" class="admin-field admin-editor-anchor"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
             <label class="admin-field"><span>姓名</span><input v-model="userForm.name" type="text" maxlength="64" required /></label>
             <div class="admin-kb-setting-grid">
               <label class="admin-field"><span>部门</span><input v-model="userForm.department" type="text" maxlength="64" placeholder="如 生产运营部" /></label>
               <label class="admin-field"><span>角色</span><input v-model="userForm.role" type="text" maxlength="64" placeholder="如 运行主管" /></label>
             </div>
-            <label id="user-permission-section" class="admin-switch-field admin-editor-anchor"><span><strong>允许登录</strong><small>关闭后，该工号现有会话也会被网关拒绝。</small></span><input v-model="userForm.enabled" type="checkbox" /></label>
+            <label id="user-permission-section" class="admin-switch-field admin-editor-anchor"><span><strong>允许登录</strong></span><input v-model="userForm.enabled" type="checkbox" /></label>
+            <p class="admin-user-permission-note">关闭后，该工号现有会话也会被网关拒绝。</p>
             <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
             <footer>
               <button class="admin-cancel-button" type="button" :disabled="userSaving" @click="closeUserEditor">取消</button>
@@ -4133,6 +4361,54 @@ function iconPath(name) {
             <footer>
               <button class="admin-upload-button" type="button" :disabled="userDeleteBusy" @click="userDeleteTarget = null">取消</button>
               <button class="admin-danger-button" type="button" :disabled="userDeleteBusy" @click="confirmRemoveWebUser">{{ userDeleteBusy ? "删除中…" : "确认删除" }}</button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div
+          v-if="genericDeleteTarget"
+          class="admin-modal-backdrop admin-confirm-backdrop"
+          @click.self="closeGenericDeleteConfirm"
+        >
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="generic-delete-title">
+            <span class="admin-confirm-icon danger">删</span>
+            <div>
+              <h2 id="generic-delete-title">{{ genericDeleteTarget.title }}</h2>
+              <p>{{ genericDeleteTarget.message || `确定删除「${genericDeleteTarget.name}」吗？` }}</p>
+              <small>{{ genericDeleteTarget.detail }}</small>
+              <p v-if="genericDeleteTarget.error" class="admin-catalog-error">{{ genericDeleteTarget.error }}</p>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="genericDeleteBusy" @click="closeGenericDeleteConfirm">取消</button>
+              <button type="button" class="admin-danger-button" :disabled="genericDeleteBusy" @click="confirmGenericDelete">
+                {{ genericDeleteBusy ? genericDeleteTarget.busyText : genericDeleteTarget.confirmText }}
+              </button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div
+          v-if="mcpDeleteTarget"
+          class="admin-modal-backdrop admin-confirm-backdrop"
+          @click.self="closeMcpDeleteConfirm"
+        >
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="mcp-delete-title">
+            <span class="admin-confirm-icon danger">删</span>
+            <div>
+              <h2 id="mcp-delete-title">删除 MCP 服务</h2>
+              <p>确定删除「{{ mcpDeleteTarget.name }}」吗？</p>
+              <small>删除后，绑定该 MCP 的专家、技能或流程将无法继续使用它的工具；该操作不会删除数据库连接，请从数据库管理处理数据库连接。</small>
+              <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="mcpDeleteBusy" @click="closeMcpDeleteConfirm">取消</button>
+              <button type="button" class="admin-danger-button" :disabled="mcpDeleteBusy" @click="confirmRemoveMcp">
+                {{ mcpDeleteBusy ? "删除中…" : "确认删除" }}
+              </button>
             </footer>
           </section>
         </div>
@@ -4667,7 +4943,7 @@ function iconPath(name) {
                 <strong>🔌 {{ m.name }}</strong>
                 <em>MCP · {{ m.transport === "stdio" ? "服务器本地进程" : m.url }}</em>
               </span>
-              <button type="button" class="admin-mcp-del" title="删除该 MCP" @click.stop.prevent="removeMcp(m.name)">✕</button>
+              <button v-if="isMcpDeletable(m)" type="button" class="admin-mcp-del" title="删除该 MCP" @click.stop.prevent="openMcpDeleteConfirm(m)">✕</button>
             </label>
           </div>
 
@@ -4884,23 +5160,23 @@ function iconPath(name) {
           </header>
 
           <div v-if="selectedKnowledgeForFiles" class="admin-knowledge-files-summary">
-            <span class="admin-knowledge-avatar" :class="selectedKnowledgeForFiles.color">
-              {{ selectedKnowledgeForFiles.initials }}
+            <span class="admin-knowledge-files-db-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path v-for="path in iconPath('database')" :key="path" :d="path" />
+              </svg>
             </span>
             <div>
               <strong>{{ selectedKnowledgeForFiles.name }}</strong>
               <p>{{ selectedKnowledgeForFiles.category }} · 关键词 + 向量语义混合检索 · 支持 txt / md / pdf / docx / xlsx</p>
             </div>
-            <button
-              class="admin-cancel-button"
-              type="button"
-              :disabled="knowledgeDocBusy || !adminId || !knowledgeDocs.length"
-              title="对本库已有文档重建语义向量（导入旧文档后或更换 embedding 模型后用）"
-              @click="reindexKnowledge"
-            >
-              {{ knowledgeDocBusy ? "处理中…" : "重建索引" }}
-            </button>
+            <span class="admin-status-badge is-success">已就绪</span>
+          </div>
+
+          <div v-if="selectedKnowledgeForFiles" class="admin-knowledge-files-actions">
             <label class="admin-save-button admin-knowledge-upload-button">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('upload')" :key="path" :d="path" />
+              </svg>
               {{ knowledgeDocBusy ? "处理中…" : "上传文档" }}
               <input
                 type="file"
@@ -4911,6 +5187,18 @@ function iconPath(name) {
                 @change="onKnowledgeDocUpload"
               />
             </label>
+            <button
+              class="admin-knowledge-reindex-button"
+              type="button"
+              :disabled="knowledgeDocBusy || !adminId || !knowledgeDocs.length"
+              title="对本库已有文档重建语义向量（导入旧文档后或更换 embedding 模型后用）"
+              @click="reindexKnowledge"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('refresh')" :key="path" :d="path" />
+              </svg>
+              <span>{{ knowledgeDocBusy ? "处理中…" : "重建索引" }}</span>
+            </button>
           </div>
 
           <p v-if="!adminId" class="admin-field-hint">未登录管理员工号，无法上传 / 删除文档。</p>
@@ -4955,15 +5243,14 @@ function iconPath(name) {
             </button>
           </header>
 
-          <nav class="admin-editor-directory" aria-label="知识库设置目录">
-            <button type="button" @click="scrollEditorSection('knowledge-basic-section')">基础信息</button>
-            <button type="button" @click="scrollEditorSection('knowledge-index-section')">索引与检索</button>
-          </nav>
-
           <label id="knowledge-basic-section" class="admin-field admin-editor-anchor">
             <span>知识库名称</span>
             <div class="admin-knowledge-name-field">
-              <span class="admin-knowledge-settings-avatar" :class="knowledgeForm.color">{{ knowledgeForm.initials || makeInitials(knowledgeForm.name, '知') }}</span>
+              <span class="admin-knowledge-settings-avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path v-for="path in iconPath('database')" :key="path" :d="path" />
+                </svg>
+              </span>
               <input v-model="knowledgeForm.name" type="text" maxlength="32" required />
             </div>
           </label>
@@ -5001,10 +5288,13 @@ function iconPath(name) {
           aria-modal="true"
           aria-labelledby="knowledge-create-title"
         >
-          <nav class="admin-editor-directory admin-knowledge-create-directory" aria-label="知识库创建目录">
+          <nav v-if="knowledgeCreateStep !== 'success'" class="admin-editor-directory admin-knowledge-create-directory" aria-label="知识库创建目录">
             <button type="button" :class="{ active: knowledgeCreateStep === 'upload' }" @click="goToKnowledgeStep('upload')">1 数据源</button>
+            <span class="admin-step-separator" aria-hidden="true">&gt;&gt;</span>
             <button type="button" :class="{ active: knowledgeCreateStep === 'chunk' }" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('chunk')">2 分段</button>
+            <span class="admin-step-separator" aria-hidden="true">&gt;&gt;</span>
             <button type="button" :class="{ active: knowledgeCreateStep === 'index' }" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('index')">3 索引</button>
+            <span class="admin-step-separator" aria-hidden="true">&gt;&gt;</span>
             <button type="button" :class="{ active: knowledgeCreateStep === 'retrieval' }" :disabled="!knowledgeCreateFiles.length" @click="goToKnowledgeStep('retrieval')">4 检索</button>
           </nav>
           <template v-if="knowledgeCreateStep === 'upload'">
@@ -5119,6 +5409,11 @@ function iconPath(name) {
 
           <template v-else>
             <section class="admin-knowledge-success">
+              <button class="admin-icon-button admin-knowledge-success-close" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('close')" :key="path" :d="path" />
+                </svg>
+              </button>
               <h2>
                 <span>🎉</span>
                 知识库已创建

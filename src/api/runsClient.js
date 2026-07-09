@@ -200,13 +200,24 @@ export async function loginWebUser(employeeId, name) {
 }
 
 /** 管理员读取用户白名单。 */
-export async function fetchWebUsers(adminId) {
-  const res = await fetch("/api/users", {
+export async function fetchWebUsers(adminId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const text = String(value ?? "").trim();
+    if (text) query.set(key, text);
+  });
+  const res = await fetch(`/api/users${query.toString() ? `?${query.toString()}` : ""}`, {
     headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId }
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `加载用户失败 ${res.status}`);
-  return Array.isArray(json.data) ? json.data : [];
+  return {
+    data: Array.isArray(json.data) ? json.data : [],
+    page: Number(json.page || params.page || 1),
+    pageSize: Number(json.page_size || params.page_size || 10),
+    total: Number(json.total ?? (Array.isArray(json.data) ? json.data.length : 0)),
+    pageCount: Number(json.page_count || 1)
+  };
 }
 
 export async function createWebUser(adminId, payload) {
@@ -285,8 +296,13 @@ export async function submitUserFeedback(sessionKey, feedback) {
 }
 
 /** 管理员读取站内反馈列表。 */
-export async function fetchUserFeedback(adminId) {
-  const res = await fetch("/api/feedback", {
+export async function fetchUserFeedback(adminId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const text = String(value ?? "").trim();
+    if (text) query.set(key, text);
+  });
+  const res = await fetch(`/api/feedback${query.toString() ? `?${query.toString()}` : ""}`, {
     headers: {
       Accept: "application/json",
       ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
@@ -294,7 +310,14 @@ export async function fetchUserFeedback(adminId) {
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `加载反馈失败 ${res.status}`);
-  return Array.isArray(json.data) ? json.data : [];
+  return {
+    data: Array.isArray(json.data) ? json.data : [],
+    page: Number(json.page || params.page || 1),
+    pageSize: Number(json.page_size || params.page_size || 10),
+    total: Number(json.total ?? (Array.isArray(json.data) ? json.data.length : 0)),
+    pageCount: Number(json.page_count || 1),
+    counts: json.counts || null
+  };
 }
 
 export async function updateUserFeedbackStatus(adminId, feedbackId, status) {

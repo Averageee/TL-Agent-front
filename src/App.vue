@@ -1707,6 +1707,7 @@ function pinTask(task) {
 
 function deleteTask(task) {
   taskMenuFor.value = null;
+  if (!window.confirm(`确定删除任务「${task.title}」吗？`)) return;
   const idx = tasks.value.indexOf(task);
   if (idx !== -1) tasks.value.splice(idx, 1);
   if (activeTask.value === task.title) {
@@ -1973,6 +1974,7 @@ function jobIsPaused(job) {
 
 async function removeJob(job) {
   if (!currentUserId.value) return;
+  if (!window.confirm(`确定删除自动化任务「${job.name || job.id}」吗？`)) return;
   await deleteJob(currentUserId.value, job.id);
   await loadJobs();
 }
@@ -2383,7 +2385,11 @@ function iconPath(name) {
       <div class="account-control">
         <div v-if="accountMenuOpen" class="account-menu" role="menu">
           <div class="account-menu-header">
-            <img :src="workbuddyMark" alt="" />
+            <svg class="user-avatar-icon" viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="29" />
+              <circle cx="32" cy="24" r="10" />
+              <path d="M14 51c3.5-10 10-15 18-15s14.5 5 18 15" />
+            </svg>
             <span>{{ currentUserName || currentUserId }}</span>
             <button class="account-copy" type="button" :aria-label="t('copyAccount')" @click="copyAccountId">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2428,7 +2434,11 @@ function iconPath(name) {
           :aria-expanded="accountMenuOpen"
           @click="accountMenuOpen = !accountMenuOpen"
         >
-          <img :src="workbuddyMark" alt="" />
+          <svg class="user-avatar-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="29" />
+            <circle cx="32" cy="24" r="10" />
+            <path d="M14 51c3.5-10 10-15 18-15s14.5 5 18 15" />
+          </svg>
           <span>{{ currentUserName || currentUserId }}</span>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
