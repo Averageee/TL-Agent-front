@@ -422,9 +422,9 @@
 .admin-experts-page .admin-expert-card-grid {
   align-content: start;
   align-items: start;
-  grid-auto-rows: 205px;
+  grid-auto-rows: max-content;
 }
-.admin-experts-page .admin-expert-modern-card { height: 205px; min-height: 205px; }
+.admin-experts-page .admin-expert-modern-card { min-height: 205px; }
 
 /* 2026-07-07: remove inner gutters on dense admin work pages. */
 .admin-main > section.admin-model-management-page,
