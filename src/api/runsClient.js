@@ -672,13 +672,16 @@ export async function updateModel(adminId, id, payload) {
   return json;
 }
 
-/** 删除自定义模型(仅管理员)。系统模型只能停用。 */
+/** 删除模型配置(仅管理员)。Auto 兜底模型不可删除。 */
 export async function deleteModel(adminId, id) {
   const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
     method: "DELETE",
     headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
   });
   const json = await res.json().catch(() => ({}));
+  if (!res.ok && json?.error?.code === "model_not_found") {
+    return { object: "deleted", data: await fetchModels(adminId) };
+  }
   if (!res.ok) throw new Error((json.error && json.error.message) || `删除模型失败 ${res.status}`);
   return json;
 }

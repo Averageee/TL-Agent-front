@@ -2303,6 +2303,16 @@
   color: #6b7280;
   line-height: 1.4;
 }
+.admin-toolset-text code {
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f3f4f6;
+  color: #4b5563;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
 .admin-skill-picker-bar {
   display: flex;
   align-items: center;
@@ -3409,7 +3419,8 @@
 
 .admin-skill-version-title,
 .admin-skill-version-item,
-.admin-skill-version-item > span {
+.admin-skill-version-select,
+.admin-skill-version-select > span {
   display: flex;
   align-items: center;
 }
@@ -3430,19 +3441,35 @@
   gap: 8px;
 }
 
+.admin-skill-version-browser {
+  display: block;
+}
+
 .admin-skill-version-item {
+  gap: 10px;
   justify-content: space-between;
   width: 100%;
-  padding: 10px 12px;
+  padding: 8px 10px;
   color: #344054;
   border: 1px solid #e4e7ec;
   border-radius: 10px;
   background: #fff;
+}
+
+.admin-skill-version-select {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  background: transparent;
   cursor: pointer;
 }
 
-.admin-skill-version-item > span {
+.admin-skill-version-select > span {
   gap: 12px;
+  min-width: 0;
 }
 
 .admin-skill-version-item small,
@@ -3452,15 +3479,142 @@
   font-style: normal;
 }
 
+.admin-skill-version-rollback {
+  flex: 0 0 auto;
+  min-width: 76px;
+  height: 30px;
+  padding: 0 10px;
+  color: #409eff;
+  border: 1px solid #b9dcff;
+  border-radius: 8px;
+  background: #f4f9ff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-skill-version-rollback:disabled {
+  color: #98a2b3;
+  border-color: #e4e7ec;
+  background: #f8fafc;
+  cursor: default;
+}
+
 .admin-skill-version-item.active {
   border-color: #9fd8cf;
   background: #eef9f6;
-  cursor: default;
 }
 
 .admin-skill-version-item.active em {
   color: #078773;
   font-weight: 700;
+}
+
+.admin-skill-version-preview {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d8e8ff;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+
+.admin-skill-version-preview-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #1f2937;
+}
+
+.admin-skill-version-preview-title span {
+  flex: 0 0 auto;
+  color: #078773;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.admin-skill-version-preview p {
+  margin: 0;
+  color: #667085;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.admin-skill-version-preview-permissions {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.admin-skill-version-preview-permissions strong {
+  color: #344054;
+  font-size: 13px;
+}
+
+.admin-skill-version-preview-permissions ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-skill-version-preview-permissions li {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.35fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  color: #475467;
+  font-size: 12px;
+}
+
+.admin-skill-version-preview-permissions em {
+  color: #078773;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.admin-skill-version-preview-permissions code {
+  min-width: 0;
+  overflow: hidden;
+  color: #667085;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-skill-version-preview pre {
+  max-height: min(520px, 58vh);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  color: #344054;
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.admin-skill-version-back {
+  justify-self: end;
+  height: 32px;
+  padding: 0 12px;
+  color: #409eff;
+  border: 1px solid #b9dcff;
+  border-radius: 8px;
+  background: #f4f9ff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .admin-skill-rollback-backdrop {
@@ -3474,7 +3628,7 @@
   display: grid;
   grid-template-columns: 44px 1fr;
   gap: 14px;
-  width: min(420px, 100%);
+  width: min(560px, calc(100vw - 40px));
   padding: 22px;
   border: 1px solid #dfe7e5;
   border-radius: 18px;
@@ -3508,6 +3662,7 @@
   margin-top: 8px;
   color: #344054;
   line-height: 1.55;
+  white-space: nowrap;
 }
 
 .admin-skill-rollback-dialog small {
@@ -3515,6 +3670,7 @@
   margin-top: 6px;
   color: #667085;
   line-height: 1.5;
+  white-space: nowrap;
 }
 
 .admin-skill-rollback-dialog footer {
@@ -3537,7 +3693,7 @@
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
   gap: 14px;
-  width: min(440px, 100%);
+  width: min(640px, 100%);
   padding: 22px;
   border: 1px solid #ead6d3;
   border-radius: 8px;
@@ -3585,6 +3741,7 @@
   margin-top: 8px;
   color: #344054;
   line-height: 1.55;
+  white-space: nowrap;
 }
 
 .admin-confirm-dialog small {
@@ -3592,6 +3749,12 @@
   margin-top: 6px;
   color: #667085;
   line-height: 1.5;
+  white-space: nowrap;
+}
+
+.admin-confirm-dialog .admin-catalog-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .admin-confirm-dialog footer {

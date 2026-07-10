@@ -654,6 +654,14 @@
   background: var(--easy-primary) !important;
 }
 
+.admin-editor-page-backdrop .admin-editor-panel.admin-skill-rollback-open {
+  padding-top: 76px;
+}
+
+.admin-editor-page-backdrop .admin-editor-panel.admin-skill-rollback-open > .admin-editor-directory {
+  display: none !important;
+}
+
 .admin-editor-page-backdrop .admin-editor-panel > :not(header):not(.admin-editor-directory):not(footer) {
   grid-column: 1 / -1;
   margin-right: clamp(14px, 2vw, 28px);

@@ -590,6 +590,7 @@ const activeSkillVersion = ref("");
 const skillVersionsLoading = ref(false);
 const skillRollbackBusy = ref("");
 const skillRollbackConfirmItem = ref(null);
+const selectedSkillVersionPreview = ref(null);
 const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择器)
 const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示)
 const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
@@ -1528,7 +1529,7 @@ const filteredExpertSkills = computed(() => {
   const kw = expertSkillSearch.value.trim().toLowerCase();
   if (!kw) return availableSkills.value;
   return availableSkills.value.filter((sk) =>
-    `${sk.name} ${sk.description || ""} ${sk.category || ""}`.toLowerCase().includes(kw)
+    adminSkillSearchText(sk).includes(kw)
   );
 });
 
@@ -2017,6 +2018,18 @@ function adminSkillTags(skill) {
   return tags.slice(0, 3);
 }
 
+function adminSkillSearchText(skill) {
+  return [
+    skill?.name,
+    skill?.description,
+    skill?.category,
+    adminSkillName(skill),
+    adminSkillDescription(skill),
+    adminSkillDisplayCat(skill),
+    ...adminSkillTags(skill)
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
 // 技能管理页:展示后端真实技能(/v1/skills),按分类 + 关键词筛选,不再一大坨。
 const filteredSkills = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
@@ -2027,11 +2040,7 @@ const filteredSkills = computed(() => {
       skillStatusFilter.value === "all" ||
       (skillStatusFilter.value === "managed" && managed) ||
       (skillStatusFilter.value === "system" && !managed);
-    const inKw =
-      !keyword ||
-      `${skill.name} ${skill.description || ""} ${adminSkillDescription(skill)} ${skill.category || ""}`
-        .toLowerCase()
-        .includes(keyword);
+    const inKw = !keyword || adminSkillSearchText(skill).includes(keyword);
     return inCat && inStatus && inKw;
   });
 });
@@ -2679,6 +2688,7 @@ function resetSkillForm() {
   activeSkillVersion.value = "";
   skillRollbackBusy.value = "";
   skillRollbackConfirmItem.value = null;
+  selectedSkillVersionPreview.value = null;
 }
 
 function openSkillCreator() {
@@ -2811,6 +2821,7 @@ async function loadSkillVersions(name) {
     const result = await fetchSkillVersions(adminId.value, name);
     skillVersions.value = result.versions;
     activeSkillVersion.value = result.activeVersion;
+    selectedSkillVersionPreview.value = null;
   } catch (e) {
     webSkillError.value = String((e && e.message) || e);
   } finally {
@@ -2939,6 +2950,26 @@ function formatSkillVersionTime(value) {
   return new Intl.DateTimeFormat("zh-CN", {
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
   }).format(date);
+}
+
+function previewSkillVersion(item) {
+  selectedSkillVersionPreview.value = item || null;
+}
+
+function skillScopeTableLabel(table) {
+  return [table?.database, table?.schema, table?.table].map((part) => String(part || "").trim()).filter(Boolean).join(" / ") || "未命名表";
+}
+
+function skillVersionPreviewScopes(item) {
+  const bindings = Array.isArray(item?.database_bindings) ? item.database_bindings : [];
+  const scopes = Array.isArray(item?.database_scopes) ? item.database_scopes : [];
+  return bindings.map((profileId) => {
+    const scope = scopes.find((entry) => entry?.profile_id === profileId);
+    return {
+      profileId,
+      tables: Array.isArray(scope?.tables) ? scope.tables : []
+    };
+  });
 }
 
 async function activateSkillVersion(item) {
@@ -3695,7 +3726,7 @@ function iconPath(name) {
                 <td>
                   <div class="admin-action-group">
                     <button v-if="model.id !== 'auto'" type="button" title="编辑" @click="openModelEditor(model)">✎</button>
-                    <button v-if="model.source !== 'system' && model.id !== 'auto'" type="button" title="删除" @click="removeModel(model)">⌫</button>
+                    <button v-if="model.id !== 'auto'" type="button" title="删除" @click="removeModel(model)">⌫</button>
                   </div>
                 </td>
               </tr>
@@ -4353,7 +4384,7 @@ function iconPath(name) {
             <div>
               <h2 id="user-delete-title">删除用户账号</h2>
               <p>确定删除「{{ userDeleteTarget.name }}（{{ userDeleteTarget.employee_id }}）」吗？</p>
-              <small>删除后将立即失去前台访问权；历史对话和个人数据会保留，重新登记同一工号后可继续使用。</small>
+              <small>删除后将失去前台访问权；历史对话和个人数据会保留。</small>
               <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
             </div>
             <footer>
@@ -4517,7 +4548,7 @@ function iconPath(name) {
           <section id="model-basic-section" class="admin-model-editor-section admin-editor-anchor">
             <div class="admin-model-editor-section-title"><strong>基础信息</strong><span>用于模型目录展示和运行时路由</span></div>
             <div class="admin-field-grid">
-              <label class="admin-field"><span>模型 ID <em>前台选择时提交</em></span><input v-model="modelForm.id" type="text" maxlength="96" :readonly="!!modelEditingId" placeholder="如 qwen-plus" /></label>
+              <label class="admin-field"><span>模型 ID <em>前台选择时提交</em></span><input v-model="modelForm.id" type="text" maxlength="96" placeholder="如 qwen-plus" /></label>
               <label class="admin-field"><span>展示名称</span><input v-model="modelForm.name" type="text" maxlength="80" placeholder="如 通义千问 Plus" /></label>
               <label class="admin-field"><span>真实模型名 <em>传给后端 Provider</em></span><input v-model="modelForm.model" type="text" maxlength="128" placeholder="如 qwen-plus" /></label>
             </div>
@@ -4639,6 +4670,7 @@ function iconPath(name) {
         <form
           v-else-if="activeEditorDialog === 'skill'"
           class="admin-editor-panel admin-modal-panel"
+          :class="{ 'admin-skill-rollback-open': skillRollbackConfirmItem }"
           role="region"
           aria-labelledby="skill-editor-title"
           @submit.prevent="saveSkill"
@@ -4806,19 +4838,48 @@ function iconPath(name) {
             </div>
             <p class="admin-field-hint">每次修改请填写未使用过的新版本号。回退只切换生效版本，不会删除后续版本。</p>
             <p v-if="skillVersionsLoading" class="admin-field-hint">正在加载版本历史…</p>
-            <div v-else class="admin-skill-version-list">
-              <button
-                v-for="item in skillVersions"
-                :key="item.version"
-                type="button"
-                class="admin-skill-version-item"
-                :class="{ active: item.version === activeSkillVersion }"
-                :disabled="item.version === activeSkillVersion || !!skillRollbackBusy"
-                @click="activateSkillVersion(item)"
-              >
-                <span><strong>v{{ item.version }}</strong><small>{{ formatSkillVersionTime(item.created_at) }}</small></span>
-                <em>{{ item.version === activeSkillVersion ? "当前版本" : (skillRollbackBusy === item.version ? "回退中…" : "回退到此版本") }}</em>
-              </button>
+            <div v-else-if="selectedSkillVersionPreview" class="admin-skill-version-preview">
+              <div class="admin-skill-version-preview-title">
+                <strong>v{{ selectedSkillVersionPreview.version || "-" }} 内容预览</strong>
+                <span v-if="selectedSkillVersionPreview.version === activeSkillVersion">当前生效</span>
+              </div>
+              <p>{{ selectedSkillVersionPreview.description || "无描述" }}</p>
+              <div class="admin-skill-version-preview-permissions">
+                <strong>数据库授权</strong>
+                <p v-if="!skillVersionPreviewScopes(selectedSkillVersionPreview).length">该版本未授权数据库。</p>
+                <ul v-else>
+                  <li v-for="scope in skillVersionPreviewScopes(selectedSkillVersionPreview)" :key="scope.profileId">
+                    <span>{{ scope.profileId }}</span>
+                    <em>{{ scope.tables.length ? `${scope.tables.length} 张表` : "未选择表" }}</em>
+                    <code v-if="scope.tables.length">{{ scope.tables.map(skillScopeTableLabel).join("、") }}</code>
+                  </li>
+                </ul>
+              </div>
+              <pre>{{ selectedSkillVersionPreview.content || "该版本没有正文内容。" }}</pre>
+              <button type="button" class="admin-skill-version-back" @click="selectedSkillVersionPreview = null">返回版本列表</button>
+            </div>
+            <div v-else class="admin-skill-version-browser">
+              <div class="admin-skill-version-list">
+                <article
+                  v-for="item in skillVersions"
+                  :key="item.version"
+                  class="admin-skill-version-item"
+                  :class="{ active: item.version === activeSkillVersion }"
+                >
+                  <button type="button" class="admin-skill-version-select" @click="previewSkillVersion(item)">
+                    <span><strong>v{{ item.version }}</strong><small>{{ formatSkillVersionTime(item.created_at) }}</small></span>
+                    <em>{{ item.version === activeSkillVersion ? "当前版本" : "查看内容" }}</em>
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-skill-version-rollback"
+                    :disabled="item.version === activeSkillVersion || !!skillRollbackBusy"
+                    @click="activateSkillVersion(item)"
+                  >
+                    {{ item.version === activeSkillVersion ? "当前生效" : (skillRollbackBusy === item.version ? "回退中…" : "回退") }}
+                  </button>
+                </article>
+              </div>
             </div>
           </section>
 
@@ -4970,8 +5031,9 @@ function iconPath(name) {
                 @change="toggleExpertSkill(sk.name)"
               />
               <span class="admin-toolset-text">
-                <strong>{{ sk.name }}</strong>
-                <em v-if="sk.description">{{ sk.description }}</em>
+                <strong>{{ adminSkillName(sk) }}</strong>
+                <em>{{ adminSkillDescription(sk) }}</em>
+                <code>{{ sk.name }}</code>
               </span>
             </label>
             <p v-if="!availableSkills.length" class="admin-field-hint">未获取到可用技能（后端 /v1/skills 暂不可用）。</p>

@@ -1371,7 +1371,7 @@ h1 {
   gap: 6px;
   max-width: 240px;
   min-height: 26px;
-  padding: 0 9px;
+  padding: 0 5px 0 9px;
   color: #3b3756;
   border: 1px solid #d9d5f5;
   border-radius: 5px;
@@ -1396,6 +1396,47 @@ h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.composer-chip-remove {
+  display: grid;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  place-items: center;
+  color: #7f719f;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-chip-remove:hover {
+  color: #4a3b7d;
+  background: rgba(95, 75, 139, 0.12);
+}
+
+.composer-knowledge-chip {
+  color: #14532d;
+  border-color: #bbf7d0;
+  background: #ecfdf5;
+}
+
+.composer-knowledge-chip:hover {
+  border-color: #86efac;
+  background: #dcfce7;
+}
+
+.composer-knowledge-chip .composer-chip-remove {
+  color: #15803d;
+}
+
+.composer-knowledge-chip .composer-chip-remove:hover {
+  color: #14532d;
+  background: rgba(22, 101, 52, 0.12);
 }
 
 .composer-inline-tools {

@@ -2546,20 +2546,44 @@ function iconPath(name) {
             :placeholder="t('promptPlaceholder')"
             @keydown="onPromptKeydown"
           ></textarea>
-          <div v-if="selectedSkillObjects.length" class="composer-selected-skills" :aria-label="t('selectedSkills')">
-            <button
+          <div v-if="selectedSkillObjects.length || selectedKnowledgeBase" class="composer-selected-skills" :aria-label="t('selectedSkills')">
+            <span
               v-for="skill in selectedSkillObjects"
               :key="skill.name"
               class="composer-skill-chip"
-              type="button"
               :title="skill.displayDescription || skill.displayName"
-              @click="toggleSelectedSkill(skill.name)"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('skills')" :key="path" :d="path" />
               </svg>
               <span>{{ skill.displayName }}</span>
-            </button>
+              <button
+                class="composer-chip-remove"
+                type="button"
+                :aria-label="`取消选择 ${skill.displayName}`"
+                @click="toggleSelectedSkill(skill.name)"
+              >
+                ×
+              </button>
+            </span>
+            <span
+              v-if="selectedKnowledgeBase"
+              class="composer-skill-chip composer-knowledge-chip"
+              :title="selectedKnowledgeBase.description || selectedKnowledgeBase.name"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('database')" :key="path" :d="path" />
+              </svg>
+              <span>{{ selectedKnowledgeBase.name }}</span>
+              <button
+                class="composer-chip-remove"
+                type="button"
+                :aria-label="`取消选择 ${selectedKnowledgeBase.name}`"
+                @click="selectedKnowledgeBase = null"
+              >
+                ×
+              </button>
+            </span>
           </div>
           <div v-if="selectedFiles.length" class="file-strip">
             <span v-for="file in visibleSelectedFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" class="file-pill" :class="file.status" :title="file.error || file.name">
