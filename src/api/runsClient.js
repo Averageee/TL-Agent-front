@@ -214,7 +214,6 @@ export async function fetchWebUsers(adminId, params = {}) {
   return {
     data: Array.isArray(json.data) ? json.data : [],
     page: Number(json.page || params.page || 1),
-    pageSize: Number(json.page_size || params.page_size || 10),
     total: Number(json.total ?? (Array.isArray(json.data) ? json.data.length : 0)),
     pageCount: Number(json.page_count || 1)
   };
@@ -313,7 +312,6 @@ export async function fetchUserFeedback(adminId, params = {}) {
   return {
     data: Array.isArray(json.data) ? json.data : [],
     page: Number(json.page || params.page || 1),
-    pageSize: Number(json.page_size || params.page_size || 10),
     total: Number(json.total ?? (Array.isArray(json.data) ? json.data.length : 0)),
     pageCount: Number(json.page_count || 1),
     counts: json.counts || null

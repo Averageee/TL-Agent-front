@@ -769,7 +769,6 @@ async function refreshWebUsers() {
 
 const userVisibleStart = computed(() => userTotal.value ? (userPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
 const userVisibleEnd = computed(() => Math.min(userPage.value * TABLE_PAGE_SIZE, userTotal.value));
-const filteredWebUsers = computed(() => webUsers.value);
 
 function setUserPage(page) {
   const next = Math.min(Math.max(1, page), userPageCount.value);
@@ -1708,7 +1707,6 @@ const feedbackCounts = computed(() => ({
   other: feedbackServerCounts.value?.other ?? 0
 }));
 
-const filteredFeedbackItems = computed(() => feedbackItems.value);
 const feedbackVisibleStart = computed(() => feedbackTotal.value ? (feedbackPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
 const feedbackVisibleEnd = computed(() => Math.min(feedbackPage.value * TABLE_PAGE_SIZE, feedbackTotal.value));
 
@@ -1733,7 +1731,7 @@ function resetFeedbackFilters() {
 }
 
 const selectedFeedback = computed(() =>
-  filteredFeedbackItems.value.find((item) => item.id === selectedFeedbackId.value)
+  feedbackItems.value.find((item) => item.id === selectedFeedbackId.value)
     || null
 );
 
@@ -4159,7 +4157,7 @@ function iconPath(name) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="user in filteredWebUsers" :key="user.employee_id">
+              <tr v-for="user in webUsers" :key="user.employee_id">
                 <td><strong>{{ user.name }}</strong><small>{{ user.department || "未设置部门" }}</small></td>
                 <td>{{ user.role }}</td>
                 <td>{{ user.employee_id }}</td>
@@ -4175,7 +4173,7 @@ function iconPath(name) {
                 </td>
               </tr>
               <tr v-if="userLoading"><td colspan="7" class="admin-empty-cell">正在加载用户…</td></tr>
-              <tr v-else-if="!filteredWebUsers.length"><td colspan="7" class="admin-empty-cell">还没有匹配的用户账号。</td></tr>
+              <tr v-else-if="!webUsers.length"><td colspan="7" class="admin-empty-cell">还没有匹配的用户账号。</td></tr>
             </tbody>
           </table>
           <footer class="admin-table-footer">
@@ -4213,7 +4211,7 @@ function iconPath(name) {
               <tr><th>类型</th><th>反馈内容</th><th>提交工号</th><th>联系方式</th><th>状态</th><th>提交时间</th><th class="align-right">操作</th></tr>
             </thead>
             <tbody>
-              <tr v-for="item in filteredFeedbackItems" :key="item.id">
+              <tr v-for="item in feedbackItems" :key="item.id">
                 <td><span class="admin-feedback-kind" :class="`is-${item.category}`">{{ feedbackCategoryLabel(item.category) }}</span></td>
                 <td class="admin-feedback-message-cell">{{ item.message }}</td>
                 <td><strong>{{ item.user_id || "—" }}</strong></td>
@@ -4233,7 +4231,7 @@ function iconPath(name) {
                 </td>
               </tr>
               <tr v-if="feedbackLoading"><td colspan="7" class="admin-empty-cell">正在加载反馈…</td></tr>
-              <tr v-else-if="!filteredFeedbackItems.length"><td colspan="7" class="admin-empty-cell">{{ feedbackItems.length ? "没有匹配的反馈" : "暂时还没有用户反馈" }}</td></tr>
+              <tr v-else-if="!feedbackItems.length"><td colspan="7" class="admin-empty-cell">{{ feedbackTotal ? "没有匹配的反馈" : "暂时还没有用户反馈" }}</td></tr>
             </tbody>
           </table>
           <footer class="admin-table-footer">

@@ -1019,6 +1019,8 @@ const jobOutputJob = ref(null);
 const jobOutputRuns = ref([]);
 const jobOutputLoading = ref(false);
 const jobRunningId = ref(null); // 正在"立即运行"的任务 id
+const deleteConfirm = ref(null);
+const deleteConfirmBusy = ref(false);
 // run-now 的 SSE 实时流状态(复用 /v1/runs/{run_id}/events)
 const jobLiveRunning = ref(false); // 实时流进行中
 const jobLiveProcess = ref([]); // 过程步骤 {kind,text}:think/step/cmd/msg
@@ -1514,6 +1516,9 @@ function sendFollowup() {
   const currentTask = tasks.value.find((t) => t.title === activeTask.value);
   const conv = currentTask?.conversation;
   if (!conv || !conv.live) return;
+  const selectedRunModel = selectedModel.value?.id && selectedModel.value.id !== "auto" ? selectedModel.value.id : "";
+  conv.model = selectedRunModel;
+  conv.modelLabel = selectedModel.value?.name || "Auto";
   // 上一轮还在跑时,不允许并发发送
   const last = conv.turns[conv.turns.length - 1];
   if (last && last.status === "running") return;
@@ -1559,7 +1564,7 @@ function pollRunStatus(turn, runId) {
       }
       if (["failed", "cancelled"].includes(turn.backendStatus.status)) {
         turn.status = "failed";
-        turn.error = turn.backendStatus.error || (turn.backendStatus.status === "cancelled" ? "已中断" : "运行失败");
+        turn.error = turn.backendStatus.error || turn.error || (turn.backendStatus.status === "cancelled" ? "已中断" : "运行失败");
         task.status = "paused";
         runStatusPollers.delete(timer);
         return;
@@ -1643,7 +1648,10 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       break;
     case "tool.completed":
       if (evt.error) {
-        turn.process.push({ kind: "msg", text: `工具 ${evt.tool || ""} 执行出错` });
+        const detail = String(evt.error_detail || "").trim();
+        const message = detail ? `工具 ${evt.tool || ""} 执行出错：${detail}` : `工具 ${evt.tool || ""} 执行出错`;
+        turn.process.push({ kind: "msg", text: message });
+        if (!turn.error) turn.error = message;
       }
       break;
     case "run.completed":
@@ -1655,7 +1663,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       break;
     case "run.failed":
       turn.status = "failed";
-      turn.error = evt.error || "运行失败";
+      turn.error = evt.error || turn.error || "运行失败";
       task.status = "paused";
       break;
     case "run.cancelled":
@@ -1705,14 +1713,44 @@ function pinTask(task) {
   }
 }
 
-function deleteTask(task) {
-  taskMenuFor.value = null;
-  if (!window.confirm(`确定删除任务「${task.title}」吗？`)) return;
+function performDeleteTask(task) {
   const idx = tasks.value.indexOf(task);
   if (idx !== -1) tasks.value.splice(idx, 1);
   if (activeTask.value === task.title) {
     activeTask.value = tasks.value[0]?.title || "";
     selectSection("home");
+  }
+}
+
+function deleteTask(task) {
+  taskMenuFor.value = null;
+  deleteConfirm.value = {
+    type: "task",
+    title: "删除历史任务",
+    message: `确定删除任务「${task.title}」吗？删除后无法恢复。`,
+    target: task
+  };
+}
+
+function closeDeleteConfirm() {
+  if (deleteConfirmBusy.value) return;
+  deleteConfirm.value = null;
+}
+
+async function confirmDelete() {
+  const current = deleteConfirm.value;
+  if (!current) return;
+  deleteConfirmBusy.value = true;
+  try {
+    if (current.type === "task") {
+      performDeleteTask(current.target);
+    } else if (current.type === "job" && currentUserId.value) {
+      await deleteJob(currentUserId.value, current.target.id);
+      await loadJobs();
+    }
+    deleteConfirm.value = null;
+  } finally {
+    deleteConfirmBusy.value = false;
   }
 }
 
@@ -1974,9 +2012,12 @@ function jobIsPaused(job) {
 
 async function removeJob(job) {
   if (!currentUserId.value) return;
-  if (!window.confirm(`确定删除自动化任务「${job.name || job.id}」吗？`)) return;
-  await deleteJob(currentUserId.value, job.id);
-  await loadJobs();
+  deleteConfirm.value = {
+    type: "job",
+    title: "删除自动化任务",
+    message: `确定删除自动化任务「${job.name || job.id}」吗？删除后无法恢复。`,
+    target: job
+  };
 }
 
 async function toggleJobPaused(job) {
@@ -3299,6 +3340,33 @@ function iconPath(name) {
         <p v-else class="inspector-empty">后端记录附件 {{ workspacePanelBackend?.attachment_count || 0 }} 个</p>
       </section>
     </aside>
+
+    <Teleport to="body">
+      <div v-if="deleteConfirm" class="app-confirm-overlay" @click.self="closeDeleteConfirm">
+        <section class="app-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="appDeleteConfirmTitle">
+          <button
+            class="app-confirm-close"
+            type="button"
+            aria-label="关闭删除确认"
+            :disabled="deleteConfirmBusy"
+            @click="closeDeleteConfirm"
+          >
+            ×
+          </button>
+          <span class="app-confirm-icon">删</span>
+          <h2 id="appDeleteConfirmTitle">{{ deleteConfirm.title }}</h2>
+          <p>{{ deleteConfirm.message }}</p>
+          <footer>
+            <button class="app-confirm-cancel" type="button" :disabled="deleteConfirmBusy" @click="closeDeleteConfirm">
+              取消
+            </button>
+            <button class="app-confirm-danger" type="button" :disabled="deleteConfirmBusy" @click="confirmDelete">
+              {{ deleteConfirmBusy ? "删除中…" : "确认删除" }}
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
 
     <Teleport to="body">
       <div v-if="automationFormOpen" class="automation-form-overlay" @click.self="closeAutomationForm">

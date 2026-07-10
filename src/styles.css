@@ -2933,6 +2933,122 @@ pre {
   color: #d92d20;
 }
 
+/* ===== 前台站内删除确认 ===== */
+.app-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(2px);
+}
+
+.app-confirm-dialog {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 28px 28px 24px;
+  text-align: center;
+  border: 1px solid rgba(226, 232, 240, 0.92);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.22);
+}
+
+.app-confirm-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: #667085;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.app-confirm-close:hover {
+  background: #f2f4f7;
+}
+
+.app-confirm-icon {
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 14px;
+  place-items: center;
+  color: #d92d20;
+  border-radius: 50%;
+  background: #fff1f0;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.app-confirm-dialog h2 {
+  margin: 0 0 10px;
+  color: #111827;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.app-confirm-dialog p {
+  margin: 0;
+  color: #475467;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.app-confirm-dialog footer {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.app-confirm-cancel,
+.app-confirm-danger {
+  min-width: 92px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.app-confirm-cancel {
+  color: #344054;
+  border: 1px solid #d0d5dd;
+  background: #ffffff;
+}
+
+.app-confirm-cancel:hover {
+  background: #f8fafc;
+}
+
+.app-confirm-danger {
+  color: #ffffff;
+  border: 1px solid #d92d20;
+  background: #d92d20;
+}
+
+.app-confirm-danger:hover {
+  background: #b42318;
+}
+
+.app-confirm-cancel:disabled,
+.app-confirm-danger:disabled,
+.app-confirm-close:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 /* ===== 任务台追问输入框 ===== */
 /* 任务台:纵向 flex,对话区滚动、追问栏固定在底部 */
 .task-screen {
