@@ -23,3 +23,8 @@ vite-*.log
 .claude/
 .DS_Store
 Thumbs.db
+
+# TL-Agent production secrets
+.env
+.env.*
+!.env.example

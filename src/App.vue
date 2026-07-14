@@ -22,15 +22,17 @@ import {
   createJob,
   deleteJob,
   setJobPaused,
-  runJobNow,
   runJobNowSync,
   fetchJobOutput,
-  loginWebUser
+  resolveApproval,
+  loginWebUser,
+  fetchCurrentWebUser,
+  logoutWebUser
 } from "./api/runsClient";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
-import { seedExperts, seedKnowledgeBases } from "./catalogSeeds";
+import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
@@ -425,26 +427,25 @@ function onGlobalClick(event) {
   if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
 }
 
-// ---- 登录 / 退出(工号 + 姓名由服务端白名单校验) ----
+// ---- 登录 / 退出(工号 + 密码；后端 HttpOnly cookie 维护 session) ----
 async function doLogin() {
   const uid = loginInput.value.uid.trim();
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(uid)) {
     loginError.value = t("invalidEmployeeId");
     return;
   }
-  const name = loginInput.value.name.trim();
-  if (!name) {
+  const password = loginInput.value.password;
+  if (!password) {
     loginError.value = t("nameRequired");
     return;
   }
   loginBusy.value = true;
   loginError.value = "";
   try {
-    const user = await loginWebUser(uid, name);
+    const user = await loginWebUser(uid, password);
     currentUserId.value = user.employee_id;
     currentUserName.value = user.name;
-    localStorage.setItem("hermes_uid", user.employee_id);
-    localStorage.setItem("hermes_uname", user.name);
+    loginInput.value.password = "";
     loadUserTasks();
     loadJobs();
     refreshMySkills();
@@ -457,15 +458,14 @@ async function doLogin() {
 }
 
 async function validateStoredLogin() {
-  if (!currentUserId.value || !currentUserName.value) return;
   try {
-    await loginWebUser(currentUserId.value, currentUserName.value);
+    const user = await fetchCurrentWebUser();
+    currentUserId.value = user.employee_id;
+    currentUserName.value = user.name;
     loadUserTasks();
     refreshMySkills();
     refreshUserPreferences();
   } catch {
-    localStorage.removeItem("hermes_uid");
-    localStorage.removeItem("hermes_uname");
     currentUserId.value = "";
     currentUserName.value = "";
     tasks.value = [];
@@ -482,11 +482,10 @@ async function doLogout() {
       /* 存储失败不阻塞退出 */
     }
   }
-  localStorage.removeItem("hermes_uid");
-  localStorage.removeItem("hermes_uname");
+  await logoutWebUser();
   currentUserId.value = "";
   currentUserName.value = "";
-  loginInput.value = { uid: "", name: "" };
+  loginInput.value = { uid: "", password: "" };
   tasks.value = []; // 清内存,避免残留到下一个登录用户
   jobs.value = []; // 同上:清定时任务残留,避免跨工号串
   mySkillNames.value = []; // 清已安装技能,避免跨工号串
@@ -848,10 +847,10 @@ const selectedExpert = ref(null); // 当前召唤的专家(为新任务注入人
 const selectedTeam = ref(null); // 当前召唤的专家团(团长编排 + 成员委派)
 const accountMenuOpen = ref(false);
 const tasks = ref([]); // 当前登录用户的任务列表(按工号隔离,见 loadUserTasks)
-// 当前登录用户工号(= X-Hermes-Session-Key)。从本地存储恢复"记住的登录"。
-const currentUserId = ref(localStorage.getItem("hermes_uid") || "");
-const currentUserName = ref(localStorage.getItem("hermes_uname") || "");
-const loginInput = ref({ uid: "", name: "" });
+// 当前登录用户工号。身份由后端 session cookie 决定；工号只作为 UI 展示和记忆 scope 传参。
+const currentUserId = ref("");
+const currentUserName = ref("");
+const loginInput = ref({ uid: "", password: "" });
 const loginError = ref("");
 const loginBusy = ref(false);
 const languageDialogOpen = ref(false);
@@ -1002,7 +1001,7 @@ watch(
   { deep: true }
 );
 // 页面打开时若已是登录态,异步加载该工号的任务 + 已安装技能
-if (currentUserId.value) validateStoredLogin();
+validateStoredLogin();
 // 任务台追问输入框
 const followupPrompt = ref("");
 // 历史任务操作菜单 / 重命名状态
@@ -1195,6 +1194,37 @@ const activeRunningTurn = computed(() => {
   const turns = liveConversation.value?.turns || [];
   return [...turns].reverse().find((turn) => turn.status === "running" && turn.runId) || null;
 });
+const pendingApproval = ref(null);
+const approvalBusy = ref(false);
+const approvalError = ref("");
+const approvalSummary = computed(() => {
+  const event = pendingApproval.value?.event || {};
+  return String(
+    event.description || event.preview || event.command || event.tool_input || event.tool || "执行受保护操作"
+  ).trim();
+});
+
+async function respondToApproval(choice) {
+  const pending = pendingApproval.value;
+  if (!pending || approvalBusy.value || !currentUserId.value) return;
+  approvalBusy.value = true;
+  approvalError.value = "";
+  try {
+    await resolveApproval(pending.runId, choice, currentUserId.value);
+    if (choice === "deny") {
+      pending.turn.process.push({ kind: "msg", text: "已拒绝执行受保护操作" });
+      pending.turn.error = "操作未获批准";
+    } else {
+      pending.turn.process.push({ kind: "msg", text: choice === "session" ? "已允许本次任务中的受保护操作" : "已允许本次操作" });
+      if (pending.turn.backendStatus) pending.turn.backendStatus.status = "running";
+    }
+    pendingApproval.value = null;
+  } catch (error) {
+    approvalError.value = String(error?.message || error);
+  } finally {
+    approvalBusy.value = false;
+  }
+}
 
 async function stopActiveRun() {
   const turn = activeRunningTurn.value;
@@ -1214,6 +1244,45 @@ async function stopActiveRun() {
 function renderMarkdown(text) {
   const html = marked.parse(text || "", { gfm: true, breaks: true });
   return DOMPurify.sanitize(html);
+}
+
+const answerCopyTimers = new WeakMap();
+
+async function copyTurnAnswer(turn) {
+  const text = String(turn?.answer || "");
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand("copy");
+    textarea.remove();
+  }
+  turn.copyState = "copied";
+  const previousTimer = answerCopyTimers.get(turn);
+  if (previousTimer) window.clearTimeout(previousTimer);
+  const timer = window.setTimeout(() => {
+    turn.copyState = "";
+    answerCopyTimers.delete(turn);
+  }, 1600);
+  answerCopyTimers.set(turn, timer);
+}
+
+function setTurnReaction(turn, reaction) {
+  if (!turn) return;
+  turn.reaction = turn.reaction === reaction ? "" : reaction;
+}
+
+function retryTurn(conversation, turn) {
+  if (!conversation || !turn?.user || conversation.turns.some((item) => item.status === "running")) return;
+  const task = tasks.value.find((item) => item.conversation?.sessionId === conversation.sessionId);
+  if (!task) return;
+  runTurn(conversation, task, turn.user);
 }
 
 async function exportActiveConversation() {
@@ -1556,15 +1625,19 @@ function pollRunStatus(turn, runId) {
         attachment_count: Number(status.attachment_count) || 0,
       };
       if (turn.backendStatus.status === "completed") {
-        if (status.output && !turn.answer) turn.answer = status.output;
+        if (status.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, status.output);
+        stopReasoningTypewriter(turn);
         turn.status = "done";
         if (task.status === "processing") task.status = "done";
         runStatusPollers.delete(timer);
         return;
       }
       if (["failed", "cancelled"].includes(turn.backendStatus.status)) {
+        stopAnswerTypewriter(turn, { flush: true });
+        stopReasoningTypewriter(turn, { flush: true });
         turn.status = "failed";
-        turn.error = turn.backendStatus.error || turn.error || (turn.backendStatus.status === "cancelled" ? "已中断" : "运行失败");
+        turn.error = turn.backendStatus.error || (turn.backendStatus.status === "cancelled" ? "已中断" : turn.error || "运行失败");
+        if (pendingApproval.value?.runId === runId) pendingApproval.value = null;
         task.status = "paused";
         runStatusPollers.delete(timer);
         return;
@@ -1583,7 +1656,10 @@ function runTurn(conversation, task, userMessage) {
   const turn = reactive({
     user: userMessage,
     process: [],
+    reasoningText: "",
+    reasoningQueue: "",
     answer: "",
+    answerQueue: "",
     status: "running", // running | done | failed
     error: "",
     expanded: false,
@@ -1620,12 +1696,15 @@ function runTurn(conversation, task, userMessage) {
         },
         onDone: () => {
           if (turn.status === "running") {
+            stopReasoningTypewriter(turn);
             turn.status = "done";
             task.status = "done";
           }
         }
       });
     } catch (err) {
+      stopAnswerTypewriter(turn, { flush: true });
+      stopReasoningTypewriter(turn, { flush: true });
       turn.status = "failed";
       turn.error = String((err && err.message) || err);
       task.status = "paused";
@@ -1633,14 +1712,122 @@ function runTurn(conversation, task, userMessage) {
   })();
 }
 
+function appendReasoningProcess(process, text) {
+  if (!Array.isArray(process) || !text) return;
+  const last = process[process.length - 1];
+  if (last && last.kind === "think") {
+    last.text = `${last.text || ""}${text}`;
+    return;
+  }
+  process.push({ kind: "think", text });
+}
+
+const reasoningTypeTimers = new WeakMap();
+
+function takeQueuePrefix(queue, count) {
+  if (!queue || count <= 0) return ["", queue || ""];
+  let codeUnits = 0;
+  let taken = 0;
+  for (const char of queue) {
+    codeUnits += char.length;
+    taken += 1;
+    if (taken >= count) break;
+  }
+  return [queue.slice(0, codeUnits), queue.slice(codeUnits)];
+}
+
+function adaptiveTypeBatch(queue, done = false) {
+  const size = queue.length;
+  if (done) return Math.max(12, Math.ceil(size / 6));
+  if (size >= 800) return 16;
+  if (size >= 320) return 10;
+  if (size >= 120) return 5;
+  if (size >= 40) return 2;
+  return 1;
+}
+
+function stopReasoningTypewriter(turn, options = {}) {
+  if (!turn) return;
+  const timer = reasoningTypeTimers.get(turn);
+  if (timer) window.cancelAnimationFrame(timer);
+  reasoningTypeTimers.delete(turn);
+  if (options.flush && turn.reasoningQueue) {
+    turn.reasoningText = `${turn.reasoningText || ""}${turn.reasoningQueue}`;
+  }
+  turn.reasoningQueue = "";
+}
+
+function startReasoningTypewriter(turn) {
+  if (!turn || reasoningTypeTimers.has(turn)) return;
+  const tick = () => {
+    if (!turn.reasoningQueue || turn.answer || turn.status !== "running") {
+      stopReasoningTypewriter(turn);
+      return;
+    }
+    const [next, remaining] = takeQueuePrefix(
+      turn.reasoningQueue,
+      adaptiveTypeBatch(turn.reasoningQueue)
+    );
+    turn.reasoningText = `${turn.reasoningText || ""}${next}`;
+    turn.reasoningQueue = remaining;
+    reasoningTypeTimers.set(turn, window.requestAnimationFrame(tick));
+  };
+  reasoningTypeTimers.set(turn, window.requestAnimationFrame(tick));
+}
+
+function enqueueReasoningText(turn, text) {
+  if (!turn || !text) return;
+  turn.reasoningQueue = `${turn.reasoningQueue || ""}${text}`;
+  startReasoningTypewriter(turn);
+}
+
+const answerTypeTimers = new WeakMap();
+
+function stopAnswerTypewriter(turn, options = {}) {
+  if (!turn) return;
+  const timer = answerTypeTimers.get(turn);
+  if (timer) window.cancelAnimationFrame(timer);
+  answerTypeTimers.delete(turn);
+  if (options.flush && turn.answerQueue) {
+    turn.answer = `${turn.answer || ""}${turn.answerQueue}`;
+  }
+  turn.answerQueue = "";
+}
+
+function startAnswerTypewriter(turn) {
+  if (!turn || answerTypeTimers.has(turn)) return;
+  const tick = () => {
+    if (!turn.answerQueue) {
+      stopAnswerTypewriter(turn);
+      return;
+    }
+    const [next, remaining] = takeQueuePrefix(
+      turn.answerQueue,
+      adaptiveTypeBatch(turn.answerQueue, turn.status === "done")
+    );
+    turn.answer = `${turn.answer || ""}${next}`;
+    turn.answerQueue = remaining;
+    answerTypeTimers.set(turn, window.requestAnimationFrame(tick));
+  };
+  answerTypeTimers.set(turn, window.requestAnimationFrame(tick));
+}
+
+function enqueueAnswerText(turn, text) {
+  if (!turn || !text) return;
+  turn.answerQueue = `${turn.answerQueue || ""}${text}`;
+  startAnswerTypewriter(turn);
+}
+
 // 把后端 SSE 事件映射到「当前这一轮」
 function applyTurnEvent(conversation, task, turn, evt, userMessage) {
   switch (evt.event) {
     case "message.delta":
-      turn.answer += evt.delta || "";
+      stopReasoningTypewriter(turn);
+      enqueueAnswerText(turn, evt.delta);
       break;
     case "reasoning.available":
-      if (evt.text) turn.process.push({ kind: "think", text: evt.text });
+      enqueueReasoningText(turn, evt.text);
+      appendReasoningProcess(turn.process, evt.text);
       break;
     case "tool.started":
       turn.process.push({ kind: "step", text: `调用工具 ${evt.tool || ""}`.trim() });
@@ -1655,24 +1842,33 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       }
       break;
     case "run.completed":
-      if (evt.output) turn.answer = evt.output;
+      stopReasoningTypewriter(turn);
+      if (evt.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, evt.output);
       turn.status = "done";
       task.status = "done";
       conversation.history.push({ role: "user", content: userMessage });
-      conversation.history.push({ role: "assistant", content: turn.answer });
+      conversation.history.push({ role: "assistant", content: evt.output || `${turn.answer || ""}${turn.answerQueue || ""}` });
+      if (pendingApproval.value?.runId === turn.runId) pendingApproval.value = null;
       break;
     case "run.failed":
+      stopAnswerTypewriter(turn, { flush: true });
+      stopReasoningTypewriter(turn, { flush: true });
       turn.status = "failed";
       turn.error = evt.error || turn.error || "运行失败";
+      if (pendingApproval.value?.runId === turn.runId) pendingApproval.value = null;
       task.status = "paused";
       break;
     case "run.cancelled":
+      stopAnswerTypewriter(turn, { flush: true });
+      stopReasoningTypewriter(turn, { flush: true });
       turn.status = "failed";
       turn.error = "已中断";
       task.status = "paused";
       break;
     case "approval.request":
-      turn.process.push({ kind: "msg", text: "需要审批一个操作(联调阶段暂未接入审批 UI)" });
+      turn.process.push({ kind: "msg", text: "需要确认一个受保护操作" });
+      approvalError.value = "";
+      pendingApproval.value = { runId: turn.runId || evt.run_id, turn, event: evt };
       break;
     default:
       break;
@@ -2033,7 +2229,7 @@ function applyJobLiveEvent(evt) {
       jobLiveAnswer.value += evt.delta || "";
       break;
     case "reasoning.available":
-      if (evt.text) jobLiveProcess.value.push({ kind: "think", text: evt.text });
+      appendReasoningProcess(jobLiveProcess.value, evt.text);
       break;
     case "tool.started":
       jobLiveProcess.value.push({ kind: "step", text: `调用工具 ${evt.tool || ""}`.trim() });
@@ -2255,6 +2451,9 @@ function iconPath(name) {
     info: ["M12 11v5", "M12 8h.01", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"],
     cap: ["M22 9 12 4 2 9l10 5 10-5Z", "M6 11.5V16c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.5", "M22 9v5"],
     copy: ["M9 9h10v10H9z", "M15 5H5v10"],
+    thumbUp: ["M7 10v11H3V10h4Z", "M7 19h10.2a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 18.6 8H14l.7-3.1A2.4 2.4 0 0 0 12.3 2L7 10v9Z"],
+    thumbDown: ["M7 14V3H3v11h4Z", "M7 5h10.2a2 2 0 0 1 2 1.6l1.4 7a2 2 0 0 1-2 2.4H14l.7 3.1a2.4 2.4 0 0 1-2.4 2.9L7 14V5Z"],
+    refresh: ["M20 11a8 8 0 1 0-2.3 5.7", "M20 4v7h-7"],
     spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
     square: ["M5 5h14v14H5z", "M8 16l8-8"],
     wave: ["M4 12c1.2-3 2.4-3 3.6 0s2.4 3 3.6 0 2.4-3 3.6 0 2.4 3 3.6 0"],
@@ -2279,7 +2478,7 @@ function iconPath(name) {
       </label>
       <label class="login-field">
         <span>{{ t("displayNameOptional") }}</span>
-        <input v-model="loginInput.name" type="text" :placeholder="t('displayNamePlaceholder')" autocomplete="name" />
+        <input v-model="loginInput.password" type="password" :placeholder="t('displayNamePlaceholder')" autocomplete="current-password" />
       </label>
       <p v-if="loginError" class="login-error">{{ loginError }}</p>
       <button class="login-button" type="submit" :disabled="loginBusy">{{ loginBusy ? t("loggingIn") : t("login") }}</button>
@@ -2510,16 +2709,6 @@ function iconPath(name) {
           <strong>Chat</strong>
         </div>
         <div class="workspace-chatbar-actions">
-          <button
-            v-if="activeSection === 'task' && liveConversation"
-            class="export-conversation-button chatbar-export-button"
-            type="button"
-            :disabled="conversationExporting"
-            @click="exportActiveConversation"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
-            <span>{{ conversationExporting ? "导出中…" : t("exportResult") }}</span>
-          </button>
           <button
             v-if="!inspectorOpen"
             class="inspector-reopen-button"
@@ -2814,7 +3003,7 @@ function iconPath(name) {
                 </article>
                 <article class="message assistant">
                   <div class="message-head">
-                    <img :src="workbuddyMark" alt="" />
+                    <img :src="brandSettings.logoDataUrl || workbuddyMark" alt="" />
                     <span class="message-name">{{ brandSettings.companyName }}</span>
                   </div>
 
@@ -2855,7 +3044,28 @@ function iconPath(name) {
                   <div class="answer">
                     <p v-if="turn.status === 'failed'" class="answer-intro">{{ t("executionFailed", { error: turn.error || t("unknownError") }) }}</p>
                     <div v-else-if="turn.answer" class="answer-md" v-html="renderMarkdown(turn.answer)"></div>
+                    <div v-else-if="turn.status === 'running'" class="live-reasoning">
+                      <div class="live-reasoning-title">正在思考</div>
+                      <div class="live-reasoning-text">{{ turn.reasoningText || "等待模型输出思考过程..." }}</div>
+                    </div>
                     <p v-else class="answer-intro">{{ t("executingWait") }}</p>
+                  </div>
+                  <div v-if="turn.status === 'done' && turn.answer && !turn.answerQueue" class="answer-actions" role="toolbar" :aria-label="t('answerActions')">
+                    <button type="button" :class="{ active: turn.copyState === 'copied' }" :title="turn.copyState === 'copied' ? t('answerCopied') : t('copyAnswer')" :aria-label="turn.copyState === 'copied' ? t('answerCopied') : t('copyAnswer')" @click="copyTurnAnswer(turn)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(turn.copyState === 'copied' ? 'checkmark' : 'copy')" :key="path" :d="path" /></svg>
+                    </button>
+                    <button type="button" :class="{ active: turn.reaction === 'like' }" :title="t('likeAnswer')" :aria-label="t('likeAnswer')" :aria-pressed="turn.reaction === 'like'" @click="setTurnReaction(turn, 'like')">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('thumbUp')" :key="path" :d="path" /></svg>
+                    </button>
+                    <button type="button" :class="{ active: turn.reaction === 'dislike' }" :title="t('dislikeAnswer')" :aria-label="t('dislikeAnswer')" :aria-pressed="turn.reaction === 'dislike'" @click="setTurnReaction(turn, 'dislike')">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('thumbDown')" :key="path" :d="path" /></svg>
+                    </button>
+                    <button type="button" :disabled="conversationExporting" :title="conversationExporting ? t('exportingResult') : t('exportResult')" :aria-label="conversationExporting ? t('exportingResult') : t('exportResult')" @click="exportActiveConversation">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                    </button>
+                    <button type="button" :disabled="liveConversation.turns.some((item) => item.status === 'running')" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
+                    </button>
                   </div>
                 </article>
               </template>
@@ -2868,7 +3078,7 @@ function iconPath(name) {
               </article>
               <article class="message assistant">
                 <div class="message-head">
-                  <img :src="workbuddyMark" alt="" />
+                  <img :src="brandSettings.logoDataUrl || workbuddyMark" alt="" />
                   <span class="message-name">{{ brandSettings.companyName }}</span>
                 </div>
 
@@ -3364,6 +3574,25 @@ function iconPath(name) {
         <p v-else class="inspector-empty">后端记录附件 {{ workspacePanelBackend?.attachment_count || 0 }} 个</p>
       </section>
     </aside>
+
+    <Teleport to="body">
+      <div v-if="pendingApproval" class="app-confirm-overlay" @click.self="respondToApproval('deny')">
+        <section class="app-confirm-dialog app-approval-dialog" role="dialog" aria-modal="true" aria-labelledby="appApprovalTitle">
+          <span class="app-confirm-icon app-approval-icon">审</span>
+          <h2 id="appApprovalTitle">确认执行操作</h2>
+          <p>TL-Agent 请求执行以下受保护操作，请确认是否允许。</p>
+          <pre>{{ approvalSummary }}</pre>
+          <p v-if="approvalError" class="app-approval-error">{{ approvalError }}</p>
+          <footer>
+            <button class="app-confirm-cancel" type="button" :disabled="approvalBusy" @click="respondToApproval('deny')">拒绝</button>
+            <button class="app-approval-session" type="button" :disabled="approvalBusy" @click="respondToApproval('session')">本次任务允许</button>
+            <button class="app-approval-once" type="button" :disabled="approvalBusy" @click="respondToApproval('once')">
+              {{ approvalBusy ? "处理中…" : "仅本次允许" }}
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
 
     <Teleport to="body">
       <div v-if="deleteConfirm" class="app-confirm-overlay" @click.self="closeDeleteConfirm">

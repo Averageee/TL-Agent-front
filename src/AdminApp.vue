@@ -4,21 +4,18 @@ import {
   defaultBrandSettings,
   expertCategoryOptions,
   fetchAdminCatalog,
-  knowledgeCategoryOptions,
   makeInitials,
   mergeByName,
   normalizeBrandSettings,
   normalizeCatalog,
   normalizeExpert,
   normalizeKnowledgeBase,
-  normalizeSkill,
   normalizeTeam,
   saveAdminCatalog,
-  skillCategoryOptions,
   SYSTEM_SKILL_CATEGORY,
   todayLabel
 } from "./catalogStore";
-import { seedExperts as sharedSeedExperts, seedKnowledgeBases as sharedSeedKnowledgeBases, seedSkills as sharedSeedSkills } from "./catalogSeeds";
+import { seedExperts as sharedSeedExperts, seedSkills as sharedSeedSkills } from "./catalogSeeds";
 import {
   addMcpServer,
   createDbProfile,
@@ -50,8 +47,12 @@ import {
   fetchToolsets,
   fetchUserFeedback,
   fetchWebUsers,
+  fetchCurrentWebUser,
+  loginWebUser,
+  logoutWebUser,
   purgeKb,
   reindexKb,
+  resetWebUserPassword,
   reloadPlugins,
   rollbackSkill,
   updateDbProfile,
@@ -577,7 +578,7 @@ function modelCategoryFromLocation() {
 }
 
 const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
-const adminId = ref(localStorage.getItem("hermes_admin_uid") || ""); // 管理员工号(写入鉴权)
+const adminId = ref(""); // 管理员身份来自后端 session cookie
 const catalogError = ref(""); // 保存到后端的错误提示
 const catalogLoading = ref(true);
 const availableToolsets = ref([]); // 后端可用工具集(给专家工具链选择器)
@@ -607,7 +608,7 @@ const modelForm = ref(createEmptyModel());
 const TABLE_PAGE_SIZE = 10;
 const modelPage = ref(1);
 
-// 前台用户白名单:工号 + 姓名登录，无密码。
+// 前台用户白名单:工号 + 密码登录，密码由管理员设置/重置。
 const webUsers = ref([]);
 const userPage = ref(1);
 const userTotal = ref(0);
@@ -624,6 +625,10 @@ const userSaving = ref(false);
 const userError = ref("");
 const userDeleteTarget = ref(null);
 const userDeleteBusy = ref(false);
+const userPasswordTarget = ref(null);
+const userPasswordInput = ref("");
+const userPasswordBusy = ref(false);
+const userPasswordError = ref("");
 const genericDeleteTarget = ref(null);
 const genericDeleteBusy = ref(false);
 const userForm = ref(createEmptyWebUser());
@@ -714,6 +719,7 @@ onMounted(async () => {
   rememberAdminPage(initialTab);
   window.addEventListener("popstate", syncAdminTabFromHistory);
   adminCatalog.value = await fetchAdminCatalog();
+  await refreshAdminSession();
   brandForm.value = { ...adminCatalog.value.brand };
   catalogLoading.value = false;
   availableToolsets.value = await fetchToolsets();
@@ -732,7 +738,7 @@ onMounted(async () => {
 onBeforeUnmount(() => window.removeEventListener("popstate", syncAdminTabFromHistory));
 
 function createEmptyWebUser() {
-  return { employee_id: "", name: "", department: "", role: "普通用户", enabled: true };
+  return { employee_id: "", name: "", department: "", role: "普通用户", enabled: true, password: "" };
 }
 
 async function refreshWebUsers() {
@@ -848,6 +854,34 @@ async function toggleWebUser(user) {
 function removeWebUser(user) {
   userDeleteTarget.value = user;
   userError.value = "";
+}
+
+function openUserPasswordReset(user) {
+  userPasswordTarget.value = user;
+  userPasswordInput.value = "";
+  userPasswordError.value = "";
+}
+
+async function confirmResetWebUserPassword() {
+  const user = userPasswordTarget.value;
+  if (!user || userPasswordBusy.value) return;
+  if (!userPasswordInput.value) {
+    userPasswordError.value = "请输入新密码";
+    return;
+  }
+  userPasswordBusy.value = true;
+  userPasswordError.value = "";
+  try {
+    await resetWebUserPassword(adminId.value, user.employee_id, userPasswordInput.value);
+    userPasswordTarget.value = null;
+    userPasswordInput.value = "";
+    await refreshWebUsers();
+    pushLog("用户密码已重置", `${user.name} · ${user.employee_id}`);
+  } catch (error) {
+    userPasswordError.value = String(error?.message || error);
+  } finally {
+    userPasswordBusy.value = false;
+  }
 }
 
 async function confirmRemoveWebUser() {
@@ -1549,8 +1583,6 @@ function toggleExpertKnowledge(name) {
 
 function setAdminId(value) {
   adminId.value = String(value || "").trim();
-  if (adminId.value) localStorage.setItem("hermes_admin_uid", adminId.value);
-  else localStorage.removeItem("hermes_admin_uid");
   refreshSkillLists(); // 登录/登出后刷新可编辑技能(/api/skills 需管理员)
   refreshModelList();
   refreshDbProfiles();
@@ -1564,22 +1596,47 @@ function setAdminId(value) {
 }
 
 const adminLoginInput = ref("");
+const adminPasswordInput = ref("");
 const adminLoginError = ref("");
 
-// 管理端登录:工号即身份、无密码(同前台信任模型)。
-// 工号是否真有写权限由服务端白名单(HERMES_WEB_ADMINS)裁决,这里只做格式校验。
-function doAdminLogin() {
+async function refreshAdminSession() {
+  try {
+    const user = await fetchCurrentWebUser();
+    adminId.value = user?.is_admin ? user.employee_id : "";
+  } catch {
+    adminId.value = "";
+  }
+}
+
+// 管理端登录:复用服务端 session 登录，且必须是管理员白名单账号。
+async function doAdminLogin() {
   const uid = adminLoginInput.value.trim();
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(uid)) {
     adminLoginError.value = "工号仅限字母 / 数字 / 下划线 / 连字符";
     return;
   }
+  if (!adminPasswordInput.value) {
+    adminLoginError.value = "请输入密码";
+    return;
+  }
   adminLoginError.value = "";
-  adminLoginInput.value = "";
-  setAdminId(uid);
+  try {
+    const user = await loginWebUser(uid, adminPasswordInput.value);
+    if (!user?.is_admin) {
+      await logoutWebUser();
+      adminLoginError.value = "该账号不是管理员";
+      return;
+    }
+    adminLoginInput.value = "";
+    adminPasswordInput.value = "";
+    setAdminId(user.employee_id);
+  } catch (error) {
+    adminLoginError.value = String(error?.message || error);
+  }
 }
 
-function adminLogout() {
+async function adminLogout() {
+  await logoutWebUser();
   setAdminId("");
   catalogError.value = "";
 }
@@ -3453,14 +3510,18 @@ function iconPath(name) {
     <form class="login-card" @submit.prevent="doAdminLogin">
       <img class="login-logo" :src="adminCatalog.brand.logoDataUrl || workbuddyMark" alt="" />
       <h1>{{ adminCatalog.brand.companyName || 'TL-Agent' }} 管理后台</h1>
-      <p class="login-sub">请输入管理员工号登录</p>
+      <p class="login-sub">请输入管理员工号和密码登录</p>
       <label class="login-field">
         <span>管理员工号</span>
         <input v-model="adminLoginInput" type="text" placeholder="如 admin" autocomplete="username" />
       </label>
+      <label class="login-field">
+        <span>密码</span>
+        <input v-model="adminPasswordInput" type="password" placeholder="请输入密码" autocomplete="current-password" />
+      </label>
       <p v-if="adminLoginError" class="login-error">{{ adminLoginError }}</p>
       <button class="login-button" type="submit">登 录</button>
-      <p class="login-hint">无需密码；工号需在服务端管理员白名单内方可保存修改</p>
+      <p class="login-hint">账号需在服务端管理员白名单内方可保存修改</p>
     </form>
   </div>
 
@@ -4173,7 +4234,7 @@ function iconPath(name) {
           </div>
         </section>
 
-        <p v-if="userError && !userEditorOpen && !userDeleteTarget" class="admin-catalog-error">{{ userError }}</p>
+        <p v-if="userError && !userEditorOpen && !userDeleteTarget && !userPasswordTarget" class="admin-catalog-error">{{ userError }}</p>
         <section class="admin-table-card">
           <table class="admin-data-table">
             <thead>
@@ -4198,6 +4259,7 @@ function iconPath(name) {
                 <td>
                   <div class="admin-action-group">
                     <button type="button" title="编辑" @click="openUserEditor(user)">✎</button>
+                    <button type="button" title="重置密码" @click="openUserPasswordReset(user)">钥</button>
                     <button type="button" :title="user.enabled === false ? '启用用户' : '停用用户'" @click="toggleWebUser(user)">⏻</button>
                     <button type="button" title="删除" @click="removeWebUser(user)">⌫</button>
                   </div>
@@ -4362,6 +4424,7 @@ function iconPath(name) {
             </header>
             <label id="user-account-section" class="admin-field admin-editor-anchor"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
             <label class="admin-field"><span>姓名</span><input v-model="userForm.name" type="text" maxlength="64" required /></label>
+            <label v-if="!userEditingId" class="admin-field"><span>初始密码</span><input v-model="userForm.password" type="password" maxlength="256" autocomplete="new-password" placeholder="至少 8 位，包含字母和数字" required /></label>
             <div class="admin-kb-setting-grid">
               <label class="admin-field"><span>部门</span><input v-model="userForm.department" type="text" maxlength="64" placeholder="如 生产运营部" /></label>
               <label class="admin-field"><span>角色</span><input v-model="userForm.role" type="text" maxlength="64" placeholder="如 运行主管" /></label>
@@ -4374,6 +4437,28 @@ function iconPath(name) {
               <button class="admin-save-button" type="submit" :disabled="userSaving">{{ userSaving ? "保存中…" : "保存用户" }}</button>
             </footer>
           </form>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div v-if="userPasswordTarget" class="admin-modal-backdrop admin-confirm-backdrop" @click.self="!userPasswordBusy && (userPasswordTarget = null)">
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="user-password-title">
+            <span class="admin-confirm-icon info">密</span>
+            <div>
+              <h2 id="user-password-title">重置用户密码</h2>
+              <p>为「{{ userPasswordTarget.name }}（{{ userPasswordTarget.employee_id }}）」设置新密码。</p>
+              <label class="admin-field">
+                <span>新密码</span>
+                <input v-model="userPasswordInput" type="password" maxlength="256" autocomplete="new-password" placeholder="至少 8 位，包含字母和数字" />
+              </label>
+              <small>重置后，该用户现有登录态会失效，需要用新密码重新登录。</small>
+              <p v-if="userPasswordError" class="admin-catalog-error">{{ userPasswordError }}</p>
+            </div>
+            <footer>
+              <button class="admin-upload-button" type="button" :disabled="userPasswordBusy" @click="userPasswordTarget = null">取消</button>
+              <button class="admin-save-button" type="button" :disabled="userPasswordBusy" @click="confirmResetWebUserPassword">{{ userPasswordBusy ? "重置中…" : "确认重置" }}</button>
+            </footer>
+          </section>
         </div>
       </Teleport>
 

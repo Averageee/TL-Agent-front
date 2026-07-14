@@ -3,7 +3,7 @@
 // 设计要点:
 //  - 只发相对路径 /v1/...,由 vite proxy(开发) / nginx(生产) 转发到 Hermes。
 //  - Authorization(Bearer key) 由 proxy 注入,前端不持有 key,也天然无跨域。
-//  - 这里只负责发 X-Hermes-Session-Key(用户身份=工号) + 业务参数。
+//  - 登录态由后端 HttpOnly cookie 决定；X-Hermes-Session-Key 仅作为记忆 scope / 兼容参数。
 //  - SSE 用 fetch + ReadableStream 解析:原生 EventSource 不支持自定义请求头,
 //    没法带 X-Hermes-Session-Key,所以必须手动读流。
 
@@ -187,16 +187,36 @@ export async function saveMySkills(sessionKey, skills) {
 
 // ── 用户账号偏好 / 帮助与反馈 ─────────────────────────────────────
 
-/** 使用工号 + 姓名校验前台用户白名单。 */
-export async function loginWebUser(employeeId, name) {
+/** 使用工号 + 密码登录，后端签发 HttpOnly session cookie。 */
+export async function loginWebUser(employeeId, password) {
   const res = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ employee_id: employeeId, name })
+    credentials: "same-origin",
+    body: JSON.stringify({ employee_id: employeeId, password })
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `登录失败 ${res.status}`);
   return json.data;
+}
+
+/** 读取当前 session 用户。未登录会抛错。 */
+export async function fetchCurrentWebUser() {
+  const res = await fetch("/api/auth/me", {
+    headers: { Accept: "application/json" },
+    credentials: "same-origin"
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `登录态无效 ${res.status}`);
+  return json.data;
+}
+
+/** 退出当前 session。 */
+export async function logoutWebUser() {
+  await fetch("/api/auth/logout", {
+    method: "POST",
+    credentials: "same-origin"
+  }).catch(() => {});
 }
 
 /** 管理员读取用户白名单。 */
@@ -249,6 +269,17 @@ export async function deleteWebUser(adminId, employeeId) {
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `删除用户失败 ${res.status}`);
   return json;
+}
+
+export async function resetWebUserPassword(adminId, employeeId, password) {
+  const res = await fetch(`/api/users/${encodeURIComponent(employeeId)}/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Hermes-Session-Key": adminId },
+    body: JSON.stringify({ password })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `重置密码失败 ${res.status}`);
+  return json.data;
 }
 
 /** 拉取当前工号的界面偏好。 */
@@ -856,7 +887,7 @@ export async function stopRun(runId, sessionKey) {
 
 /** 回应一个待审批请求:choice ∈ once | session | always | deny。 */
 export async function resolveApproval(runId, choice, sessionKey) {
-  await fetch(`/v1/runs/${runId}/approval`, {
+  const res = await fetch(`/v1/runs/${runId}/approval`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -864,6 +895,17 @@ export async function resolveApproval(runId, choice, sessionKey) {
     },
     body: JSON.stringify({ choice }),
   });
+  if (!res.ok) {
+    let message = `审批操作失败 ${res.status}`;
+    try {
+      const body = await res.json();
+      message = body?.error?.message || body?.error || message;
+    } catch {
+      // 非 JSON 错误响应沿用状态码提示。
+    }
+    throw new Error(message);
+  }
+  return res.json();
 }
 
 // ── 服务端对话历史(按工号隔离) ──────────────────────────────────────
@@ -960,14 +1002,6 @@ export async function deleteJob(sessionKey, jobId) {
 /** 暂停 / 恢复定时任务。 */
 export async function setJobPaused(sessionKey, jobId, paused) {
   await fetch(`/api/jobs/${jobId}/${paused ? "pause" : "resume"}`, {
-    method: "POST",
-    headers: { "X-Hermes-Session-Key": sessionKey },
-  });
-}
-
-/** 立即执行一次定时任务(排到下次 cron tick)。 */
-export async function runJobNow(sessionKey, jobId) {
-  await fetch(`/api/jobs/${jobId}/run`, {
     method: "POST",
     headers: { "X-Hermes-Session-Key": sessionKey },
   });

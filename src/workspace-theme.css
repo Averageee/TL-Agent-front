@@ -396,14 +396,33 @@
   background: #fff;
 }
 .app-shell[data-theme="light"] .task-screen .workspace-header { display: none; }
-.app-shell[data-theme="light"] .task-screen .workbench { min-height: 0; height: 100%; }
+.app-shell[data-theme="light"] .task-screen .workbench {
+  min-height: 0;
+  height: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: #f3f4f6 transparent;
+}
+.app-shell[data-theme="light"] .task-screen .workbench::-webkit-scrollbar {
+  width: 10px;
+}
+.app-shell[data-theme="light"] .task-screen .workbench::-webkit-scrollbar-track {
+  background: transparent;
+}
+.app-shell[data-theme="light"] .task-screen .workbench::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 9999px;
+  background: #f3f4f6;
+  background-clip: padding-box;
+}
+.app-shell[data-theme="light"] .task-screen .workbench::-webkit-scrollbar-thumb:hover {
+  background: #dde2e8;
+  background-clip: padding-box;
+}
 .app-shell[data-theme="light"] .task-screen .conversation {
   width: 100%;
   max-width: none;
   padding: 24px 32px;
   gap: 28px;
-  scrollbar-width: thin;
-  scrollbar-color: #e5e7eb transparent;
 }
 .app-shell[data-theme="light"] .message { font-size: 16px; line-height: 24px; }
 .app-shell[data-theme="light"] .message.user {
@@ -417,29 +436,45 @@
   box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
 }
 .app-shell[data-theme="light"] .message.assistant {
-  max-width: 896px;
+  width: 100%;
+  max-width: none;
   padding: 0;
   color: #374151;
   border: 0;
   background: transparent;
   box-shadow: none;
 }
-.app-shell[data-theme="light"] .message-head img { width: 32px; height: 32px; border-radius: 9999px; }
+.app-shell[data-theme="light"] .message-head img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  border-radius: 0;
+  background: transparent;
+}
 .app-shell[data-theme="light"] .message-name { color: #111827; font-size: 16px; line-height: 22px; font-weight: 700; }
+.app-shell[data-theme="light"] .answer-actions button { color: #6b7280; }
+.app-shell[data-theme="light"] .answer-actions button:hover:not(:disabled) { color: #111827; background: #f3f4f6; }
+.app-shell[data-theme="light"] .answer-actions button.active { color: #2563eb; background: #eff6ff; }
 .app-shell[data-theme="light"] .followup-composer {
-  max-width: 856px;
+  width: 964px;
+  max-width: calc(100% - 48px);
+  min-height: 151px;
+  box-sizing: border-box;
   margin: 12px auto 24px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  padding: 12px;
-  border-radius: 16px;
+  padding: 18px;
+  border-radius: 18px;
 }
 .app-shell[data-theme="light"] .followup-input {
-  min-height: 48px;
+  height: 64px;
+  min-height: 64px;
+  max-height: 64px;
+  resize: none;
   font-size: 16px;
-  line-height: 22px;
+  line-height: 24px;
 }
 .app-shell[data-theme="light"] .followup-send {
   width: 32px;
@@ -448,7 +483,7 @@
 }
 .app-shell[data-theme="light"] .followup-toolbar {
   display: flex;
-  min-height: 32px;
+  min-height: 42px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
