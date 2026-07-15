@@ -1736,9 +1736,8 @@ function takeQueuePrefix(queue, count) {
   return [queue.slice(0, codeUnits), queue.slice(codeUnits)];
 }
 
-function adaptiveTypeBatch(queue, done = false) {
+function adaptiveReasoningBatch(queue) {
   const size = queue.length;
-  if (done) return Math.max(12, Math.ceil(size / 6));
   if (size >= 800) return 16;
   if (size >= 320) return 10;
   if (size >= 120) return 5;
@@ -1766,7 +1765,7 @@ function startReasoningTypewriter(turn) {
     }
     const [next, remaining] = takeQueuePrefix(
       turn.reasoningQueue,
-      adaptiveTypeBatch(turn.reasoningQueue)
+      adaptiveReasoningBatch(turn.reasoningQueue)
     );
     turn.reasoningText = `${turn.reasoningText || ""}${next}`;
     turn.reasoningQueue = remaining;
@@ -1801,10 +1800,7 @@ function startAnswerTypewriter(turn) {
       stopAnswerTypewriter(turn);
       return;
     }
-    const [next, remaining] = takeQueuePrefix(
-      turn.answerQueue,
-      adaptiveTypeBatch(turn.answerQueue, turn.status === "done")
-    );
+    const [next, remaining] = takeQueuePrefix(turn.answerQueue, 1);
     turn.answer = `${turn.answer || ""}${next}`;
     turn.answerQueue = remaining;
     answerTypeTimers.set(turn, window.requestAnimationFrame(tick));
