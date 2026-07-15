@@ -1990,13 +1990,138 @@ const filteredKnowledgeDocs = computed(() => {
 
 // 统一技能分类表(来自全局目录);后台建技能/筛选与前台市场共用同一套。
 const managedSkillCategories = computed(() => adminCatalog.value.skillCategories || []);
-// 技能展示分类:在受管列表里就用本身分类,否则(内置英文分类 apple/mlops…)归到"系统/内置"。
-function adminSkillDisplayCat(skill) {
-  const c = String(skill.category || "").trim();
-  return c && managedSkillCategories.value.includes(c) ? c : SYSTEM_SKILL_CATEGORY;
+
+const SKILL_DOMAIN_ALL = "全部领域";
+const SKILL_DOMAIN_WATER = "水务业务";
+const SKILL_DOMAIN_GENERAL = "通用能力";
+const SKILL_DOMAIN_PLATFORM = "平台工具";
+const SKILL_DOMAIN_UNCLASSIFIED = "待分类";
+const SKILL_MANAGEABLE_DOMAINS = [SKILL_DOMAIN_WATER, SKILL_DOMAIN_GENERAL, SKILL_DOMAIN_PLATFORM];
+const SKILL_CATEGORY_ORDER = [
+  "工艺运行", "水质监测", "环保合规", "设备运维", "报告交接",
+  "内容创作", "文档办公", "信息研究", "沟通协作", "数据分析",
+  "开发工具", "AI 与自动化", "AI 与模型", "自动化编排", "待确认"
+];
+// 当前生产技能逐项核对后的水务映射；不根据旧 category 名称猜测领域。
+const WATER_SKILL_CLASSIFICATION = {
+  "aeration-do-optimization": "工艺运行",
+  "influent-shock-load-response": "工艺运行",
+  "sludge-bulking-diagnosis": "工艺运行",
+  "lab-sampling-qc": "水质监测",
+  "water-quality-trend-analysis": "水质监测",
+  "online-monitoring-anomaly-check": "水质监测",
+  "effluent-compliance-check": "环保合规",
+  "pump-station-inspection": "设备运维",
+  "daily-ops-report-writer": "报告交接",
+  "daily-operations-report": "报告交接",
+  "shift-handover-brief": "报告交接"
+};
+// 内置技能的目录本身就是稳定能力边界，按目录映射到通用或平台领域。
+const SKILL_DIRECTORY_CLASSIFICATION = {
+  "autonomous-ai-agents": [SKILL_DOMAIN_PLATFORM, "AI 与自动化"],
+  creative: [SKILL_DOMAIN_GENERAL, "内容创作"],
+  "data-science": [SKILL_DOMAIN_GENERAL, "数据分析"],
+  devops: [SKILL_DOMAIN_PLATFORM, "自动化编排"],
+  email: [SKILL_DOMAIN_GENERAL, "沟通协作"],
+  github: [SKILL_DOMAIN_PLATFORM, "开发工具"],
+  media: [SKILL_DOMAIN_GENERAL, "内容创作"],
+  mlops: [SKILL_DOMAIN_PLATFORM, "AI 与模型"],
+  "note-taking": [SKILL_DOMAIN_GENERAL, "文档办公"],
+  productivity: [SKILL_DOMAIN_GENERAL, "文档办公"],
+  research: [SKILL_DOMAIN_GENERAL, "信息研究"],
+  "social-media": [SKILL_DOMAIN_GENERAL, "沟通协作"],
+  "software-development": [SKILL_DOMAIN_PLATFORM, "开发工具"]
+};
+const SKILL_NAME_CLASSIFICATION = {
+  "daily-news-briefing": [SKILL_DOMAIN_GENERAL, "信息研究"],
+  dogfood: [SKILL_DOMAIN_PLATFORM, "开发工具"],
+  github: [SKILL_DOMAIN_PLATFORM, "开发工具"],
+  "software-engineering-methodology": [SKILL_DOMAIN_PLATFORM, "开发工具"],
+  yuanbao: [SKILL_DOMAIN_GENERAL, "沟通协作"],
+  "11": [SKILL_DOMAIN_UNCLASSIFIED, "待确认"]
+};
+
+const skillCategoryDomains = computed(() => adminCatalog.value.skillCategoryDomains || {});
+const skillClassificationOverrides = computed(() => adminCatalog.value.skillClassificationOverrides || {});
+
+function skillCategoriesForDomain(domain) {
+  return Object.entries(skillCategoryDomains.value)
+    .filter(([, assignedDomain]) => assignedDomain === domain)
+    .map(([category]) => category)
+    .sort((a, b) => {
+      const aIndex = SKILL_CATEGORY_ORDER.indexOf(a);
+      const bIndex = SKILL_CATEGORY_ORDER.indexOf(b);
+      if (aIndex === -1 && bIndex === -1) return a.localeCompare(b, "zh-CN");
+      if (aIndex === -1) return 1;
+      if (bIndex === -1) return -1;
+      return aIndex - bIndex;
+    });
 }
-const adminSkillCategory = ref("全部"); // 技能管理列表的分类筛选
-const adminSkillCategoryTabs = computed(() => ["全部", ...managedSkillCategories.value, SYSTEM_SKILL_CATEGORY]);
+
+function adminSkillClassification(skill) {
+  const name = String(skill.name || "").trim();
+  const category = String(skill.category || "").trim();
+  const override = skillClassificationOverrides.value[name];
+  if (override) return [override.domain, override.category];
+  if (WATER_SKILL_CLASSIFICATION[name]) {
+    return [SKILL_DOMAIN_WATER, WATER_SKILL_CLASSIFICATION[name]];
+  }
+  return SKILL_NAME_CLASSIFICATION[name]
+    || (skillCategoryDomains.value[category] ? [skillCategoryDomains.value[category], category] : null)
+    || SKILL_DIRECTORY_CLASSIFICATION[category.toLowerCase()]
+    || [SKILL_DOMAIN_UNCLASSIFIED, "待确认"];
+}
+
+function adminSkillDomain(skill) {
+  return adminSkillClassification(skill)[0];
+}
+
+function adminSkillDisplayCat(skill) {
+  return adminSkillClassification(skill)[1];
+}
+
+const adminSkillDomainFilter = ref(SKILL_DOMAIN_ALL);
+const adminSkillCategory = ref("全部");
+const adminSkillDomainTabs = computed(() => {
+  const tabs = [SKILL_DOMAIN_ALL, SKILL_DOMAIN_WATER, SKILL_DOMAIN_GENERAL, SKILL_DOMAIN_PLATFORM];
+  if (availableSkills.value.some((skill) => adminSkillDomain(skill) === SKILL_DOMAIN_UNCLASSIFIED)) {
+    tabs.push(SKILL_DOMAIN_UNCLASSIFIED);
+  }
+  return tabs;
+});
+const adminSkillCategoryTabs = computed(() => {
+  if (adminSkillDomainFilter.value === SKILL_DOMAIN_ALL) return ["全部"];
+  const categories = availableSkills.value
+    .filter((skill) => adminSkillDomainFilter.value === SKILL_DOMAIN_ALL || adminSkillDomain(skill) === adminSkillDomainFilter.value)
+    .map(adminSkillDisplayCat);
+  const configured = skillCategoriesForDomain(adminSkillDomainFilter.value);
+  const unique = [...new Set([...configured, ...categories])];
+  unique.sort((a, b) => {
+    const aIndex = SKILL_CATEGORY_ORDER.indexOf(a);
+    const bIndex = SKILL_CATEGORY_ORDER.indexOf(b);
+    if (aIndex === -1 && bIndex === -1) return a.localeCompare(b, "zh-CN");
+    if (aIndex === -1) return 1;
+    if (bIndex === -1) return -1;
+    return aIndex - bIndex;
+  });
+  return ["全部", ...unique];
+});
+
+function countSkillsInDomain(domain) {
+  if (domain === SKILL_DOMAIN_ALL) return availableSkills.value.length;
+  return availableSkills.value.filter((skill) => adminSkillDomain(skill) === domain).length;
+}
+
+function countSkillsInDisplayCategory(category) {
+  return availableSkills.value.filter((skill) => {
+    const inDomain = adminSkillDomainFilter.value === SKILL_DOMAIN_ALL || adminSkillDomain(skill) === adminSkillDomainFilter.value;
+    return inDomain && adminSkillDisplayCat(skill) === category;
+  }).length;
+}
+
+watch(adminSkillDomainFilter, () => {
+  adminSkillCategory.value = "全部";
+});
 
 const ADMIN_SKILL_CN_DESCRIPTIONS = {
   "daily-news-briefing": "汇总每日全球热点并生成 TOP 10 新闻简报，覆盖百度热搜、Hacker News 和备用来源。",
@@ -2156,11 +2281,7 @@ function adminSkillColor(skill) {
 }
 
 function adminSkillTags(skill) {
-  const tags = [isWebManagedSkill(skill.name) ? "网页技能" : "系统预置"];
-  const category = adminSkillDisplayCat(skill);
-  if (category) tags.push(category);
-  if (skill.version) tags.push(`v${skill.version}`);
-  return tags.slice(0, 3);
+  return [adminSkillDomain(skill)];
 }
 
 function adminSkillSearchText(skill) {
@@ -2179,6 +2300,7 @@ function adminSkillSearchText(skill) {
 const filteredSkills = computed(() => {
   const keyword = skillSearch.value.trim().toLowerCase();
   return availableSkills.value.filter((skill) => {
+    const inDomain = adminSkillDomainFilter.value === SKILL_DOMAIN_ALL || adminSkillDomain(skill) === adminSkillDomainFilter.value;
     const inCat = adminSkillCategory.value === "全部" || adminSkillDisplayCat(skill) === adminSkillCategory.value;
     const managed = isWebManagedSkill(skill.name);
     const inStatus =
@@ -2186,7 +2308,7 @@ const filteredSkills = computed(() => {
       (skillStatusFilter.value === "managed" && managed) ||
       (skillStatusFilter.value === "system" && !managed);
     const inKw = !keyword || adminSkillSearchText(skill).includes(keyword);
-    return inCat && inStatus && inKw;
+    return inDomain && inCat && inStatus && inKw;
   });
 });
 const activeTeam = computed(() =>
@@ -2834,6 +2956,10 @@ function imageFileToDataUrl(file, targetSize) {
 function resetSkillForm() {
   selectedSkillName.value = "";
   skillForm.value = createEmptySkill();
+  const targetDomain = SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter.value)
+    ? adminSkillDomainFilter.value
+    : SKILL_DOMAIN_GENERAL;
+  skillForm.value.category = skillCategoriesForDomain(targetDomain)[0] || "";
   webSkillError.value = "";
   skillVersions.value = [];
   activeSkillVersion.value = "";
@@ -2855,14 +2981,21 @@ const skillCatRenaming = ref(""); // 正在改名的分类(""=无)
 const skillCatRenameInput = ref("");
 const skillCatBusy = ref(false); // 改名级联中
 const catCreateReturnToSkill = ref(false); // 从"新建技能"打开:新建后回选到技能表单
+const skillCatDomainCategories = computed(() => skillCategoriesForDomain(adminSkillDomainFilter.value));
 
 function _validCatName(name) {
   return !!name && name.length <= 32 && !/[\\/]|\.\./.test(name) && name !== SYSTEM_SKILL_CATEGORY;
 }
 function countSkillsInCategory(cat) {
-  return managedSkills.value.filter((s) => sameName(s.category, cat)).length;
+  return availableSkills.value.filter((skill) =>
+    adminSkillDomain(skill) === adminSkillDomainFilter.value && adminSkillDisplayCat(skill) === cat
+  ).length;
 }
 function openSkillCatManager(returnToSkill = false) {
+  if (!SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter.value)) {
+    webSkillError.value = "请先在右上角选择水务业务、通用能力或平台工具，再管理该领域的二级分类。";
+    return;
+  }
   catCreateReturnToSkill.value = returnToSkill;
   skillCatNewName.value = "";
   skillCatError.value = "";
@@ -2876,7 +3009,10 @@ function closeSkillCatManager() {
 // 分类下拉选到"＋创建新分类":还原下拉,打开分类管理弹窗(建好回选)。
 function onSkillCategoryChange(event) {
   if (event.target.value !== "__create_new__") return;
-  skillForm.value.category = managedSkillCategories.value[0] || "";
+  const targetDomain = SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter.value)
+    ? adminSkillDomainFilter.value
+    : SKILL_DOMAIN_GENERAL;
+  skillForm.value.category = skillCategoriesForDomain(targetDomain)[0] || "";
   openSkillCatManager(true);
 }
 function addSkillCategory() {
@@ -2885,12 +3021,15 @@ function addSkillCategory() {
     skillCatError.value = "分类名非法：≤32 字、不能含 / \\ .. 或保留名。";
     return;
   }
-  if (managedSkillCategories.value.includes(name)) {
+  if (skillCategoryDomains.value[name]) {
     skillCatError.value = "该分类已存在。";
     return;
   }
-  saveCatalog({ skillCategories: [...managedSkillCategories.value, name] });
-  pushLog("技能分类已新建", name);
+  saveCatalog({
+    skillCategories: managedSkillCategories.value.includes(name) ? managedSkillCategories.value : [...managedSkillCategories.value, name],
+    skillCategoryDomains: { ...skillCategoryDomains.value, [name]: adminSkillDomainFilter.value }
+  });
+  pushLog("技能分类已新建", `${adminSkillDomainFilter.value} / ${name}`);
   skillCatError.value = "";
   skillCatNewName.value = "";
   if (catCreateReturnToSkill.value) {
@@ -2909,8 +3048,13 @@ function removeSkillCategory(cat) {
     name: cat,
     detail: "删除后，该分类会从技能筛选和新增技能分类选项中移除。",
     action: async () => {
-      saveCatalog({ skillCategories: managedSkillCategories.value.filter((c) => c !== cat) });
-      pushLog("技能分类已删除", cat);
+      const nextDomains = { ...skillCategoryDomains.value };
+      delete nextDomains[cat];
+      saveCatalog({
+        skillCategories: managedSkillCategories.value.filter((c) => c !== cat),
+        skillCategoryDomains: nextDomains
+      });
+      pushLog("技能分类已删除", `${adminSkillDomainFilter.value} / ${cat}`);
       skillCatError.value = "";
     }
   });
@@ -2920,7 +3064,7 @@ function startRenameCategory(cat) {
   skillCatRenameInput.value = cat;
   skillCatError.value = "";
 }
-// 改名级联:把在用该分类的(网页建)技能逐个改到新分类(后端移目录),再改分类表标签。
+// 改名只调整展示目录，并为该分类下的现有技能写入显式覆盖；不猜测或移动技能文件。
 async function confirmRenameCategory(oldCat) {
   const newName = String(skillCatRenameInput.value || "").trim();
   if (!_validCatName(newName)) {
@@ -2931,37 +3075,32 @@ async function confirmRenameCategory(oldCat) {
     skillCatRenaming.value = "";
     return;
   }
-  if (managedSkillCategories.value.includes(newName)) {
+  if (skillCategoryDomains.value[newName]) {
     skillCatError.value = "已有同名分类。";
     return;
   }
-  const affected = managedSkills.value.filter((s) => sameName(s.category, oldCat));
+  const affected = availableSkills.value.filter((skill) =>
+    adminSkillDomain(skill) === adminSkillDomainFilter.value && adminSkillDisplayCat(skill) === oldCat
+  );
   skillCatBusy.value = true;
   skillCatError.value = "";
-  const failed = [];
-  for (const s of affected) {
-    try {
-      await updateSkill(adminId.value, s.name, {
-        description: s.description || s.name,
-        version: s.version || "1.0.0",
-        content: s.content || "",
-        category: newName,
-        toolsets: Array.isArray(s.toolsets) ? s.toolsets : [],
-        database_bindings: Array.isArray(s.database_bindings) ? s.database_bindings : [],
-        database_scopes: Array.isArray(s.database_scopes) ? s.database_scopes : []
-      });
-    } catch (e) {
-      failed.push(s.name);
-    }
+  const nextDomains = { ...skillCategoryDomains.value };
+  delete nextDomains[oldCat];
+  nextDomains[newName] = adminSkillDomainFilter.value;
+  const nextOverrides = { ...skillClassificationOverrides.value };
+  for (const skill of affected) {
+    nextOverrides[skill.name] = { domain: adminSkillDomainFilter.value, category: newName };
   }
-  if (!failed.length) {
-    saveCatalog({ skillCategories: managedSkillCategories.value.map((c) => (c === oldCat ? newName : c)) });
-    pushLog("技能分类已改名", `${oldCat} → ${newName}`);
-    skillCatRenaming.value = "";
-  } else {
-    skillCatError.value = `部分技能改名失败：${failed.join("、")}。分类标签未改，请重试。`;
-  }
-  await refreshSkillLists();
+  const nextCategories = managedSkillCategories.value.includes(oldCat)
+    ? managedSkillCategories.value.map((category) => (category === oldCat ? newName : category))
+    : [...managedSkillCategories.value, newName];
+  saveCatalog({
+    skillCategories: nextCategories,
+    skillCategoryDomains: nextDomains,
+    skillClassificationOverrides: nextOverrides
+  });
+  pushLog("技能分类已改名", `${adminSkillDomainFilter.value} / ${oldCat} → ${newName}`);
+  skillCatRenaming.value = "";
   skillCatBusy.value = false;
 }
 
@@ -3072,11 +3211,12 @@ function toggleSkillDbGroup(profileId, group) {
 
 async function openSkillEditor(skill) {
   const full = managedSkills.value.find((s) => sameName(s.name, skill.name)) || skill;
+  const displayCategory = adminSkillDisplayCat(full);
   selectedSkillName.value = full.name;
   skillForm.value = {
     name: full.name,
     description: full.description || "",
-    category: full.category || "效率提升",
+    category: skillCategoryDomains.value[displayCategory] ? displayCategory : (full.category || ""),
     version: full.version || "1.0.0",
     content: full.content || "",
     toolsets: Array.isArray(full.toolsets) ? [...full.toolsets] : [],
@@ -3211,6 +3351,19 @@ async function saveSkill() {
         name, description, category, version, content, toolsets, database_bindings, database_scopes
       });
       pushLog("技能已新建", name);
+    }
+    const savedName = editing ? selectedSkillName.value : name;
+    const selectedDomain = skillCategoryDomains.value[category];
+    if (selectedDomain) {
+      saveCatalog({
+        skillCategories: managedSkillCategories.value.includes(category)
+          ? managedSkillCategories.value
+          : [...managedSkillCategories.value, category],
+        skillClassificationOverrides: {
+          ...skillClassificationOverrides.value,
+          [savedName]: { domain: selectedDomain, category }
+        }
+      });
     }
     await refreshSkillLists();
     closeEditorDialog();
@@ -3971,10 +4124,16 @@ function iconPath(name) {
       </section>
 
       <section v-else-if="activeTab === 'skills'" class="admin-page admin-skills-page" :class="{ 'admin-editor-active': activeEditorDialog === 'skill' }">
-        <section v-if="activeEditorDialog !== 'skill'" class="admin-tab-strip">
-          <button type="button" :class="{ active: adminSkillCategory === '全部' }" @click="adminSkillCategory = '全部'">All Skills <span>{{ availableSkills.length }}</span></button>
-          <button v-for="cat in managedSkillCategories" :key="cat" type="button" :class="{ active: adminSkillCategory === cat }" @click="adminSkillCategory = cat">{{ cat }} <span>{{ countSkillsInCategory(cat) }}</span></button>
-          <button type="button" :class="{ active: adminSkillCategory === SYSTEM_SKILL_CATEGORY }" @click="adminSkillCategory = SYSTEM_SKILL_CATEGORY">{{ SYSTEM_SKILL_CATEGORY }}</button>
+        <section v-if="activeEditorDialog !== 'skill'" class="admin-skill-classification">
+          <nav class="admin-tab-strip admin-skill-category-tabs" aria-label="技能场景分类">
+            <button v-for="category in adminSkillCategoryTabs" :key="category" type="button" :class="{ active: adminSkillCategory === category }" @click="adminSkillCategory = category">
+              {{ category === '全部' ? '全部分类' : category }}
+              <span v-if="category !== '全部'">{{ countSkillsInDisplayCategory(category) }}</span>
+            </button>
+          </nav>
+          <select v-model="adminSkillDomainFilter" class="admin-skill-domain-select" aria-label="技能一级分类">
+            <option v-for="domain in adminSkillDomainTabs" :key="domain" :value="domain">{{ domain }}（{{ countSkillsInDomain(domain) }}）</option>
+          </select>
         </section>
 
         <section v-if="activeEditorDialog !== 'skill'" class="admin-filter-bar">
@@ -3984,11 +4143,17 @@ function iconPath(name) {
           </label>
           <select v-model="skillStatusFilter">
             <option value="all">全部来源</option>
-            <option value="managed">网页可编辑</option>
-            <option value="system">系统预置</option>
+            <option value="managed">后台自建</option>
+            <option value="system">平台预置</option>
           </select>
           <div class="admin-inline-filter-actions">
-            <button class="admin-secondary-button" type="button" @click="openSkillCatManager(false)">分类</button>
+            <button
+              class="admin-secondary-button"
+              type="button"
+              :disabled="!SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter)"
+              :title="SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter) ? `管理${adminSkillDomainFilter}的二级分类` : '请先选择具体一级领域'"
+              @click="openSkillCatManager(false)"
+            >分类</button>
             <button class="admin-primary-button" type="button" @click="openSkillCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
           </div>
         </section>
@@ -4003,7 +4168,7 @@ function iconPath(name) {
                 <h2>{{ adminSkillName(skill) }}</h2>
                 <code>{{ skill.name }}</code>
               </div>
-              <span class="admin-skill-source" :class="{ managed: isWebManagedSkill(skill.name) }">{{ isWebManagedSkill(skill.name) ? '网页' : '预置' }}</span>
+              <span class="admin-skill-source" :class="{ managed: isWebManagedSkill(skill.name) }">{{ isWebManagedSkill(skill.name) ? '自建' : '预置' }}</span>
             </header>
             <p>{{ adminSkillDescription(skill) }}</p>
             <div class="admin-skill-modern-tags">
@@ -4471,7 +4636,7 @@ function iconPath(name) {
       <div v-if="skillCatModalOpen" class="admin-modal-backdrop" style="z-index: 40;" @click.self="closeSkillCatManager">
         <div class="admin-editor-panel admin-modal-panel" role="dialog" aria-modal="true" aria-label="分类管理">
           <header>
-            <h2>分类管理</h2>
+            <h2>{{ adminSkillDomainFilter }} · 二级分类</h2>
             <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeSkillCatManager">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -4479,18 +4644,18 @@ function iconPath(name) {
             </button>
           </header>
           <p class="admin-field-hint">
-            分类后台与前台统一。<strong>删除</strong>前需先把在用技能改到别的分类；<strong>改名</strong>会自动把在用的网页技能一并改过去。「{{ '系统/内置' }}」为保留大类。
+            此处只管理“{{ adminSkillDomainFilter }}”下的二级分类。新增分类会自动归入当前一级领域；有技能在用的分类需先迁移后才能删除。
           </p>
           <label class="admin-field">
-            <span>新建分类</span>
+            <span>在“{{ adminSkillDomainFilter }}”下新建二级分类</span>
             <div style="display: flex; gap: 8px;">
-              <input v-model="skillCatNewName" type="text" maxlength="32" placeholder="如 污水运营" @keyup.enter="addSkillCategory" />
+              <input v-model="skillCatNewName" type="text" maxlength="32" placeholder="输入二级分类名称" @keyup.enter="addSkillCategory" />
               <button class="admin-save-button" type="button" style="flex: 0 0 auto;" @click="addSkillCategory">添加</button>
             </div>
           </label>
           <p v-if="skillCatError" class="admin-catalog-error">{{ skillCatError }}</p>
           <ul class="admin-cat-list">
-            <li v-for="cat in managedSkillCategories" :key="cat" class="admin-cat-row">
+            <li v-for="cat in skillCatDomainCategories" :key="cat" class="admin-cat-row">
               <template v-if="skillCatRenaming === cat">
                 <input v-model="skillCatRenameInput" type="text" maxlength="32" class="admin-cat-rename-input" @keyup.enter="confirmRenameCategory(cat)" />
                 <button type="button" class="admin-cat-op" :disabled="skillCatBusy" @click="confirmRenameCategory(cat)">{{ skillCatBusy ? '处理中…' : '确定' }}</button>
@@ -4503,7 +4668,7 @@ function iconPath(name) {
                 <button type="button" class="admin-cat-op danger" @click="removeSkillCategory(cat)">删除</button>
               </template>
             </li>
-            <li v-if="!managedSkillCategories.length" class="admin-field-hint" style="padding: 8px 0;">还没有分类，上方新建一个。</li>
+            <li v-if="!skillCatDomainCategories.length" class="admin-field-hint" style="padding: 8px 0;">当前一级领域还没有二级分类，可在上方新建。</li>
           </ul>
         </div>
       </div>
@@ -4896,7 +5061,10 @@ function iconPath(name) {
           <label class="admin-field">
             <span>分类</span>
             <select v-model="skillForm.category" @change="onSkillCategoryChange">
-              <option v-for="category in managedSkillCategories" :key="category" :value="category">{{ category }}</option>
+              <option v-if="skillForm.category && !skillCategoryDomains[skillForm.category]" :value="skillForm.category">当前分类：{{ skillForm.category }}</option>
+              <optgroup v-for="domain in SKILL_MANAGEABLE_DOMAINS" :key="domain" :label="domain">
+                <option v-for="category in skillCategoriesForDomain(domain)" :key="`${domain}-${category}`" :value="category">{{ category }}</option>
+              </optgroup>
               <option value="__create_new__">＋ 创建新分类</option>
             </select>
           </label>

@@ -89,7 +89,7 @@ function chartPlaceholder(spec) {
   const encoded = encodeURIComponent(JSON.stringify(spec));
   const typeLabel = spec.type === "bar" ? "柱状图" : spec.type === "line" ? "折线图" : "饼图";
   const label = encodeURIComponent(spec.title ? `${spec.title}，${typeLabel}` : typeLabel);
-  return `<div class="answer-chart" data-echart-spec="${encoded}" data-echart-label="${label}" role="img"><span>图表将在回答完成后显示</span></div>`;
+  return `<div class="answer-chart" data-echart-spec="${encoded}" data-echart-label="${label}" role="group"><span>图表将在回答完成后显示</span></div>`;
 }
 
 const fallbackRenderer = new marked.Renderer();

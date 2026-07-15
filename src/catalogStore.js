@@ -17,6 +17,52 @@ export const skillCategoryOptions = ["开发工具", "通讯协作", "效率提�
 // 内置/打包技能(非业务,如 apple/creative/mlops…)统一归到这个保留大类。
 export const SYSTEM_SKILL_CATEGORY = "系统/内置";
 
+export const defaultSkillCategoryDomains = {
+  "工艺运行": "水务业务",
+  "水质监测": "水务业务",
+  "环保合规": "水务业务",
+  "设备运维": "水务业务",
+  "报告交接": "水务业务",
+  "内容创作": "通用能力",
+  "文档办公": "通用能力",
+  "信息研究": "通用能力",
+  "沟通协作": "通用能力",
+  "数据分析": "通用能力",
+  "开发工具": "平台工具",
+  "AI 与自动化": "平台工具",
+  "AI 与模型": "平台工具",
+  "自动化编排": "平台工具"
+};
+
+const skillDomainNames = new Set(["水务业务", "通用能力", "平台工具"]);
+
+export function normalizeSkillCategoryDomains(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ...defaultSkillCategoryDomains };
+  }
+  const normalized = {};
+  for (const [rawCategory, rawDomain] of Object.entries(value)) {
+    const category = String(rawCategory || "").trim();
+    const domain = String(rawDomain || "").trim();
+    if (!category || category.length > 32 || !skillDomainNames.has(domain)) continue;
+    normalized[category] = domain;
+  }
+  return normalized;
+}
+
+export function normalizeSkillClassificationOverrides(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const normalized = {};
+  for (const [rawName, rawClassification] of Object.entries(value)) {
+    const name = String(rawName || "").trim();
+    const domain = String(rawClassification?.domain || "").trim();
+    const category = String(rawClassification?.category || "").trim();
+    if (!name || name.length > 64 || !skillDomainNames.has(domain) || !category || category.length > 32) continue;
+    normalized[name] = { domain, category };
+  }
+  return normalized;
+}
+
 // 归一化"技能分类表"(统一的分类来源,管理员维护、前台读取):
 // 去空白/去重/保序、剔除保留大类;缺省(catalog 无此字段)时用 skillCategoryOptions 兜底。
 export function normalizeSkillCategories(list) {
@@ -232,13 +278,16 @@ export function mergeByName(items) {
 }
 
 export function normalizeCatalog(catalog = {}) {
+  const skillCategoryDomains = normalizeSkillCategoryDomains(catalog.skillCategoryDomains);
   return {
     brand: normalizeBrandSettings(catalog.brand),
     skills: mergeByName((catalog.skills || []).map(normalizeSkill).filter(Boolean)),
     knowledgeBases: mergeByName((catalog.knowledgeBases || []).map(normalizeKnowledgeBase).filter(Boolean)),
     experts: mergeByName((catalog.experts || []).map(normalizeExpert).filter(Boolean)),
     teams: mergeByName((catalog.teams || []).map(normalizeTeam).filter(Boolean)),
-    skillCategories: normalizeSkillCategories(catalog.skillCategories) // 统一技能分类表
+    skillCategories: normalizeSkillCategories(catalog.skillCategories), // 兼容前台市场和技能目录
+    skillCategoryDomains,
+    skillClassificationOverrides: normalizeSkillClassificationOverrides(catalog.skillClassificationOverrides)
   };
 }
 

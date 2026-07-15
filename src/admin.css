@@ -5354,10 +5354,13 @@
   overflow: hidden;
 }
 .admin-skills-top-actions { display: flex; justify-content: flex-end; gap: 12px; min-height: 42px; }
-.admin-skills-page .admin-tab-strip { flex-wrap: nowrap; overflow-x: auto; padding: 8px; }
-.admin-skills-page .admin-tab-strip button { flex: 0 0 auto; }
-.admin-skills-page .admin-tab-strip button.active { color: #fff; background: #0b4f82; }
-.admin-skills-page .admin-tab-strip button.active span { color: #0b4f82; background: #fff; }
+.admin-skill-classification { display: grid; grid-template-columns: minmax(0, 1fr) 188px; gap: 12px; min-width: 0; align-items: center; padding: 8px 10px; border: 1px solid #cbd6e2; border-radius: 4px; background: #fff; }
+.admin-skills-page .admin-skill-category-tabs { flex-wrap: nowrap; gap: 3px; min-width: 0; overflow-x: auto; padding: 0; border: 0; }
+.admin-skills-page .admin-skill-category-tabs button { flex: 0 0 auto; min-height: 32px; padding: 0 12px; }
+.admin-skills-page .admin-skill-category-tabs button.active { color: #fff; background: #0b4f82; }
+.admin-skills-page .admin-skill-category-tabs button.active span { color: #0b4f82; background: #fff; }
+.admin-skill-domain-select { width: 100%; min-width: 0; height: 34px; padding: 0 10px; color: #263f55; border: 1px solid #cbd6e2; border-radius: 4px; outline: 0; background: #fff; font-size: 12px; font-weight: 700; }
+.admin-skill-domain-select:focus { border-color: #79b6ee; box-shadow: 0 0 0 3px rgba(64, 158, 255, .12); }
 .admin-skills-page .admin-filter-bar { flex-wrap: nowrap; padding: 10px 14px; }
 .admin-skills-page .admin-filter-bar select { min-width: 150px; }
 .admin-skill-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 12px; min-height: 0; padding: 2px 2px 12px; overflow-y: auto; }
@@ -5396,6 +5399,8 @@
 }
 @media (max-width: 760px) {
   .admin-skills-page { height: auto; overflow-y: auto; }
+  .admin-skill-classification { grid-template-columns: minmax(0, 1fr); }
+  .admin-skill-domain-select { grid-row: 1; }
   .admin-skills-page .admin-filter-bar { flex-wrap: wrap; }
   .admin-skill-card-grid { grid-template-columns: 1fr; overflow: visible; }
 }
