@@ -1781,11 +1781,12 @@ function enqueueReasoningText(turn, text) {
 }
 
 const answerTypeTimers = new WeakMap();
+const ANSWER_TYPE_INTERVAL_MS = 28;
 
 function stopAnswerTypewriter(turn, options = {}) {
   if (!turn) return;
   const timer = answerTypeTimers.get(turn);
-  if (timer) window.cancelAnimationFrame(timer);
+  if (timer !== undefined) window.clearTimeout(timer);
   answerTypeTimers.delete(turn);
   if (options.flush && turn.answerQueue) {
     turn.answer = `${turn.answer || ""}${turn.answerQueue}`;
@@ -1803,9 +1804,9 @@ function startAnswerTypewriter(turn) {
     const [next, remaining] = takeQueuePrefix(turn.answerQueue, 1);
     turn.answer = `${turn.answer || ""}${next}`;
     turn.answerQueue = remaining;
-    answerTypeTimers.set(turn, window.requestAnimationFrame(tick));
+    answerTypeTimers.set(turn, window.setTimeout(tick, ANSWER_TYPE_INTERVAL_MS));
   };
-  answerTypeTimers.set(turn, window.requestAnimationFrame(tick));
+  answerTypeTimers.set(turn, window.setTimeout(tick, ANSWER_TYPE_INTERVAL_MS));
 }
 
 function enqueueAnswerText(turn, text) {
@@ -2218,11 +2219,46 @@ async function toggleJobPaused(job) {
   await loadJobs();
 }
 
+const jobLiveAnswerQueue = ref("");
+let jobLiveAnswerTypeTimer = null;
+
+function stopJobLiveAnswerTypewriter(options = {}) {
+  if (jobLiveAnswerTypeTimer !== null) {
+    window.clearTimeout(jobLiveAnswerTypeTimer);
+    jobLiveAnswerTypeTimer = null;
+  }
+  if (options.flush && jobLiveAnswerQueue.value) {
+    jobLiveAnswer.value = `${jobLiveAnswer.value || ""}${jobLiveAnswerQueue.value}`;
+  }
+  jobLiveAnswerQueue.value = "";
+}
+
+function startJobLiveAnswerTypewriter() {
+  if (jobLiveAnswerTypeTimer !== null) return;
+  const tick = () => {
+    jobLiveAnswerTypeTimer = null;
+    if (!jobLiveAnswerQueue.value) return;
+    const [next, remaining] = takeQueuePrefix(jobLiveAnswerQueue.value, 1);
+    jobLiveAnswer.value = `${jobLiveAnswer.value || ""}${next}`;
+    jobLiveAnswerQueue.value = remaining;
+    if (jobLiveAnswerQueue.value) {
+      jobLiveAnswerTypeTimer = window.setTimeout(tick, ANSWER_TYPE_INTERVAL_MS);
+    }
+  };
+  jobLiveAnswerTypeTimer = window.setTimeout(tick, ANSWER_TYPE_INTERVAL_MS);
+}
+
+function enqueueJobLiveAnswerText(text) {
+  if (!text) return;
+  jobLiveAnswerQueue.value = `${jobLiveAnswerQueue.value || ""}${text}`;
+  startJobLiveAnswerTypewriter();
+}
+
 // 把 run-now 的 SSE 事件映射到实时区(与主聊天的 applyTurnEvent 同构)
 function applyJobLiveEvent(evt) {
   switch (evt.event) {
     case "message.delta":
-      jobLiveAnswer.value += evt.delta || "";
+      enqueueJobLiveAnswerText(evt.delta);
       break;
     case "reasoning.available":
       appendReasoningProcess(jobLiveProcess.value, evt.text);
@@ -2235,14 +2271,18 @@ function applyJobLiveEvent(evt) {
       if (evt.error) jobLiveProcess.value.push({ kind: "msg", text: `工具 ${evt.tool || ""} 执行出错` });
       break;
     case "run.completed":
-      if (evt.output) jobLiveAnswer.value = evt.output;
+      if (evt.output && !jobLiveAnswer.value && !jobLiveAnswerQueue.value) {
+        enqueueJobLiveAnswerText(evt.output);
+      }
       jobLiveStatus.value = "done";
       break;
     case "run.failed":
+      stopJobLiveAnswerTypewriter({ flush: true });
       jobLiveStatus.value = "failed";
       jobLiveError.value = evt.error || "运行失败";
       break;
     case "run.cancelled":
+      stopJobLiveAnswerTypewriter({ flush: true });
       jobLiveStatus.value = "failed";
       jobLiveError.value = "已中断";
       break;
@@ -2263,6 +2303,7 @@ function stopLiveTimer() {
 
 function resetJobLive() {
   stopLiveTimer();
+  stopJobLiveAnswerTypewriter();
   jobLiveElapsed.value = 0;
   if (jobLiveAbort.value) {
     try { jobLiveAbort.value(); } catch { /* 忽略 */ }
@@ -2305,6 +2346,7 @@ async function triggerJob(job) {
       sessionKey: currentUserId.value,
       onEvent: (evt) => applyJobLiveEvent(evt),
       onError: (err) => {
+        stopJobLiveAnswerTypewriter({ flush: true });
         jobLiveStatus.value = "failed";
         jobLiveError.value = String((err && err.message) || err);
         finish();
