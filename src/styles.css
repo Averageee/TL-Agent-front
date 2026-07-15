@@ -3353,6 +3353,41 @@ pre {
   padding: 6px 10px;
   border: 1px solid var(--line);
 }
+.answer-md img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0;
+  border-radius: 6px;
+}
+.answer-chart {
+  display: grid;
+  width: 100%;
+  height: 360px;
+  margin: 14px 0;
+  overflow: hidden;
+  border: 1px solid #d8e1e8;
+  border-radius: 6px;
+  background: #fff;
+  color: #667085;
+  place-items: center;
+}
+.answer-chart.is-invalid,
+.answer-chart-error {
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid #f0c7c7;
+  border-radius: 6px;
+  background: #fff7f7;
+  color: #9f2d2d;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .answer-chart {
+    height: 300px;
+  }
+}
 
 /* ===== 登录页 ===== */
 .login-screen {

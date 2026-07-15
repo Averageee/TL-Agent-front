@@ -29,8 +29,7 @@ import {
   fetchCurrentWebUser,
   logoutWebUser
 } from "./api/runsClient";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { disposeAnswerCharts, renderAnswerCharts, renderAnswerMarkdown } from "./answerCharts";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
 import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
@@ -1242,9 +1241,21 @@ async function stopActiveRun() {
 
 // 把 Agent 回复的 markdown 渲染为安全的 HTML(dompurify 防 XSS)
 function renderMarkdown(text) {
-  const html = marked.parse(text || "", { gfm: true, breaks: true });
-  return DOMPurify.sanitize(html);
+  return renderAnswerMarkdown(text);
 }
+
+const vAnswerCharts = {
+  mounted(element, binding) {
+    if (binding.value !== false) renderAnswerCharts(element);
+  },
+  updated(element, binding) {
+    if (binding.value !== false) renderAnswerCharts(element);
+    else disposeAnswerCharts(element);
+  },
+  beforeUnmount(element) {
+    disposeAnswerCharts(element);
+  }
+};
 
 const answerCopyTimers = new WeakMap();
 
@@ -1596,10 +1607,9 @@ function sendFollowup() {
 }
 
 function onFollowupKeydown(event) {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    event.preventDefault();
-    sendFollowup();
-  }
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  sendFollowup();
 }
 
 const runStatusPollers = new Set();
@@ -1953,9 +1963,9 @@ function selectTaskFilter(filterKey) {
 }
 
 function onPromptKeydown(event) {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    submitPrompt();
-  }
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  submitPrompt();
 }
 
 function onFilesChange(event) {
@@ -3081,7 +3091,12 @@ function iconPath(name) {
 
                   <div class="answer">
                     <p v-if="turn.status === 'failed'" class="answer-intro">{{ t("executionFailed", { error: turn.error || t("unknownError") }) }}</p>
-                    <div v-else-if="turn.answer" class="answer-md" v-html="renderMarkdown(turn.answer)"></div>
+                    <div
+                      v-else-if="turn.answer"
+                      v-answer-charts="turn.status === 'done' && !turn.answerQueue"
+                      class="answer-md"
+                      v-html="renderMarkdown(turn.answer)"
+                    ></div>
                     <div v-else-if="turn.status === 'running'" class="live-reasoning">
                       <div class="live-reasoning-title">正在思考</div>
                       <div class="live-reasoning-text">{{ turn.reasoningText || "等待模型输出思考过程..." }}</div>
@@ -3769,7 +3784,12 @@ function iconPath(name) {
               <div v-if="jobLiveProcess.length" class="job-live-process">
                 <div v-for="(p, i) in jobLiveProcess" :key="i" class="job-live-step" :class="p.kind">{{ p.text }}</div>
               </div>
-              <div v-if="jobLiveAnswer" class="job-live-answer answer-md" v-html="renderMarkdown(jobLiveAnswer)"></div>
+              <div
+                v-if="jobLiveAnswer"
+                v-answer-charts="jobLiveStatus === 'done' && !jobLiveAnswerQueue"
+                class="job-live-answer answer-md"
+                v-html="renderMarkdown(jobLiveAnswer)"
+              ></div>
               <p v-if="jobLiveError" class="job-live-error">{{ jobLiveError }}</p>
               <p v-else-if="jobLiveRunning && !jobLiveProcess.length && !jobLiveAnswer" class="job-output-empty">
                 {{ t("runSubmitted", { seconds: jobLiveElapsed }) }}
@@ -3784,7 +3804,7 @@ function iconPath(name) {
               </p>
               <div v-for="(run, i) in jobOutputRuns" :key="i" class="job-output-run">
                 <div class="job-output-time">{{ formatRunTime(run.timestamp) }}</div>
-                <div class="job-output-content answer-md" v-html="renderMarkdown(run.content)"></div>
+                <div v-answer-charts class="job-output-content answer-md" v-html="renderMarkdown(run.content)"></div>
               </div>
             </template>
           </div>
