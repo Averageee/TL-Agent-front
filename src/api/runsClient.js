@@ -746,6 +746,20 @@ export async function fetchKbDocuments(adminId, kbName) {
   }
 }
 
+/** Fetch an original KB document with the administrator session header. */
+export async function fetchKbDocumentFile(adminId, kbName, docId, download = false) {
+  const suffix = download ? "?download=1" : "";
+  const res = await fetch(
+    `/api/kb/${encodeURIComponent(kbName)}/documents/${encodeURIComponent(docId)}/file${suffix}`,
+    { headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) } }
+  );
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error((json.error && json.error.message) || `读取原文件失败 ${res.status}`);
+  }
+  return res.blob();
+}
+
 /** 上传一份文档入公共库(仅管理员,multipart)。返回 {doc_id, chunks}。失败抛错。 */
 export async function uploadKbDocument(adminId, kbName, file, settings = {}) {
   const form = new FormData();

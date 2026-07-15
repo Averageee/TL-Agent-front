@@ -33,6 +33,7 @@ import {
   fetchDashboardSummary,
   fetchDbProfiles,
   fetchDbProfileSchema,
+  fetchKbDocumentFile,
   fetchKbDocuments,
   fetchKbStats,
   fetchKnowledgeHitRates,
@@ -671,6 +672,12 @@ const knowledgeStatusFilter = ref("all");
 const knowledgeDocsLoading = ref(false);
 const knowledgeDocBusy = ref(false); // 上传/删除进行中
 const knowledgeDocError = ref("");
+const knowledgeDocSearch = ref("");
+const selectedKnowledgeDocId = ref(null);
+const knowledgeDocPreviewUrl = ref("");
+const knowledgeDocPreviewLoading = ref(false);
+const knowledgeDocPreviewError = ref("");
+let knowledgePreviewRequestId = 0;
 
 const dashboardRange = ref("7d");
 const dashboardSummary = ref(null);
@@ -735,7 +742,10 @@ onMounted(async () => {
   if (adminId.value) await refreshWebUsers();
 });
 
-onBeforeUnmount(() => window.removeEventListener("popstate", syncAdminTabFromHistory));
+onBeforeUnmount(() => {
+  window.removeEventListener("popstate", syncAdminTabFromHistory);
+  releaseKnowledgePreview();
+});
 
 function createEmptyWebUser() {
   return { employee_id: "", name: "", department: "", role: "普通用户", enabled: true, password: "" };
@@ -1274,10 +1284,80 @@ function configuredModelName(modelId) {
 async function loadKnowledgeDocs(kbName) {
   knowledgeDocError.value = "";
   knowledgeDocsLoading.value = true;
+  let selected = null;
   try {
     knowledgeDocs.value = await fetchKbDocuments(adminId.value, kbName);
+    selected = knowledgeDocs.value.find((doc) => doc.id === selectedKnowledgeDocId.value)
+      || knowledgeDocs.value[0]
+      || null;
   } finally {
     knowledgeDocsLoading.value = false;
+  }
+  await selectKnowledgeDoc(selected);
+}
+
+function knowledgeDocumentExtension(doc) {
+  const filename = String(doc?.filename || "").toLowerCase();
+  const dot = filename.lastIndexOf(".");
+  return dot >= 0 ? filename.slice(dot) : "";
+}
+
+function knowledgeDocumentPreviewMode(doc) {
+  const ext = knowledgeDocumentExtension(doc);
+  if (ext === ".pdf" || doc?.mime === "application/pdf") return "pdf";
+  if ([".txt", ".md", ".markdown", ".csv"].includes(ext) || String(doc?.mime || "").startsWith("text/")) {
+    return "text";
+  }
+  return "download";
+}
+
+function releaseKnowledgePreview() {
+  if (knowledgeDocPreviewUrl.value) URL.revokeObjectURL(knowledgeDocPreviewUrl.value);
+  knowledgeDocPreviewUrl.value = "";
+}
+
+async function selectKnowledgeDoc(doc) {
+  const requestId = ++knowledgePreviewRequestId;
+  releaseKnowledgePreview();
+  knowledgeDocPreviewError.value = "";
+  selectedKnowledgeDocId.value = doc?.id ?? null;
+  if (!doc || knowledgeDocumentPreviewMode(doc) === "download") {
+    knowledgeDocPreviewLoading.value = false;
+    return;
+  }
+  knowledgeDocPreviewLoading.value = true;
+  try {
+    const sourceBlob = await fetchKbDocumentFile(adminId.value, selectedKnowledgeName.value, doc.id);
+    if (requestId !== knowledgePreviewRequestId) return;
+    const previewType = knowledgeDocumentPreviewMode(doc) === "pdf"
+      ? "application/pdf"
+      : "text/plain;charset=utf-8";
+    const blob = new Blob([sourceBlob], { type: previewType });
+    knowledgeDocPreviewUrl.value = URL.createObjectURL(blob);
+  } catch (error) {
+    if (requestId === knowledgePreviewRequestId) {
+      knowledgeDocPreviewError.value = String(error?.message || error);
+    }
+  } finally {
+    if (requestId === knowledgePreviewRequestId) knowledgeDocPreviewLoading.value = false;
+  }
+}
+
+async function downloadKnowledgeDoc(doc) {
+  if (!doc) return;
+  knowledgeDocError.value = "";
+  try {
+    const blob = await fetchKbDocumentFile(adminId.value, selectedKnowledgeName.value, doc.id, true);
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = doc.filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    knowledgeDocError.value = String(error?.message || error);
   }
 }
 
@@ -1899,6 +1979,14 @@ const knowledgeBases = computed(() => {
 const selectedKnowledgeForFiles = computed(
   () => knowledgeBases.value.find((knowledgeBase) => sameName(knowledgeBase.name, selectedKnowledgeName.value)) || null
 );
+const selectedKnowledgeDoc = computed(
+  () => knowledgeDocs.value.find((doc) => doc.id === selectedKnowledgeDocId.value) || null
+);
+const filteredKnowledgeDocs = computed(() => {
+  const keyword = knowledgeDocSearch.value.trim().toLowerCase();
+  if (!keyword) return knowledgeDocs.value;
+  return knowledgeDocs.value.filter((doc) => String(doc.filename || "").toLowerCase().includes(keyword));
+});
 
 // 统一技能分类表(来自全局目录);后台建技能/筛选与前台市场共用同一套。
 const managedSkillCategories = computed(() => adminCatalog.value.skillCategories || []);
@@ -2682,6 +2770,12 @@ function closeEditorDialog() {
   if (activeEditorDialog.value === "database") {
     dbEditingId.value = "";
     dbError.value = "";
+  }
+  if (activeEditorDialog.value === "knowledgeFiles") {
+    knowledgePreviewRequestId += 1;
+    releaseKnowledgePreview();
+    knowledgeDocSearch.value = "";
+    selectedKnowledgeDocId.value = null;
   }
   activeEditorDialog.value = "";
   openKnowledgeMenuName.value = "";
@@ -3482,6 +3576,7 @@ function iconPath(name) {
     search: ["m21 21-4.4-4.4", "M10.8 18a7.2 7.2 0 1 1 0-14.4 7.2 7.2 0 0 1 0 14.4Z"],
     plus: ["M12 5v14", "M5 12h14"],
     upload: ["M12 15V3", "M7 8l5-5 5 5", "M5 21h14"],
+    download: ["M12 3v12", "m7 10 5 5 5-5", "M5 21h14"],
     save: ["M5 4h12l2 2v14H5V4Z", "M8 4v6h8", "M8 20v-6h8v6"],
     edit: ["M4 20l4-1 11-11-3-3L5 16l-1 4Z"],
     trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 14h10l1-14", "M9 7V4h6v3"],
@@ -4143,14 +4238,14 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'knowledge'" class="admin-page admin-knowledge-page">
-        <section class="admin-stat-grid three admin-knowledge-stats">
+      <section v-else-if="activeTab === 'knowledge'" class="admin-page admin-knowledge-page" :class="{ 'admin-editor-active': activeEditorDialog === 'knowledgeFiles' }">
+        <section v-if="activeEditorDialog !== 'knowledgeFiles'" class="admin-stat-grid three admin-knowledge-stats">
           <article class="admin-stat-card"><span>文档总数</span><strong>{{ knowledgeDocumentTotal }}</strong><em>来自 {{ knowledgeBases.length }} 个知识库</em></article>
           <article class="admin-stat-card"><span>向量化就绪率</span><strong>{{ knowledgeVectorSuccessRate }}%</strong><div class="admin-progress"><i :style="{ width: knowledgeVectorSuccessRate + '%' }"></i></div><em>{{ knowledgeReadyCount }} 个知识库已就绪</em></article>
           <article class="admin-stat-card"><span>索引处理中</span><strong>{{ knowledgeIndexingCount }}</strong><em>{{ knowledgeIndexingCount ? "存在待完成索引" : "当前无处理任务" }}</em></article>
         </section>
 
-        <section class="admin-filter-bar">
+        <section v-if="activeEditorDialog !== 'knowledgeFiles'" class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
             <input v-model="knowledgeSearch" type="search" placeholder="搜索知识库名称、分类或负责人..." />
@@ -4169,7 +4264,7 @@ function iconPath(name) {
           </div>
         </section>
 
-        <div v-if="['knowledge', 'knowledgeFiles'].includes(activeEditorDialog)" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
+        <div v-if="activeEditorDialog === 'knowledgeFiles'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
         <section v-else class="admin-knowledge-card-grid">
           <article
             v-for="kb in filteredKnowledgeBases"
@@ -4600,11 +4695,11 @@ function iconPath(name) {
 
       <Teleport
         v-if="activeEditorDialog"
-        :to="['model', 'database', 'skill', 'expert', 'team'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
+        :to="['model', 'database', 'skill', 'expert', 'team', 'knowledgeFiles'].includes(activeEditorDialog) ? '#admin-inline-editor-host' : 'body'"
       >
       <div
         class="admin-modal-backdrop"
-        :class="{ 'admin-editor-page-backdrop': ['model', 'database', 'skill', 'expert', 'team'].includes(activeEditorDialog) }"
+        :class="{ 'admin-editor-page-backdrop': ['model', 'database', 'skill', 'expert', 'team', 'knowledgeFiles'].includes(activeEditorDialog) }"
         @click.self="closeEditorDialog"
       >
         <form
@@ -5286,88 +5381,131 @@ function iconPath(name) {
         <div
           v-else-if="activeEditorDialog === 'knowledgeFiles'"
           class="admin-modal-panel admin-knowledge-files-modal"
-          role="dialog"
-          aria-modal="true"
+          role="region"
           aria-labelledby="knowledge-files-title"
         >
-          <header>
-            <div>
+          <header class="admin-knowledge-files-header">
+            <div class="admin-knowledge-files-heading">
+              <button class="admin-icon-button" type="button" aria-label="返回知识库列表" @click="closeEditorDialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+              <div>
               <h2 id="knowledge-files-title">文件明细</h2>
               <p v-if="selectedKnowledgeForFiles">
                 {{ selectedKnowledgeForFiles.name }} · 共 {{ knowledgeDocs.length }} 份资料
               </p>
+              </div>
             </div>
-            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('close')" :key="path" :d="path" />
-              </svg>
-            </button>
+            <div class="admin-knowledge-header-actions">
+              <label class="admin-save-button admin-knowledge-upload-button">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('upload')" :key="path" :d="path" />
+                </svg>
+                {{ knowledgeDocBusy ? "处理中…" : "上传文档" }}
+                <input
+                  type="file"
+                  accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx"
+                  multiple
+                  hidden
+                  :disabled="knowledgeDocBusy || !adminId"
+                  @change="onKnowledgeDocUpload"
+                />
+              </label>
+              <button
+                class="admin-knowledge-reindex-button"
+                type="button"
+                :disabled="knowledgeDocBusy || !adminId || !knowledgeDocs.length"
+                title="重建本知识库的语义向量索引"
+                @click="reindexKnowledge"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('refresh')" :key="path" :d="path" />
+                </svg>
+                <span>{{ knowledgeDocBusy ? "处理中…" : "重建索引" }}</span>
+              </button>
+            </div>
           </header>
 
-          <div v-if="selectedKnowledgeForFiles" class="admin-knowledge-files-summary">
-            <span class="admin-knowledge-files-db-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path v-for="path in iconPath('database')" :key="path" :d="path" />
-              </svg>
-            </span>
-            <div>
-              <strong>{{ selectedKnowledgeForFiles.name }}</strong>
-              <p>{{ selectedKnowledgeForFiles.category }} · 关键词 + 向量语义混合检索 · 支持 txt / md / pdf / docx / xlsx</p>
-            </div>
-            <span class="admin-status-badge is-success">已就绪</span>
-          </div>
+          <p v-if="knowledgeDocError" class="admin-knowledge-files-error">{{ knowledgeDocError }}</p>
 
-          <div v-if="selectedKnowledgeForFiles" class="admin-knowledge-files-actions">
-            <label class="admin-save-button admin-knowledge-upload-button">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('upload')" :key="path" :d="path" />
-              </svg>
-              {{ knowledgeDocBusy ? "处理中…" : "上传文档" }}
-              <input
-                type="file"
-                accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx"
-                multiple
-                hidden
-                :disabled="knowledgeDocBusy || !adminId"
-                @change="onKnowledgeDocUpload"
-              />
-            </label>
-            <button
-              class="admin-knowledge-reindex-button"
-              type="button"
-              :disabled="knowledgeDocBusy || !adminId || !knowledgeDocs.length"
-              title="对本库已有文档重建语义向量（导入旧文档后或更换 embedding 模型后用）"
-              @click="reindexKnowledge"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-for="path in iconPath('refresh')" :key="path" :d="path" />
-              </svg>
-              <span>{{ knowledgeDocBusy ? "处理中…" : "重建索引" }}</span>
-            </button>
-          </div>
-
-          <p v-if="!adminId" class="admin-field-hint">未登录管理员工号，无法上传 / 删除文档。</p>
-          <p v-if="knowledgeDocError" class="admin-field-hint" style="color:#c0392b">{{ knowledgeDocError }}</p>
-
-          <div class="admin-knowledge-file-list">
-            <p v-if="knowledgeDocsLoading" class="admin-field-hint">加载中…</p>
-            <p v-else-if="!knowledgeDocs.length" class="admin-field-hint">还没有文档，点右上角「上传文档」导入资料即可被检索。</p>
-            <article v-for="doc in knowledgeDocs" :key="doc.id" class="admin-knowledge-file-row">
-              <span class="admin-knowledge-file-icon">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('file')" :key="path" :d="path" />
-                </svg>
-              </span>
-              <div>
-                <h3>{{ doc.filename }}</h3>
-                <small>{{ formatFileSize(doc.bytes || 0) }} · {{ doc.chunk_count }} 个分段 · {{ doc.uploaded_by || "—" }} · {{ doc.uploaded_at }}</small>
+          <div class="admin-knowledge-files-workspace">
+            <aside class="admin-knowledge-file-sidebar">
+              <div class="admin-knowledge-file-sidebar-head">
+                <div><strong>文件列表</strong><span>{{ filteredKnowledgeDocs.length }} / {{ knowledgeDocs.length }}</span></div>
+                <label class="admin-knowledge-file-search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+                  <input v-model="knowledgeDocSearch" type="search" placeholder="搜索文件名" />
+                </label>
               </div>
-              <button class="admin-icon-button danger" type="button" aria-label="删除文档" :disabled="knowledgeDocBusy" @click="removeKnowledgeDoc(doc)">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('trash')" :key="path" :d="path" />
-                </svg>
-              </button>
-            </article>
+              <div class="admin-knowledge-file-list">
+                <p v-if="knowledgeDocsLoading" class="admin-knowledge-empty">正在加载文件…</p>
+                <p v-else-if="!knowledgeDocs.length" class="admin-knowledge-empty">还没有文档，请先上传资料。</p>
+                <p v-else-if="!filteredKnowledgeDocs.length" class="admin-knowledge-empty">没有匹配的文件。</p>
+                <article
+                  v-for="doc in filteredKnowledgeDocs"
+                  :key="doc.id"
+                  class="admin-knowledge-file-row"
+                  :class="{ selected: selectedKnowledgeDocId === doc.id }"
+                  tabindex="0"
+                  role="button"
+                  :aria-current="selectedKnowledgeDocId === doc.id ? 'true' : undefined"
+                  @click="selectKnowledgeDoc(doc)"
+                  @keydown.enter.prevent="selectKnowledgeDoc(doc)"
+                  @keydown.space.prevent="selectKnowledgeDoc(doc)"
+                >
+                  <span class="admin-knowledge-file-icon">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('file')" :key="path" :d="path" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3>{{ doc.filename }}</h3>
+                    <small>{{ formatFileSize(doc.bytes || 0) }} · {{ doc.chunk_count }} 个分段</small>
+                    <small>{{ doc.uploaded_by || "—" }} · {{ doc.uploaded_at }}</small>
+                  </div>
+                  <button class="admin-icon-button danger" type="button" :aria-label="`删除 ${doc.filename}`" :disabled="knowledgeDocBusy" @click.stop="removeKnowledgeDoc(doc)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('trash')" :key="path" :d="path" />
+                    </svg>
+                  </button>
+                </article>
+              </div>
+            </aside>
+
+            <section class="admin-knowledge-preview-pane">
+              <header v-if="selectedKnowledgeDoc" class="admin-knowledge-preview-header">
+                <div>
+                  <strong>{{ selectedKnowledgeDoc.filename }}</strong>
+                  <span>{{ formatFileSize(selectedKnowledgeDoc.bytes || 0) }} · {{ selectedKnowledgeDoc.mime || "未知格式" }}</span>
+                </div>
+                <button class="admin-secondary-button" type="button" @click="downloadKnowledgeDoc(selectedKnowledgeDoc)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                  下载原文件
+                </button>
+              </header>
+              <div class="admin-knowledge-preview-body">
+                <p v-if="!selectedKnowledgeDoc" class="admin-knowledge-preview-empty">从左侧选择一个文件查看原始内容。</p>
+                <p v-else-if="knowledgeDocPreviewLoading" class="admin-knowledge-preview-empty">正在加载原文件…</p>
+                <div v-else-if="knowledgeDocPreviewError" class="admin-knowledge-preview-empty is-error">
+                  <strong>原文件加载失败</strong><span>{{ knowledgeDocPreviewError }}</span>
+                </div>
+                <iframe
+                  v-else-if="knowledgeDocPreviewUrl && ['pdf', 'text'].includes(knowledgeDocumentPreviewMode(selectedKnowledgeDoc))"
+                  :src="knowledgeDocPreviewUrl"
+                  :title="`${selectedKnowledgeDoc.filename} 原文件预览`"
+                />
+                <div v-else class="admin-knowledge-preview-empty">
+                  <strong>此格式暂不支持浏览器内原样预览</strong>
+                  <span>DOCX、XLSX 文件请下载后使用本地应用打开。</span>
+                  <button class="admin-primary-button" type="button" @click="downloadKnowledgeDoc(selectedKnowledgeDoc)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                    下载原文件
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
 
