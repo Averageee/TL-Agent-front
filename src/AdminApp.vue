@@ -39,6 +39,7 @@ import {
   fetchKnowledgeHitRates,
   fetchManagedSkills,
   fetchMcpServers,
+  fetchModel,
   fetchModels,
   fetchModelUsageShare,
   fetchPlugins,
@@ -937,8 +938,6 @@ function createEmptyModel() {
     apiMode: "chat_completions",
     contextLength: 0,
     credentialConfigured: false,
-    rate: "",
-    badge: "",
     icon: "square",
     tone: "slate",
     type: "chat",
@@ -956,28 +955,33 @@ function openModelCreator() {
   activeEditorDialog.value = "model";
 }
 
-function openModelEditor(model) {
-  modelForm.value = {
-    id: model.id || "",
-    name: model.name || "",
-    model: model.model || "",
-    provider: model.provider || "",
-    baseUrl: model.base_url || "",
-    apiKey: "",
-    apiMode: model.api_mode || "chat_completions",
-    contextLength: Number(model.context_length) || 0,
-    credentialConfigured: model.credential_configured === true,
-    rate: model.rate || "",
-    badge: model.badge || "",
-    icon: model.icon || "square",
-    tone: model.tone || "slate",
-    type: model.type || "chat",
-    dim: Number(model.dim) || 1024,
-    enabled: model.enabled !== false,
-    source: model.source || "custom"
-  };
-  modelEditingId.value = model.id || "";
+async function openModelEditor(model) {
   modelError.value = "";
+  let detail = model;
+  try {
+    detail = await fetchModel(adminId.value, model.id);
+  } catch (error) {
+    modelError.value = String(error?.message || error);
+    return;
+  }
+  modelForm.value = {
+    id: detail.id || "",
+    name: detail.name || "",
+    model: detail.model || "",
+    provider: detail.provider || "",
+    baseUrl: detail.base_url || "",
+    apiKey: "",
+    apiMode: detail.api_mode || "chat_completions",
+    contextLength: Number(detail.context_length) || 0,
+    credentialConfigured: detail.credential_configured === true,
+    icon: detail.icon || "square",
+    tone: detail.tone || "slate",
+    type: detail.type || "chat",
+    dim: Number(detail.dim) || 1024,
+    enabled: detail.enabled !== false,
+    source: detail.source || "custom"
+  };
+  modelEditingId.value = detail.id || "";
   modelFormOpen.value = true;
   activeEditorDialog.value = "model";
 }
@@ -1001,8 +1005,6 @@ async function submitModelForm() {
     api_key: form.apiKey.trim(),
     api_mode: form.type === "chat" ? form.apiMode : "chat_completions",
     context_length: Number(form.contextLength) || 0,
-    rate: form.rate.trim(),
-    badge: form.badge.trim(),
     icon: form.icon,
     tone: form.tone,
     type: form.type,
@@ -2543,7 +2545,7 @@ const filteredModels = computed(() => {
     return true;
   });
   if (!keyword) return items;
-  return items.filter((model) => `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""} ${model.badge || ""}`
+  return items.filter((model) => `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""}`
     .toLowerCase().includes(keyword));
 });
 
@@ -4933,8 +4935,6 @@ function iconPath(name) {
             <div class="admin-field-grid">
               <label class="admin-field"><span>模型类型</span><select v-model="modelForm.type" :disabled="!!modelEditingId && modelForm.source === 'system'"><option value="chat">对话模型</option><option value="embedding">Embedding 模型</option><option value="rerank">Rerank 模型</option></select></label>
               <label v-if="modelForm.type === 'embedding'" class="admin-field"><span>向量维度</span><input v-model.number="modelForm.dim" type="number" min="1" max="65536" step="1" required /></label>
-              <label class="admin-field"><span>倍率 / 角标</span><input v-model="modelForm.rate" type="text" maxlength="24" placeholder="0.16x" /></label>
-              <label class="admin-field"><span>角标文字</span><input v-model="modelForm.badge" type="text" maxlength="24" placeholder="限时折扣" /></label>
             </div>
           </section>
 

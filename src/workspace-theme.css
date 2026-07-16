@@ -481,6 +481,15 @@
   height: 32px;
   border-radius: 8px;
 }
+.app-shell[data-theme="light"] .followup-send.is-stop {
+  color: #111827;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, .12);
+}
+.app-shell[data-theme="light"] .followup-send.is-stop:hover {
+  background: #f3f4f6;
+}
 .app-shell[data-theme="light"] .followup-toolbar {
   display: flex;
   min-height: 42px;
@@ -536,6 +545,11 @@
 .inspector-step-list { display: grid; gap: 8px; }
 .inspector-step-list > div { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; align-items: start; }
 .inspector-step-list span { display: grid; width: 14px; height: 14px; margin-top: 0; color: #fff; border-radius: 9999px; background: #14b8a6; place-items: center; font-size: 9px; }
+.inspector-step-list > div.is-running span { background: #0ea5e9; animation: inspector-pulse 1.4s ease-in-out infinite; font-size: 13px; }
+.inspector-step-list > div.is-pending span { color: #6b7280; background: #e5e7eb; }
+.inspector-step-list > div.is-failed span { background: #dc2626; font-size: 10px; font-weight: 700; }
+.inspector-step-list > div.is-pending p { color: #9ca3af; }
+.inspector-step-list > div.is-failed p { color: #991b1b; }
 .inspector-step-list p,
 .inspector-empty,
 .inspector-code p { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 18px; }

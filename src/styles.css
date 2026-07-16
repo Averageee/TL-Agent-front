@@ -1686,7 +1686,7 @@ h1 {
 
 .model-select-item {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto 52px 18px;
+  grid-template-columns: 22px minmax(0, 1fr) 18px;
   gap: 8px;
   align-items: center;
   min-height: 32px;
@@ -1751,26 +1751,8 @@ h1 {
   white-space: nowrap;
 }
 
-.model-badge {
-  grid-column: 3;
-  padding: 2px 6px;
-  color: #ff4d4f;
-  border-radius: 5px;
-  background: #ffe3e0;
-  font-size: 12px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.model-rate {
-  grid-column: 4;
-  color: #6f7785;
-  text-align: right;
-  font-size: 12px;
-}
-
 .model-check {
-  grid-column: 5;
+  grid-column: 3;
   width: 16px;
   height: 16px;
   color: #10b981;
@@ -3269,6 +3251,13 @@ pre {
 
 .followup-send {
   flex: none;
+}
+
+.followup-send.is-stop svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  stroke: none;
 }
 
 .answer-text {

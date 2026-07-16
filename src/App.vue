@@ -570,6 +570,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("mouseup", stopSidebarResize);
   runStatusPollers.forEach((timer) => clearTimeout(timer));
   runStatusPollers.clear();
+  runEventStreamAborts.forEach((abort) => abort());
+  runEventStreamAborts.clear();
   document.body.classList.remove("is-resizing-sidebar");
 });
 
@@ -783,7 +785,7 @@ const automationTemplates = [
 ];
 
 const defaultModelOptions = [
-  { id: "auto", name: "Auto", model: "", rate: "", icon: "layers", tone: "neutral", enabled: true }
+  { id: "auto", name: "Auto", model: "", icon: "layers", tone: "neutral", enabled: true }
 ];
 
 function normalizeModelOption(model) {
@@ -793,10 +795,8 @@ function normalizeModelOption(model) {
     id: id || "auto",
     name,
     model: String(model.model || "").trim(),
-    rate: String(model.rate || "").trim(),
     icon: String(model.icon || (id === "auto" ? "layers" : "square")).trim(),
     tone: String(model.tone || (id === "auto" ? "neutral" : "slate")).trim(),
-    badge: String(model.badge || "").trim(),
     credentialConfigured: model.credential_configured === true,
     enabled: model.enabled !== false,
     source: model.source || "system"
@@ -1193,6 +1193,7 @@ const activeRunningTurn = computed(() => {
   const turns = liveConversation.value?.turns || [];
   return [...turns].reverse().find((turn) => turn.status === "running" && turn.runId) || null;
 });
+const stoppingRunId = ref("");
 const pendingApproval = ref(null);
 const approvalBusy = ref(false);
 const approvalError = ref("");
@@ -1227,15 +1228,31 @@ async function respondToApproval(choice) {
 
 async function stopActiveRun() {
   const turn = activeRunningTurn.value;
-  if (!turn || !currentUserId.value) return;
+  if (!turn || !currentUserId.value || stoppingRunId.value) return;
+  const runId = turn.runId;
+  stoppingRunId.value = runId;
+
+  stopAnswerTypewriter(turn);
+  stopReasoningTypewriter(turn);
+  runEventStreamAborts.get(turn)?.();
+  runEventStreamAborts.delete(turn);
+  turn.status = "failed";
+  turn.backendStatus = {
+    ...(turn.backendStatus || {}),
+    status: "cancelled",
+    error: ""
+  };
+  turn.error = "已中断";
+  if (pendingApproval.value?.runId === runId) pendingApproval.value = null;
+  const task = tasks.value.find((item) => item.title === activeTask.value);
+  if (task) task.status = "paused";
+
   try {
-    await stopRun(turn.runId, currentUserId.value);
-    turn.status = "failed";
-    turn.error = "已停止";
-    const task = tasks.value.find((item) => item.title === activeTask.value);
-    if (task) task.status = "paused";
+    await stopRun(runId, currentUserId.value);
   } catch (error) {
     turn.error = String(error?.message || error);
+  } finally {
+    if (stoppingRunId.value === runId) stoppingRunId.value = "";
   }
 }
 
@@ -1359,16 +1376,95 @@ const workspacePanelTurn = computed(() => {
   return turns.length ? turns[turns.length - 1] : null;
 });
 const workspacePanelBackend = computed(() => workspacePanelTurn.value?.backendStatus || null);
+
+function workspaceToolStep(toolName) {
+  const tool = String(toolName || "").trim().toLowerCase();
+  if (tool.includes("web_search") || tool.includes("search_web")) {
+    return { key: "public-search", label: "检索公开资料" };
+  }
+  if (tool.includes("web_extract") || tool.includes("browser") || tool.includes("crawl")) {
+    return { key: "web-review", label: "提取并核对网页信息" };
+  }
+  if (tool.includes("kb_search") || tool.includes("knowledge")) {
+    return { key: "knowledge-search", label: "查询知识库资料" };
+  }
+  if (["database", "mysql", "postgres", "oracle", "sqlite", "sql_", "query_db"].some((name) => tool.includes(name))) {
+    return { key: "database-query", label: "查询业务数据" };
+  }
+  if (["attachment", "document", "file_", "read_file"].some((name) => tool.includes(name))) {
+    return { key: "file-analysis", label: "读取并分析任务文件" };
+  }
+  return { key: "other-tools", label: "调用所需工具完成处理" };
+}
+
+function workspaceToolStatus(calls) {
+  if (calls.some((item) => item.status === "running")) return "running";
+  if (calls.some((item) => item.status === "failed")) return "failed";
+  return "completed";
+}
+
+function summarizeWorkspaceToolSteps(calls) {
+  const grouped = new Map();
+  for (const call of calls) {
+    const step = workspaceToolStep(call?.tool);
+    const group = grouped.get(step.key) || { ...step, calls: [] };
+    group.calls.push(call);
+    grouped.set(step.key, group);
+  }
+  return [...grouped.values()].map((step) => ({
+    key: step.key,
+    label: step.label,
+    status: workspaceToolStatus(step.calls)
+  }));
+}
+
+function workspaceStepStatusLabel(status) {
+  if (status === "completed") return "已完成";
+  if (status === "failed") return "失败";
+  if (status === "pending") return "等待执行";
+  return "进行中";
+}
+
 const workspacePanelSteps = computed(() => {
   if (activeSection.value !== "task") return [];
-  const activity = workspacePanelBackend.value?.activity || [];
-  if (activity.length) return activity.map((item) => item.label).filter(Boolean).slice(-4);
-  const process = workspacePanelTurn.value?.process || activeConversation.value?.process || [];
-  return process
-    .filter((item) => item && item.kind !== "cmd")
-    .map((item) => item.text)
-    .filter(Boolean)
-    .slice(-4);
+  const turn = workspacePanelTurn.value;
+  if (!turn) return [];
+  const backend = workspacePanelBackend.value || {};
+  const calls = Array.isArray(backend.tool_calls) ? backend.tool_calls : [];
+  const runStatus = String(backend.status || turn.status || "running");
+  const failed = ["failed", "cancelled"].includes(runStatus);
+  const done = ["completed", "done"].includes(runStatus);
+  const hasAnswer = Boolean(turn.answer || turn.answerQueue);
+  const toolSteps = summarizeWorkspaceToolSteps(calls);
+  const toolsSettled = calls.length > 0 && !calls.some((item) => item.status === "running");
+  const includeSynthesis = calls.length > 0 && (toolsSettled || hasAnswer || done || failed);
+  const includeAnswer = hasAnswer || done;
+  const reservedSlots = Number(includeSynthesis) + Number(includeAnswer);
+  const visibleTools = toolSteps.slice(0, Math.max(0, 5 - reservedSlots));
+  const steps = [{
+    key: "analysis",
+    label: "分析任务要求并确定处理方式",
+    status: failed && !calls.length && !hasAnswer
+      ? "failed"
+      : (calls.length || hasAnswer || done ? "completed" : "running")
+  }, ...visibleTools];
+
+  if (includeSynthesis) {
+    const researchTask = toolSteps.some((step) => ["public-search", "web-review", "knowledge-search"].includes(step.key));
+    steps.push({
+      key: "synthesis",
+      label: researchTask ? "整理并核对检索结果" : "整理并核对执行结果",
+      status: failed && !hasAnswer ? "failed" : (hasAnswer || done ? "completed" : "running")
+    });
+  }
+  if (includeAnswer) {
+    steps.push({
+      key: "answer",
+      label: "组织并生成最终回答",
+      status: failed ? "failed" : (done && !turn.answerQueue ? "completed" : "running")
+    });
+  }
+  return steps.slice(0, 6);
 });
 const workspacePanelTools = computed(() => {
   if (activeSection.value !== "task") return [];
@@ -1613,13 +1709,16 @@ function onFollowupKeydown(event) {
 }
 
 const runStatusPollers = new Set();
+const runEventStreamAborts = new Map();
 
 function pollRunStatus(turn, runId) {
   let timer = null;
   const poll = async () => {
     if (timer !== null) runStatusPollers.delete(timer);
+    if (turn.status !== "running") return;
     try {
       const status = await fetchRunStatus(runId, currentUserId.value);
+      if (turn.status !== "running") return;
       // 只保留工作面板所需的最小状态，避免把完整 output 再写入对话缓存。
       turn.backendStatus = {
         status: status.status,
@@ -1696,15 +1795,17 @@ function runTurn(conversation, task, userMessage) {
       });
       turn.runId = runId;
       pollRunStatus(turn, runId);
-      streamRunEvents(runId, {
+      const abortEventStream = streamRunEvents(runId, {
         sessionKey: currentUserId.value,
         onEvent: (evt) => applyTurnEvent(conversation, task, turn, evt, userMessage),
         onError: (err) => {
+          runEventStreamAborts.delete(turn);
           if (turn.status === "running") {
             turn.process.push({ kind: "msg", text: `事件流已断开，正在通过运行状态恢复：${String((err && err.message) || err)}` });
           }
         },
         onDone: () => {
+          runEventStreamAborts.delete(turn);
           if (turn.status === "running") {
             stopReasoningTypewriter(turn);
             turn.status = "done";
@@ -1712,6 +1813,7 @@ function runTurn(conversation, task, userMessage) {
           }
         }
       });
+      runEventStreamAborts.set(turn, abortEventStream);
     } catch (err) {
       stopAnswerTypewriter(turn, { flush: true });
       stopReasoningTypewriter(turn, { flush: true });
@@ -1827,6 +1929,7 @@ function enqueueAnswerText(turn, text) {
 
 // 把后端 SSE 事件映射到「当前这一轮」
 function applyTurnEvent(conversation, task, turn, evt, userMessage) {
+  if (turn.status !== "running") return;
   switch (evt.event) {
     case "message.delta":
       stopReasoningTypewriter(turn);
@@ -2472,6 +2575,7 @@ function iconPath(name) {
     arrowLeft: ["m15 18-6-6 6-6", "M9 12h12"],
     paperclip: ["M21.4 11.6 12 21a6 6 0 1 1-8.5-8.5l10-10a4 4 0 1 1 5.7 5.7L9.7 17.7a2 2 0 0 1-2.8-2.8L15 6.8"],
     send: ["m22 2-7 20-4-9-9-4 20-7Z", "M22 2 11 13"],
+    stop: ["M7 7h10v10H7z"],
     historyCheck: ["m6 12 4 4 8-8"],
     check: ["M9 11l2 2 4-4M5 7h.01M5 12h.01M5 17h.01M9 7h10M9 17h10"],
     github: ["M9 19c-5 1.5-5-2.5-7-3M15 22v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.1-1.5 6.1-6.7a5.2 5.2 0 0 0-1.4-3.6 4.8 4.8 0 0 0-.1-3.6s-1.1-.3-3.7 1.4a12.8 12.8 0 0 0-6.7 0C5.7.3 4.6.6 4.6.6a4.8 4.8 0 0 0-.1 3.6 5.2 5.2 0 0 0-1.4 3.6c0 5.2 3.1 6.4 6.1 6.7a3.4 3.4 0 0 0-1 2.6V22"],
@@ -2874,8 +2978,6 @@ function iconPath(name) {
                         </svg>
                       </span>
                       <span class="model-name">{{ model.name }}</span>
-                      <span v-if="model.badge" class="model-badge">{{ model.badge }}</span>
-                      <span class="model-rate">{{ model.rate }}</span>
                       <svg v-if="selectedModel.id === model.id" class="model-check" viewBox="0 0 24 24" aria-hidden="true">
                         <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
                       </svg>
@@ -3218,8 +3320,6 @@ function iconPath(name) {
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(model.icon)" :key="path" :d="path" /></svg>
                       </span>
                       <span class="model-name">{{ model.name }}</span>
-                      <span v-if="model.badge" class="model-badge">{{ model.badge }}</span>
-                      <span class="model-rate">{{ model.rate }}</span>
                     </button>
                   </div>
                 </div>
@@ -3242,8 +3342,16 @@ function iconPath(name) {
                 <span>{{ currentLocale === "en-US" ? "Attach" : "附件" }}</span>
               </label>
             </div>
-            <button class="send-button followup-send" type="button" :aria-label="t('send')" @click="sendFollowup">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('send')" :key="path" :d="path" /></svg>
+            <button
+              class="send-button followup-send"
+              :class="{ 'is-stop': activeRunningTurn || stoppingRunId }"
+              type="button"
+              :aria-label="activeRunningTurn || stoppingRunId ? t('stopGenerating') : t('send')"
+              :title="activeRunningTurn || stoppingRunId ? t('stopGenerating') : t('send')"
+              :disabled="Boolean(stoppingRunId)"
+              @click="activeRunningTurn ? stopActiveRun() : sendFollowup()"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(activeRunningTurn || stoppingRunId ? 'stop' : 'send')" :key="path" :d="path" /></svg>
             </button>
           </div>
         </div>
@@ -3581,9 +3689,16 @@ function iconPath(name) {
 
       <section class="inspector-card">
         <h2>推理步骤</h2>
-        <div v-if="workspacePanelSteps.length" class="inspector-step-list">
-          <div v-for="(step, index) in workspacePanelSteps" :key="`${step}-${index}`">
-            <span>✓</span><p>{{ step }}</p>
+        <div v-if="workspacePanelSteps.length" class="inspector-step-list" role="list">
+          <div
+            v-for="(step, index) in workspacePanelSteps"
+            :key="step.key"
+            :class="`is-${step.status}`"
+            role="listitem"
+            :aria-label="`${step.label}，${workspaceStepStatusLabel(step.status)}`"
+          >
+            <span aria-hidden="true">{{ step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : step.status === 'running' ? '•' : index + 1 }}</span>
+            <p>{{ step.label }}</p>
           </div>
         </div>
         <p v-else class="inspector-empty">提交任务后将在这里显示执行过程</p>

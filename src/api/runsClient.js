@@ -664,13 +664,27 @@ export async function fetchModels(adminId = "") {
     const res = await fetch("/api/models", { headers: {
       Accept: "application/json",
       ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
-    } });
+    }, credentials: "same-origin" });
     if (!res.ok) return [];
     const json = await res.json();
     return Array.isArray(json.data) ? json.data : [];
   } catch {
     return [];
   }
+}
+
+/** 读取单个模型的管理员脱敏连接详情。API key 永不返回。 */
+export async function fetchModel(adminId, id) {
+  const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
+    headers: {
+      Accept: "application/json",
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    credentials: "same-origin"
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `读取模型配置失败 ${res.status}`);
+  return json.data;
 }
 
 /** 新增模型并配置真实连接(仅管理员)。API key 仅随请求进入后端凭据池，不会返回。 */
