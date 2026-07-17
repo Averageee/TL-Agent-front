@@ -3071,6 +3071,19 @@ pre {
   font-weight: 800;
 }
 
+.app-raster-icon {
+  display: block;
+  max-width: none;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.app-confirm-icon .app-raster-icon--delete {
+  width: 26px;
+  height: 26px;
+  transform: translateX(-1px);
+}
+
 .app-confirm-dialog h2 {
   margin: 0 0 10px;
   color: #111827;

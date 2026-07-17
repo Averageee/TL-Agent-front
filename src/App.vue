@@ -35,6 +35,7 @@ import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
+import deleteIcon from "./assets/icon-delete.png";
 
 const storedLocale = localStorage.getItem("hermes_locale");
 const currentLocale = ref(SUPPORTED_LOCALES.some((item) => item.code === storedLocale) ? storedLocale : "zh-CN");
@@ -3774,7 +3775,7 @@ function iconPath(name) {
           >
             ×
           </button>
-          <span class="app-confirm-icon">删</span>
+          <span class="app-confirm-icon"><img class="app-raster-icon app-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
           <h2 id="appDeleteConfirmTitle">{{ deleteConfirm.title }}</h2>
           <p>{{ deleteConfirm.message }}</p>
           <footer>

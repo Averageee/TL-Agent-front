@@ -30,6 +30,8 @@ import {
   deleteSkill,
   deleteWebUser,
   fetchAgentCallTrend,
+  fetchAdminUserConversation,
+  fetchAdminUserConversations,
   fetchDashboardSummary,
   fetchDbProfiles,
   fetchDbProfileSchema,
@@ -65,6 +67,9 @@ import {
   uploadKbDocument
 } from "./api/runsClient";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
+import detailIcon from "./assets/icon-detail.png";
+import deleteIcon from "./assets/icon-delete.png";
+import uploadIcon from "./assets/icon-upload.png";
 import {
   localizedPluginDescription,
   localizedPluginName,
@@ -538,6 +543,7 @@ const tabs = [
   { key: "teams", label: "专家团", icon: "user" },
   { key: "knowledge", label: "知识库", icon: "database" },
   { key: "users", label: "用户管理", icon: "user" },
+  { key: "conversations", label: "会话管理", icon: "message" },
   { key: "feedback", label: "意见反馈", icon: "message" }
 ];
 
@@ -552,6 +558,7 @@ const ADMIN_TAB_PATHS = Object.freeze({
   teams: "/admin/teams",
   knowledge: "/admin/knowledge",
   users: "/admin/users",
+  conversations: "/admin/conversations",
   feedback: "/admin/feedback"
 });
 const ADMIN_MODEL_PATHS = Object.freeze({
@@ -634,6 +641,27 @@ const userPasswordError = ref("");
 const genericDeleteTarget = ref(null);
 const genericDeleteBusy = ref(false);
 const userForm = ref(createEmptyWebUser());
+
+const conversationUsers = ref([]);
+const conversationUserPage = ref(1);
+const conversationUserTotal = ref(0);
+const conversationUserPageCount = ref(1);
+const conversationUserLoading = ref(false);
+const conversationUserError = ref("");
+const conversationUserSearch = ref("");
+const conversationUserNameSearch = ref("");
+const conversationUserEmployeeSearch = ref("");
+const conversationUserDepartmentSearch = ref("");
+const conversationUserStatusFilter = ref("all");
+const conversationViewerUser = ref(null);
+const conversationSummaries = ref([]);
+const conversationListLoading = ref(false);
+const selectedConversationId = ref("");
+const selectedConversationDetail = ref(null);
+const conversationDetailLoading = ref(false);
+const conversationViewerError = ref("");
+let conversationListRequestId = 0;
+let conversationDetailRequestId = 0;
 
 // 数据库管理:中心注册表(技能按 ID 引用)。密码只随请求进后端凭据池,响应恒脱敏。
 const availableDbProfiles = ref([]); // 后台配置的数据库连接(给技能选择器 + 数据库管理列表)
@@ -741,6 +769,7 @@ onMounted(async () => {
   await refreshDashboardAnalytics();
   if (adminId.value) await refreshFeedbackList();
   if (adminId.value) await refreshWebUsers();
+  if (adminId.value && initialTab === "conversations") await refreshConversationUsers();
 });
 
 onBeforeUnmount(() => {
@@ -806,6 +835,139 @@ function resetUserFilters() {
   userEmployeeSearch.value = "";
   userDepartmentSearch.value = "";
   userStatusFilter.value = "all";
+}
+
+async function refreshConversationUsers() {
+  if (!adminId.value) {
+    conversationUsers.value = [];
+    conversationUserTotal.value = 0;
+    conversationUserPageCount.value = 1;
+    return;
+  }
+  conversationUserLoading.value = true;
+  try {
+    const result = await fetchWebUsers(adminId.value, {
+      page: conversationUserPage.value,
+      page_size: TABLE_PAGE_SIZE,
+      q: conversationUserSearch.value,
+      name: conversationUserNameSearch.value,
+      employee: conversationUserEmployeeSearch.value,
+      department: conversationUserDepartmentSearch.value,
+      status: conversationUserStatusFilter.value
+    });
+    conversationUsers.value = result.data;
+    conversationUserPage.value = result.page;
+    conversationUserTotal.value = result.total;
+    conversationUserPageCount.value = Math.max(1, result.pageCount);
+    conversationUserError.value = "";
+  } catch (error) {
+    conversationUsers.value = [];
+    conversationUserTotal.value = 0;
+    conversationUserPageCount.value = 1;
+    conversationUserError.value = String(error?.message || error);
+  } finally {
+    conversationUserLoading.value = false;
+  }
+}
+
+const conversationUserVisibleStart = computed(() => conversationUserTotal.value
+  ? (conversationUserPage.value - 1) * TABLE_PAGE_SIZE + 1
+  : 0);
+const conversationUserVisibleEnd = computed(() => Math.min(
+  conversationUserPage.value * TABLE_PAGE_SIZE,
+  conversationUserTotal.value
+));
+
+function setConversationUserPage(page) {
+  const next = Math.min(Math.max(1, page), conversationUserPageCount.value);
+  if (next === conversationUserPage.value) return;
+  conversationUserPage.value = next;
+  refreshConversationUsers();
+}
+
+watch([
+  conversationUserSearch,
+  conversationUserNameSearch,
+  conversationUserEmployeeSearch,
+  conversationUserDepartmentSearch,
+  conversationUserStatusFilter
+], () => {
+  conversationUserPage.value = 1;
+  if (activeTab.value === "conversations") refreshConversationUsers();
+});
+
+function resetConversationUserFilters() {
+  conversationUserSearch.value = "";
+  conversationUserNameSearch.value = "";
+  conversationUserEmployeeSearch.value = "";
+  conversationUserDepartmentSearch.value = "";
+  conversationUserStatusFilter.value = "all";
+}
+
+function conversationStatusLabel(status) {
+  return {
+    processing: "进行中",
+    done: "已完成",
+    paused: "已暂停",
+    failed: "失败"
+  }[String(status || "").toLowerCase()] || "已保存";
+}
+
+async function selectAdminConversation(summary) {
+  if (!conversationViewerUser.value || !summary?.session_id) return;
+  const requestId = ++conversationDetailRequestId;
+  selectedConversationId.value = summary.session_id;
+  selectedConversationDetail.value = null;
+  conversationDetailLoading.value = true;
+  conversationViewerError.value = "";
+  try {
+    const detail = await fetchAdminUserConversation(
+      adminId.value,
+      conversationViewerUser.value.employee_id,
+      summary.session_id
+    );
+    if (requestId !== conversationDetailRequestId) return;
+    selectedConversationDetail.value = detail;
+  } catch (error) {
+    if (requestId !== conversationDetailRequestId) return;
+    conversationViewerError.value = String(error?.message || error);
+  } finally {
+    if (requestId === conversationDetailRequestId) conversationDetailLoading.value = false;
+  }
+}
+
+async function openUserConversations(user) {
+  const requestId = ++conversationListRequestId;
+  conversationDetailRequestId += 1;
+  conversationViewerUser.value = { ...user };
+  conversationSummaries.value = [];
+  selectedConversationId.value = "";
+  selectedConversationDetail.value = null;
+  conversationViewerError.value = "";
+  conversationListLoading.value = true;
+  try {
+    const summaries = await fetchAdminUserConversations(adminId.value, user.employee_id);
+    if (requestId !== conversationListRequestId) return;
+    conversationSummaries.value = summaries;
+    if (summaries.length) await selectAdminConversation(summaries[0]);
+  } catch (error) {
+    if (requestId !== conversationListRequestId) return;
+    conversationViewerError.value = String(error?.message || error);
+  } finally {
+    if (requestId === conversationListRequestId) conversationListLoading.value = false;
+  }
+}
+
+function closeUserConversations() {
+  conversationListRequestId += 1;
+  conversationDetailRequestId += 1;
+  conversationViewerUser.value = null;
+  conversationSummaries.value = [];
+  selectedConversationId.value = "";
+  selectedConversationDetail.value = null;
+  conversationViewerError.value = "";
+  conversationListLoading.value = false;
+  conversationDetailLoading.value = false;
 }
 
 function openUserCreator() {
@@ -1671,9 +1833,13 @@ function setAdminId(value) {
   if (adminId.value) {
     refreshFeedbackList();
     refreshWebUsers();
+    if (activeTab.value === "conversations") refreshConversationUsers();
   } else {
     feedbackItems.value = [];
     webUsers.value = [];
+    conversationUsers.value = [];
+    conversationUserTotal.value = 0;
+    closeUserConversations();
   }
 }
 
@@ -1807,6 +1973,7 @@ function activeAdminSearchRef() {
     teams: teamSearch,
     knowledge: knowledgeSearch,
     users: userSearch,
+    conversations: conversationUserSearch,
     feedback: feedbackSearch
   }[activeTab.value] || null;
 }
@@ -2628,6 +2795,9 @@ const activeTitle = computed(() => {
   if (activeTab.value === "knowledge") return "知识库";
   if (activeTab.value === "databases") return "数据库管理";
   if (activeTab.value === "users") return "用户管理";
+  if (activeTab.value === "conversations") return conversationViewerUser.value
+    ? `${conversationViewerUser.value.name}的会话`
+    : "会话管理";
   if (activeTab.value === "feedback") return "意见反馈";
   return "概览";
 });
@@ -2856,6 +3026,7 @@ function activateAdminTab(tab) {
   if (tab === "databases") refreshDbProfiles();
   if (tab === "feedback") refreshFeedbackList();
   if (tab === "users") refreshWebUsers();
+  if (tab === "conversations" && !conversationViewerUser.value) refreshConversationUsers();
   rememberAdminPage(tab);
 }
 
@@ -4037,7 +4208,7 @@ function iconPath(name) {
                 <td>
                   <div class="admin-action-group">
                     <button v-if="model.id !== 'auto'" type="button" title="编辑" @click="openModelEditor(model)">✎</button>
-                    <button v-if="model.id !== 'auto'" type="button" title="删除" @click="removeModel(model)">⌫</button>
+                    <button v-if="model.id !== 'auto'" type="button" title="删除" @click="removeModel(model)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                   </div>
                 </td>
               </tr>
@@ -4107,7 +4278,7 @@ function iconPath(name) {
                   <div class="admin-action-group">
                     <button class="admin-db-test-button" type="button" title="读取并查看数据库表结构" @click="viewDbSchema(db)">查看数据库表</button>
                     <button type="button" title="编辑" @click="openDbEditor(db)">✎</button>
-                    <button type="button" title="删除" @click="removeDbProfile(db)">⌫</button>
+                    <button type="button" title="删除" @click="removeDbProfile(db)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                   </div>
                 </td>
               </tr>
@@ -4181,7 +4352,7 @@ function iconPath(name) {
               <span>{{ skill.version ? `v${skill.version}` : '可用于专家 / 对话' }}</span>
               <div v-if="isWebManagedSkill(skill.name)" class="admin-skill-card-actions">
                 <button type="button" title="编辑技能" @click="openSkillEditor(skill)">✎</button>
-                <button type="button" title="删除技能" @click="removeSkill(skill)">⌫</button>
+                <button type="button" title="删除技能" @click="removeSkill(skill)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
               </div>
               <span v-else class="admin-skill-readonly">只读</span>
             </footer>
@@ -4275,7 +4446,7 @@ function iconPath(name) {
             <footer>
               <span>{{ tool.source === 'mcp' && isMcpDeletable(tool.raw) ? '可管理' : '只读' }}</span>
               <div class="admin-skill-card-actions">
-                <button v-if="tool.source === 'mcp' && isMcpDeletable(tool.raw)" type="button" title="删除 MCP" @click="openMcpDeleteConfirm(tool.raw)">⌫</button>
+                <button v-if="tool.source === 'mcp' && isMcpDeletable(tool.raw)" type="button" title="删除 MCP" @click="openMcpDeleteConfirm(tool.raw)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                 <span v-else class="admin-skill-readonly">Core</span>
               </div>
             </footer>
@@ -4320,7 +4491,7 @@ function iconPath(name) {
               <div class="admin-action-group">
                 <button type="button" title="编辑" @click="openExpertEditor(expert)">✎</button>
                 <button type="button" :title="expert.enabled === false ? '启用专家' : '停用专家'" @click="toggleExpert(expert)">⏻</button>
-                <button type="button" title="删除" @click="removeExpert(expert)">⌫</button>
+                <button type="button" title="删除" @click="removeExpert(expert)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
               </div>
             </footer>
           </article>
@@ -4396,7 +4567,7 @@ function iconPath(name) {
                 <span class="admin-status-badge" :class="team.enabled === false ? 'is-muted' : 'is-success'">{{ team.enabled === false ? "已停用" : "已启用" }}</span>
                 <div class="admin-action-group">
                   <button type="button" title="编辑专家团" @click.stop="openTeamEditor(team)">✎</button>
-                  <button type="button" title="删除专家团" @click.stop="removeTeam(team)">⌫</button>
+                  <button type="button" title="删除专家团" @click.stop="removeTeam(team)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                 </div>
               </footer>
             </article>
@@ -4425,7 +4596,7 @@ function iconPath(name) {
           </select>
           <div class="admin-inline-filter-actions">
             <button class="admin-primary-button" type="button" @click="openKnowledgeCreator">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('upload')" :key="path" :d="path" /></svg>
+              <img class="admin-raster-icon admin-raster-icon--upload" :src="uploadIcon" alt="" aria-hidden="true" />
               上传文档
             </button>
           </div>
@@ -4469,9 +4640,9 @@ function iconPath(name) {
               <span>更新于 {{ kb.updatedAt || "—" }}</span>
               <div class="admin-skill-card-actions">
                 <button type="button" title="编辑" @click.stop="openKnowledgeEditor(kb)">✎</button>
-                <button type="button" title="管理文档" @click.stop="openKnowledgeFiles(kb)">⇧</button>
+                <button type="button" title="管理文档" @click.stop="openKnowledgeFiles(kb)"><img class="admin-raster-icon admin-raster-icon--detail" :src="detailIcon" alt="" aria-hidden="true" /></button>
                 <button type="button" title="重建索引" @click.stop="selectedKnowledgeName = kb.name; reindexKnowledge()">↻</button>
-                <button type="button" title="删除" @click.stop="removeKnowledgeBase(kb)">⌫</button>
+                <button type="button" title="删除" @click.stop="removeKnowledgeBase(kb)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
               </div>
             </footer>
           </article>
@@ -4523,7 +4694,7 @@ function iconPath(name) {
                     <button type="button" title="编辑" @click="openUserEditor(user)">✎</button>
                     <button type="button" title="重置密码" @click="openUserPasswordReset(user)">钥</button>
                     <button type="button" :title="user.enabled === false ? '启用用户' : '停用用户'" @click="toggleWebUser(user)">⏻</button>
-                    <button type="button" title="删除" @click="removeWebUser(user)">⌫</button>
+                    <button type="button" title="删除" @click="removeWebUser(user)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                   </div>
                 </td>
               </tr>
@@ -4539,6 +4710,134 @@ function iconPath(name) {
               <button type="button" :disabled="userPage >= userPageCount || userLoading" @click="setUserPage(userPage + 1)">下一页</button>
             </div>
           </footer>
+        </section>
+      </section>
+
+      <section
+        v-else-if="activeTab === 'conversations'"
+        class="admin-page admin-user-management-page admin-conversation-management-page"
+        :class="{ 'is-viewer': conversationViewerUser }"
+      >
+        <template v-if="!conversationViewerUser">
+          <section class="admin-filter-bar admin-multi-filter-bar">
+            <div class="admin-field-filter-grid">
+              <label><span>用户名称</span><input v-model="conversationUserNameSearch" type="search" placeholder="请输入用户名称" /></label>
+              <label><span>登录工号</span><input v-model="conversationUserEmployeeSearch" type="search" placeholder="请输入登录工号" /></label>
+              <label><span>部门 / 角色</span><input v-model="conversationUserDepartmentSearch" type="search" placeholder="请输入部门或角色" /></label>
+              <label><span>用户状态</span><select v-model="conversationUserStatusFilter"><option value="all">全部状态</option><option value="active">已启用</option><option value="disabled">已停用</option></select></label>
+            </div>
+            <div class="admin-inline-filter-actions">
+              <button class="admin-secondary-button" type="button" @click="resetConversationUserFilters">↻ 重置</button>
+            </div>
+          </section>
+
+          <p v-if="conversationUserError" class="admin-catalog-error">{{ conversationUserError }}</p>
+          <section class="admin-table-card">
+            <table class="admin-data-table">
+              <thead>
+                <tr>
+                  <th>用户名</th>
+                  <th>角色</th>
+                  <th>工号</th>
+                  <th>部门</th>
+                  <th>状态</th>
+                  <th>创建时间</th>
+                  <th class="align-right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="user in conversationUsers" :key="user.employee_id">
+                  <td><strong>{{ user.name }}</strong><small>{{ user.department || "未设置部门" }}</small></td>
+                  <td>{{ user.role }}</td>
+                  <td>{{ user.employee_id }}</td>
+                  <td>{{ user.department || "—" }}</td>
+                  <td><span class="admin-status-badge" :class="user.enabled === false ? 'is-muted' : 'is-success'">{{ user.enabled === false ? "已停用" : "已启用" }}</span></td>
+                  <td>{{ user.created_at ? user.created_at.slice(0, 10) : "—" }}</td>
+                  <td>
+                    <div class="admin-action-group">
+                      <button class="admin-conversation-view-button" type="button" @click="openUserConversations(user)">查看会话</button>
+                    </div>
+                  </td>
+                </tr>
+                <tr v-if="conversationUserLoading"><td colspan="7" class="admin-empty-cell">正在加载用户…</td></tr>
+                <tr v-else-if="!conversationUsers.length"><td colspan="7" class="admin-empty-cell">还没有匹配的用户账号。</td></tr>
+              </tbody>
+            </table>
+            <footer class="admin-table-footer">
+              <span>当前显示 {{ conversationUserVisibleStart }}-{{ conversationUserVisibleEnd }} / {{ conversationUserTotal }} 条用户</span>
+              <div>
+                <button type="button" :disabled="conversationUserPage <= 1 || conversationUserLoading" @click="setConversationUserPage(conversationUserPage - 1)">上一页</button>
+                <button class="active" type="button">{{ conversationUserPage }} / {{ conversationUserPageCount }}</button>
+                <button type="button" :disabled="conversationUserPage >= conversationUserPageCount || conversationUserLoading" @click="setConversationUserPage(conversationUserPage + 1)">下一页</button>
+              </div>
+            </footer>
+          </section>
+        </template>
+
+        <section v-else class="admin-conversation-viewer">
+          <header class="admin-conversation-viewer-header">
+            <button class="admin-icon-button" type="button" aria-label="返回会话用户列表" @click="closeUserConversations">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /><path d="M9 12h12" /></svg>
+            </button>
+            <div>
+              <h2>{{ conversationViewerUser.name }}的会话</h2>
+              <p>{{ conversationViewerUser.employee_id }} · {{ conversationViewerUser.department || "未设置部门" }} · {{ conversationViewerUser.role }}</p>
+            </div>
+            <span>{{ conversationSummaries.length }} 个会话</span>
+          </header>
+
+          <div class="admin-conversation-workspace">
+            <aside class="admin-conversation-list-pane">
+              <header><strong>会话列表</strong><span>{{ conversationSummaries.length }}</span></header>
+              <div class="admin-conversation-list">
+                <p v-if="conversationListLoading" class="admin-conversation-empty">正在加载会话…</p>
+                <p v-else-if="!conversationSummaries.length" class="admin-conversation-empty">该用户还没有保存的会话。</p>
+                <button
+                  v-for="summary in conversationSummaries"
+                  :key="summary.session_id"
+                  type="button"
+                  :class="{ selected: selectedConversationId === summary.session_id }"
+                  @click="selectAdminConversation(summary)"
+                >
+                  <strong>{{ summary.title }}</strong>
+                  <span>{{ summary.summary || "暂无会话摘要" }}</span>
+                  <small>
+                    <em>{{ summary.turn_count }} 轮</em>
+                    <em>{{ summary.model || "未记录模型" }}</em>
+                    <em>{{ conversationStatusLabel(summary.status) }}</em>
+                  </small>
+                </button>
+              </div>
+            </aside>
+
+            <section class="admin-conversation-detail-pane">
+              <p v-if="conversationViewerError" class="admin-conversation-empty is-error">{{ conversationViewerError }}</p>
+              <p v-else-if="conversationDetailLoading" class="admin-conversation-empty">正在加载会话内容…</p>
+              <p v-else-if="!selectedConversationDetail" class="admin-conversation-empty">从左侧选择一个会话查看完整问答。</p>
+              <template v-else>
+                <header class="admin-conversation-detail-header">
+                  <div>
+                    <h2>{{ selectedConversationDetail.title }}</h2>
+                    <p>{{ selectedConversationDetail.model || "未记录模型" }}<template v-if="selectedConversationDetail.expert"> · {{ selectedConversationDetail.expert }}</template></p>
+                  </div>
+                  <span>{{ selectedConversationDetail.turn_count }} 轮对话</span>
+                </header>
+                <div class="admin-conversation-turns">
+                  <p v-if="!selectedConversationDetail.turns.length" class="admin-conversation-empty">该会话没有可展示的问答内容。</p>
+                  <article v-for="turn in selectedConversationDetail.turns" :key="turn.index" class="admin-conversation-turn">
+                    <section class="is-user">
+                      <header><strong>用户输入</strong><span>第 {{ turn.index }} 轮</span></header>
+                      <pre>{{ turn.user || "（空输入）" }}</pre>
+                    </section>
+                    <section class="is-assistant">
+                      <header><strong>LLM 输出</strong><span>{{ conversationStatusLabel(turn.status) }}</span></header>
+                      <pre>{{ turn.answer || "（暂无输出）" }}</pre>
+                    </section>
+                  </article>
+                </div>
+              </template>
+            </section>
+          </div>
         </section>
       </section>
 
@@ -4727,7 +5026,7 @@ function iconPath(name) {
       <Teleport to="body">
         <div v-if="userDeleteTarget" class="admin-modal-backdrop admin-confirm-backdrop" @click.self="!userDeleteBusy && (userDeleteTarget = null)">
           <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="user-delete-title">
-            <span class="admin-confirm-icon danger">删</span>
+            <span class="admin-confirm-icon danger"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
             <div>
               <h2 id="user-delete-title">删除用户账号</h2>
               <p>确定删除「{{ userDeleteTarget.name }}（{{ userDeleteTarget.employee_id }}）」吗？</p>
@@ -4749,7 +5048,7 @@ function iconPath(name) {
           @click.self="closeGenericDeleteConfirm"
         >
           <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="generic-delete-title">
-            <span class="admin-confirm-icon danger">删</span>
+            <span class="admin-confirm-icon danger"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
             <div>
               <h2 id="generic-delete-title">{{ genericDeleteTarget.title }}</h2>
               <p>{{ genericDeleteTarget.message || `确定删除「${genericDeleteTarget.name}」吗？` }}</p>
@@ -4773,7 +5072,7 @@ function iconPath(name) {
           @click.self="closeMcpDeleteConfirm"
         >
           <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="mcp-delete-title">
-            <span class="admin-confirm-icon danger">删</span>
+            <span class="admin-confirm-icon danger"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
             <div>
               <h2 id="mcp-delete-title">删除 MCP 服务</h2>
               <p>确定删除「{{ mcpDeleteTarget.name }}」吗？</p>
@@ -4820,7 +5119,7 @@ function iconPath(name) {
           @click.self="closeKnowledgeDeleteConfirm"
         >
           <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="knowledge-delete-title">
-            <span class="admin-confirm-icon danger">删</span>
+            <span class="admin-confirm-icon danger"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
             <div>
               <h2 id="knowledge-delete-title">删除知识库</h2>
               <p>确定删除「{{ knowledgeDeleteTarget.name }}」吗？</p>
@@ -4844,7 +5143,7 @@ function iconPath(name) {
           @click.self="closeDbDeleteConfirm"
         >
           <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="db-delete-title">
-            <span class="admin-confirm-icon danger">删</span>
+            <span class="admin-confirm-icon danger"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
             <div>
               <h2 id="db-delete-title">删除数据库连接</h2>
               <p>确定删除「{{ dbDeleteTarget.label || dbDeleteTarget.id }}」吗？</p>
@@ -5350,7 +5649,7 @@ function iconPath(name) {
                 <strong>🔌 {{ m.name }}</strong>
                 <em>MCP · {{ m.transport === "stdio" ? "服务器本地进程" : m.url }}</em>
               </span>
-              <button v-if="isMcpDeletable(m)" type="button" class="admin-mcp-del" title="删除该 MCP" @click.stop.prevent="openMcpDeleteConfirm(m)">✕</button>
+              <button v-if="isMcpDeletable(m)" type="button" class="admin-mcp-del" title="删除该 MCP" @click.stop.prevent="openMcpDeleteConfirm(m)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
             </label>
           </div>
 
@@ -5568,9 +5867,7 @@ function iconPath(name) {
             </div>
             <div class="admin-knowledge-header-actions">
               <label class="admin-save-button admin-knowledge-upload-button">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('upload')" :key="path" :d="path" />
-                </svg>
+                <img class="admin-raster-icon admin-raster-icon--upload" :src="uploadIcon" alt="" aria-hidden="true" />
                 {{ knowledgeDocBusy ? "处理中…" : "上传文档" }}
                 <input
                   type="file"
@@ -5634,9 +5931,7 @@ function iconPath(name) {
                     <small>{{ doc.uploaded_by || "—" }} · {{ doc.uploaded_at }}</small>
                   </div>
                   <button class="admin-icon-button danger" type="button" :aria-label="`删除 ${doc.filename}`" :disabled="knowledgeDocBusy" @click.stop="removeKnowledgeDoc(doc)">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path v-for="path in iconPath('trash')" :key="path" :d="path" />
-                    </svg>
+                    <img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" />
                   </button>
                 </article>
               </div>
@@ -5778,9 +6073,7 @@ function iconPath(name) {
               <h3>上传文本文件</h3>
               <label class="admin-upload-dropzone" @dragover.prevent @drop.prevent="onKnowledgeDrop">
                 <input type="file" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx" @change="onKnowledgeUpload" />
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('upload')" :key="path" :d="path" />
-                </svg>
+                <img class="admin-raster-icon admin-raster-icon--upload" :src="uploadIcon" alt="" aria-hidden="true" />
                 <strong>
                   拖拽文件至此，或者
                   <span>选择文件</span>

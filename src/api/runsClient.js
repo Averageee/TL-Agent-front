@@ -239,6 +239,25 @@ export async function fetchWebUsers(adminId, params = {}) {
   };
 }
 
+export async function fetchAdminUserConversations(adminId, employeeId) {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(employeeId)}/conversations`, {
+    headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载用户会话失败 ${res.status}`);
+  return Array.isArray(json.data) ? json.data : [];
+}
+
+export async function fetchAdminUserConversation(adminId, employeeId, sessionId) {
+  const res = await fetch(
+    `/api/admin/users/${encodeURIComponent(employeeId)}/conversations/${encodeURIComponent(sessionId)}`,
+    { headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId } }
+  );
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载会话详情失败 ${res.status}`);
+  return json.data && typeof json.data === "object" ? json.data : null;
+}
+
 export async function createWebUser(adminId, payload) {
   const res = await fetch("/api/users", {
     method: "POST",
