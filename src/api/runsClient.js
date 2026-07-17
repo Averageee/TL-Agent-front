@@ -7,6 +7,18 @@
 //  - SSE 用 fetch + ReadableStream 解析:原生 EventSource 不支持自定义请求头,
 //    没法带 X-Hermes-Session-Key,所以必须手动读流。
 
+function sessionIdentityHeaders(sessionKey, extra = {}) {
+  return {
+    ...extra,
+    ...(sessionKey
+      ? {
+          "X-Hermes-Session-Key": sessionKey,
+          "X-Hermes-Expected-User": sessionKey
+        }
+      : {})
+  };
+}
+
 /**
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
@@ -32,10 +44,7 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   if (Array.isArray(attachmentIds) && attachmentIds.length) body.attachment_ids = attachmentIds;
   const res = await fetch("/v1/runs", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Hermes-Session-Key": sessionKey,
-    },
+    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -49,7 +58,7 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
 /** 读取后端保存的真实 run 状态，供工作面板与 SSE 断线恢复使用。 */
 export async function fetchRunStatus(runId, sessionKey) {
   const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}`, {
-    headers: sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {},
+    headers: sessionIdentityHeaders(sessionKey),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `读取运行状态失败 ${res.status}`);
@@ -57,7 +66,7 @@ export async function fetchRunStatus(runId, sessionKey) {
 }
 
 function attachmentHeaders(sessionKey, extra = {}) {
-  return { ...extra, ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) };
+  return sessionIdentityHeaders(sessionKey, extra);
 }
 
 async function attachmentJson(res, fallback) {
@@ -219,6 +228,38 @@ export async function logoutWebUser() {
   }).catch(() => {});
 }
 
+/** 管理端登录，后端签发独立的管理员 HttpOnly session cookie。 */
+export async function loginAdminUser(employeeId, password) {
+  const res = await fetch("/api/admin/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ employee_id: employeeId, password })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `登录失败 ${res.status}`);
+  return json.data;
+}
+
+/** 读取当前管理员 session。 */
+export async function fetchCurrentAdminUser() {
+  const res = await fetch("/api/admin/auth/me", {
+    headers: { Accept: "application/json" },
+    credentials: "same-origin"
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `登录态无效 ${res.status}`);
+  return json.data;
+}
+
+/** 只退出管理员 session，不影响同一浏览器中的前台用户。 */
+export async function logoutAdminUser() {
+  await fetch("/api/admin/auth/logout", {
+    method: "POST",
+    credentials: "same-origin"
+  }).catch(() => {});
+}
+
 /** 管理员读取用户白名单。 */
 export async function fetchWebUsers(adminId, params = {}) {
   const query = new URLSearchParams();
@@ -241,6 +282,7 @@ export async function fetchWebUsers(adminId, params = {}) {
 
 export async function fetchAdminUserConversations(adminId, employeeId) {
   const res = await fetch(`/api/admin/users/${encodeURIComponent(employeeId)}/conversations`, {
+    cache: "no-store",
     headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId }
   });
   const json = await res.json().catch(() => ({}));
@@ -251,7 +293,10 @@ export async function fetchAdminUserConversations(adminId, employeeId) {
 export async function fetchAdminUserConversation(adminId, employeeId, sessionId) {
   const res = await fetch(
     `/api/admin/users/${encodeURIComponent(employeeId)}/conversations/${encodeURIComponent(sessionId)}`,
-    { headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId } }
+    {
+      cache: "no-store",
+      headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId }
+    }
   );
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((json.error && json.error.message) || `加载会话详情失败 ${res.status}`);
@@ -855,10 +900,7 @@ export function streamRunEvents(runId, { sessionKey, onEvent, onError, onDone })
   (async () => {
     try {
       const res = await fetch(`/v1/runs/${runId}/events`, {
-        headers: {
-          "X-Hermes-Session-Key": sessionKey,
-          Accept: "text/event-stream",
-        },
+        headers: sessionIdentityHeaders(sessionKey, { Accept: "text/event-stream" }),
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {
@@ -925,7 +967,7 @@ export async function stopRun(runId, sessionKey) {
   try {
     await fetch(`/v1/runs/${runId}/stop`, {
       method: "POST",
-      headers: { "X-Hermes-Session-Key": sessionKey },
+      headers: sessionIdentityHeaders(sessionKey),
     });
   } catch {
     // 中断失败不阻塞 UI
@@ -936,10 +978,7 @@ export async function stopRun(runId, sessionKey) {
 export async function resolveApproval(runId, choice, sessionKey) {
   const res = await fetch(`/v1/runs/${runId}/approval`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Hermes-Session-Key": sessionKey,
-    },
+    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
     body: JSON.stringify({ choice }),
   });
   if (!res.ok) {
@@ -960,7 +999,7 @@ export async function resolveApproval(runId, choice, sessionKey) {
 /** 拉取当前工号(sessionKey)在服务端保存的对话列表。 */
 export async function fetchWebConversations(sessionKey) {
   const res = await fetch("/api/web-conversations", {
-    headers: { "X-Hermes-Session-Key": sessionKey },
+    headers: sessionIdentityHeaders(sessionKey),
   });
   if (!res.ok) throw new Error(`加载对话失败 ${res.status}`);
   const json = await res.json();
@@ -969,20 +1008,22 @@ export async function fetchWebConversations(sessionKey) {
 
 /** 把当前工号的对话列表保存到服务端。 */
 export async function saveWebConversations(sessionKey, data) {
-  await fetch("/api/web-conversations", {
+  const res = await fetch("/api/web-conversations", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Hermes-Session-Key": sessionKey,
-    },
+    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
     body: JSON.stringify({ data }),
   });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error((json.error && json.error.message) || `保存对话失败 ${res.status}`);
+  }
+  return res.json().catch(() => ({}));
 }
 
 /** 导出当前工号拥有的一条任务对话，返回 Markdown Blob 与服务端文件名。 */
 export async function exportWebConversation(sessionKey, sessionId) {
   const res = await fetch(`/api/web-conversations/${encodeURIComponent(sessionId)}/export`, {
-    headers: { "X-Hermes-Session-Key": sessionKey },
+    headers: sessionIdentityHeaders(sessionKey),
   });
   if (!res.ok) throw new Error(`导出对话失败 ${res.status}`);
   const disposition = res.headers.get("Content-Disposition") || "";

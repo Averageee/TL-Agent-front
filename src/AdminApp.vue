@@ -51,9 +51,9 @@ import {
   fetchToolsets,
   fetchUserFeedback,
   fetchWebUsers,
-  fetchCurrentWebUser,
-  loginWebUser,
-  logoutWebUser,
+  fetchCurrentAdminUser,
+  loginAdminUser,
+  logoutAdminUser,
   purgeKb,
   reindexKb,
   resetWebUserPassword,
@@ -660,8 +660,11 @@ const selectedConversationId = ref("");
 const selectedConversationDetail = ref(null);
 const conversationDetailLoading = ref(false);
 const conversationViewerError = ref("");
+const conversationSyncing = ref(false);
 let conversationListRequestId = 0;
 let conversationDetailRequestId = 0;
+let conversationSyncTimer = null;
+const CONVERSATION_SYNC_INTERVAL_MS = 5000;
 
 // 数据库管理:中心注册表(技能按 ID 引用)。密码只随请求进后端凭据池,响应恒脱敏。
 const availableDbProfiles = ref([]); // 后台配置的数据库连接(给技能选择器 + 数据库管理列表)
@@ -754,6 +757,8 @@ onMounted(async () => {
   }
   rememberAdminPage(initialTab);
   window.addEventListener("popstate", syncAdminTabFromHistory);
+  window.addEventListener("focus", refreshVisibleAdminConversation);
+  document.addEventListener("visibilitychange", refreshVisibleAdminConversation);
   adminCatalog.value = await fetchAdminCatalog();
   await refreshAdminSession();
   brandForm.value = { ...adminCatalog.value.brand };
@@ -774,6 +779,9 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("popstate", syncAdminTabFromHistory);
+  window.removeEventListener("focus", refreshVisibleAdminConversation);
+  document.removeEventListener("visibilitychange", refreshVisibleAdminConversation);
+  stopConversationAutoSync();
   releaseKnowledgePreview();
 });
 
@@ -955,10 +963,79 @@ async function openUserConversations(user) {
     conversationViewerError.value = String(error?.message || error);
   } finally {
     if (requestId === conversationListRequestId) conversationListLoading.value = false;
+    if (requestId === conversationListRequestId) startConversationAutoSync();
   }
 }
 
+function conversationSummaryChanged(previous, next) {
+  if (!previous || !next) return true;
+  return previous.status !== next.status
+    || previous.turn_count !== next.turn_count
+    || previous.time !== next.time;
+}
+
+async function refreshOpenUserConversations(showError = false) {
+  const user = conversationViewerUser.value;
+  if (
+    !user
+    || !adminId.value
+    || activeTab.value !== "conversations"
+    || document.hidden
+    || conversationListLoading.value
+    || conversationSyncing.value
+  ) return;
+
+  const employeeId = user.employee_id;
+  conversationSyncing.value = true;
+  try {
+    const summaries = await fetchAdminUserConversations(adminId.value, employeeId);
+    if (conversationViewerUser.value?.employee_id !== employeeId) return;
+
+    const selectedId = selectedConversationId.value;
+    const previousSelected = conversationSummaries.value.find((item) => item.session_id === selectedId);
+    const nextSelected = summaries.find((item) => item.session_id === selectedId);
+    conversationSummaries.value = summaries;
+
+    if (!summaries.length) {
+      conversationDetailRequestId += 1;
+      selectedConversationId.value = "";
+      selectedConversationDetail.value = null;
+    } else if (!nextSelected) {
+      await selectAdminConversation(summaries[0]);
+    } else if (conversationSummaryChanged(previousSelected, nextSelected)) {
+      await selectAdminConversation(nextSelected);
+    }
+    if (showError) conversationViewerError.value = "";
+  } catch (error) {
+    if (showError && conversationViewerUser.value?.employee_id === employeeId) {
+      conversationViewerError.value = String(error?.message || error);
+    }
+  } finally {
+    conversationSyncing.value = false;
+  }
+}
+
+function startConversationAutoSync() {
+  stopConversationAutoSync();
+  conversationSyncTimer = window.setInterval(() => {
+    refreshOpenUserConversations(false);
+  }, CONVERSATION_SYNC_INTERVAL_MS);
+}
+
+function stopConversationAutoSync() {
+  if (conversationSyncTimer !== null) {
+    window.clearInterval(conversationSyncTimer);
+    conversationSyncTimer = null;
+  }
+}
+
+function refreshVisibleAdminConversation() {
+  if (document.hidden) return;
+  refreshOpenUserConversations(false);
+}
+
 function closeUserConversations() {
+  stopConversationAutoSync();
   conversationListRequestId += 1;
   conversationDetailRequestId += 1;
   conversationViewerUser.value = null;
@@ -968,6 +1045,7 @@ function closeUserConversations() {
   conversationViewerError.value = "";
   conversationListLoading.value = false;
   conversationDetailLoading.value = false;
+  conversationSyncing.value = false;
 }
 
 function openUserCreator() {
@@ -1849,7 +1927,7 @@ const adminLoginError = ref("");
 
 async function refreshAdminSession() {
   try {
-    const user = await fetchCurrentWebUser();
+    const user = await fetchCurrentAdminUser();
     adminId.value = user?.is_admin ? user.employee_id : "";
   } catch {
     adminId.value = "";
@@ -1869,12 +1947,7 @@ async function doAdminLogin() {
   }
   adminLoginError.value = "";
   try {
-    const user = await loginWebUser(uid, adminPasswordInput.value);
-    if (!user?.is_admin) {
-      await logoutWebUser();
-      adminLoginError.value = "该账号不是管理员";
-      return;
-    }
+    const user = await loginAdminUser(uid, adminPasswordInput.value);
     adminLoginInput.value = "";
     adminPasswordInput.value = "";
     setAdminId(user.employee_id);
@@ -1884,7 +1957,7 @@ async function doAdminLogin() {
 }
 
 async function adminLogout() {
-  await logoutWebUser();
+  await logoutAdminUser();
   setAdminId("");
   catalogError.value = "";
 }
@@ -3026,7 +3099,10 @@ function activateAdminTab(tab) {
   if (tab === "databases") refreshDbProfiles();
   if (tab === "feedback") refreshFeedbackList();
   if (tab === "users") refreshWebUsers();
-  if (tab === "conversations" && !conversationViewerUser.value) refreshConversationUsers();
+  if (tab === "conversations") {
+    if (conversationViewerUser.value) refreshOpenUserConversations(false);
+    else refreshConversationUsers();
+  }
   rememberAdminPage(tab);
 }
 
@@ -4783,7 +4859,19 @@ function iconPath(name) {
               <h2>{{ conversationViewerUser.name }}的会话</h2>
               <p>{{ conversationViewerUser.employee_id }} · {{ conversationViewerUser.department || "未设置部门" }} · {{ conversationViewerUser.role }}</p>
             </div>
-            <span>{{ conversationSummaries.length }} 个会话</span>
+            <div class="admin-conversation-viewer-actions">
+              <span>{{ conversationSummaries.length }} 个会话</span>
+              <button
+                class="admin-icon-button admin-conversation-refresh-button"
+                type="button"
+                aria-label="刷新会话"
+                title="刷新会话"
+                :disabled="conversationSyncing || conversationListLoading"
+                @click="refreshOpenUserConversations(true)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3" /><path d="M20 4v7h-7" /></svg>
+              </button>
+            </div>
           </header>
 
           <div class="admin-conversation-workspace">
@@ -4831,7 +4919,7 @@ function iconPath(name) {
                     </section>
                     <section class="is-assistant">
                       <header><strong>LLM 输出</strong><span>{{ conversationStatusLabel(turn.status) }}</span></header>
-                      <pre>{{ turn.answer || "（暂无输出）" }}</pre>
+                      <pre :class="{ 'is-unavailable': !turn.llm_output_recorded }">{{ turn.llm_output_recorded ? (turn.llm_output || "（模型返回空内容）") : "历史会话未记录 LLM 输出" }}</pre>
                     </section>
                   </article>
                 </div>

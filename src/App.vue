@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   startRun,
   stopRun,
@@ -72,38 +72,18 @@ function localizedCategory(category) {
   return categoryTranslationKeys[category] ? t(categoryTranslationKeys[category]) : category;
 }
 
-const initialTasks = [
-  {
-    title: "污水厂运行日报",
-    summary: "汇总进出水指标、设备状态和异常事项",
-    time: "10:24",
-    status: "processing"
-  },
-  {
-    title: "出水总磷异常分析",
-    summary: "定位总磷波动原因并给出药剂建议",
-    time: "昨天",
-    status: "done"
-  },
-  {
-    title: "提标改造汇报 PPT",
-    summary: "整理调试记录和验收资料",
-    time: "周五",
-    status: "paused"
-  },
-  {
-    title: "污泥处置台账核对",
-    summary: "核对含水率、联单和处置去向",
-    time: "周四",
-    status: "done"
-  },
-  {
-    title: "泵站液位报警复盘",
-    summary: "分析启停频次和格栅堵塞记录",
-    time: "周三",
-    status: "done"
-  }
-];
+const legacyDemoTaskTitles = new Set([
+  "污水厂运行日报",
+  "出水总磷异常分析",
+  "提标改造汇报 PPT",
+  "污泥处置台账核对",
+  "泵站液位报警复盘"
+]);
+
+function isLegacyDemoTask(task) {
+  return legacyDemoTaskTitles.has(String(task?.title || ""))
+    && !String(task?.conversation?.sessionId || "").trim();
+}
 
 const taskFilterOptions = computed(() => [
   { key: "all", label: t("allTasks") },
@@ -446,7 +426,7 @@ async function doLogin() {
     currentUserId.value = user.employee_id;
     currentUserName.value = user.name;
     loginInput.value.password = "";
-    loadUserTasks();
+    await loadUserTasks();
     loadJobs();
     refreshMySkills();
     refreshUserPreferences();
@@ -462,7 +442,7 @@ async function validateStoredLogin() {
     const user = await fetchCurrentWebUser();
     currentUserId.value = user.employee_id;
     currentUserName.value = user.name;
-    loadUserTasks();
+    await loadUserTasks();
     refreshMySkills();
     refreshUserPreferences();
   } catch {
@@ -475,13 +455,18 @@ async function validateStoredLogin() {
 
 async function doLogout() {
   // 退出前确保当前工号的任务已存到服务端
-  if (currentUserId.value) {
+  clearPendingTaskSave();
+  const userId = currentUserId.value;
+  if (userId && tasksOwnerId === userId && tasksReadyToSave) {
     try {
-      await saveWebConversations(currentUserId.value, tasks.value);
+      await saveUserTasks();
     } catch {
       /* 存储失败不阻塞退出 */
     }
   }
+  tasksLoadRequestId += 1;
+  tasksOwnerId = "";
+  tasksReadyToSave = false;
   await logoutWebUser();
   currentUserId.value = "";
   currentUserName.value = "";
@@ -552,8 +537,8 @@ function resizeSidebarByKeyboard(event) {
 }
 
 onMounted(() => {
-  window.addEventListener("focus", refreshManagedCatalogOnFocus);
-  document.addEventListener("visibilitychange", refreshManagedCatalogOnFocus);
+  window.addEventListener("focus", refreshVisibleUserContext);
+  document.addEventListener("visibilitychange", refreshVisibleUserContext);
   document.addEventListener("click", onGlobalClick);
   window.addEventListener("pointermove", resizeSidebar);
   window.addEventListener("pointerup", stopSidebarResize);
@@ -562,8 +547,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("focus", refreshManagedCatalogOnFocus);
-  document.removeEventListener("visibilitychange", refreshManagedCatalogOnFocus);
+  window.removeEventListener("focus", refreshVisibleUserContext);
+  document.removeEventListener("visibilitychange", refreshVisibleUserContext);
   document.removeEventListener("click", onGlobalClick);
   window.removeEventListener("pointermove", resizeSidebar);
   window.removeEventListener("pointerup", stopSidebarResize);
@@ -967,36 +952,111 @@ function _normalizeLoadedTasks(parsed) {
   return parsed;
 }
 async function loadUserTasks() {
-  if (!currentUserId.value) {
-    tasks.value = [];
-    return;
-  }
+  const userId = currentUserId.value;
+  const requestId = ++tasksLoadRequestId;
+  clearPendingTaskSave();
+  tasksOwnerId = "";
+  tasksReadyToSave = false;
+  tasks.value = [];
+  activeTask.value = "";
+  if (!userId) return;
   let data = [];
   try {
-    data = await fetchWebConversations(currentUserId.value);
+    data = await fetchWebConversations(userId);
   } catch {
     data = [];
   }
-  if (Array.isArray(data) && data.length) {
-    tasks.value = _normalizeLoadedTasks(data);
-  } else {
-    // 新工号(服务端无记录):给一份示例任务副本便于上手
-    tasks.value = initialTasks.map((t) => ({ ...t }));
-  }
+  if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
+  const userTasks = Array.isArray(data) ? data.filter((task) => !isLegacyDemoTask(task)) : [];
+  tasks.value = _normalizeLoadedTasks(userTasks);
   activeTask.value = tasks.value[0] ? tasks.value[0].title : "";
+  await nextTick();
+  if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
+  tasksOwnerId = userId;
+  tasksReadyToSave = true;
 }
+let tasksLoadRequestId = 0;
+let tasksOwnerId = "";
+let tasksReadyToSave = false;
 let _tasksSaveTimer = null;
+let tasksSaveChain = Promise.resolve();
+
+function clearPendingTaskSave() {
+  if (_tasksSaveTimer !== null) {
+    clearTimeout(_tasksSaveTimer);
+    _tasksSaveTimer = null;
+  }
+}
+
+let userIdentityRefreshInFlight = false;
+
+function clearLocalUserSessionAfterIdentityChange() {
+  clearPendingTaskSave();
+  tasksLoadRequestId += 1;
+  tasksOwnerId = "";
+  tasksReadyToSave = false;
+  runStatusPollers.forEach((timer) => clearTimeout(timer));
+  runStatusPollers.clear();
+  runEventStreamAborts.forEach((abort) => abort());
+  runEventStreamAborts.clear();
+  currentUserId.value = "";
+  currentUserName.value = "";
+  tasks.value = [];
+  activeTask.value = "";
+  jobs.value = [];
+  mySkillNames.value = [];
+  selectedSkillNames.value = [];
+  loginError.value = "登录账号已在其他标签页切换，请重新登录。";
+}
+
+async function revalidateVisibleUserSession() {
+  if (document.hidden || !currentUserId.value || userIdentityRefreshInFlight) return;
+  const expectedUserId = currentUserId.value;
+  userIdentityRefreshInFlight = true;
+  try {
+    const user = await fetchCurrentWebUser();
+    if (currentUserId.value === expectedUserId && user?.employee_id !== expectedUserId) {
+      clearLocalUserSessionAfterIdentityChange();
+    }
+  } catch {
+    // 短暂网络错误不清空本地状态；后端仍会拒绝身份不一致的关键请求。
+  } finally {
+    userIdentityRefreshInFlight = false;
+  }
+}
+
+function refreshVisibleUserContext() {
+  refreshManagedCatalogOnFocus();
+  revalidateVisibleUserSession();
+}
+
+function queueUserTasksSave(userId, data) {
+  const snapshot = JSON.parse(JSON.stringify(data));
+  const operation = tasksSaveChain.catch(() => {}).then(() => {
+    if (currentUserId.value !== userId || tasksOwnerId !== userId || !tasksReadyToSave) return {};
+    return saveWebConversations(userId, snapshot);
+  });
+  tasksSaveChain = operation;
+  return operation;
+}
+
 function saveUserTasks() {
-  if (!currentUserId.value) return;
-  saveWebConversations(currentUserId.value, tasks.value).catch(() => {});
+  const userId = currentUserId.value;
+  if (!userId || tasksOwnerId !== userId || !tasksReadyToSave) return Promise.resolve();
+  return queueUserTasksSave(userId, tasks.value);
 }
 // 任务任何变化(新建/流式回复/删除/重命名/置顶)→ 防抖保存到服务端(按工号)
 watch(
   tasks,
   () => {
-    if (!currentUserId.value) return;
-    clearTimeout(_tasksSaveTimer);
-    _tasksSaveTimer = setTimeout(saveUserTasks, 600);
+    const userId = currentUserId.value;
+    if (!userId || tasksOwnerId !== userId || !tasksReadyToSave) return;
+    clearPendingTaskSave();
+    _tasksSaveTimer = setTimeout(() => {
+      _tasksSaveTimer = null;
+      if (currentUserId.value !== userId || tasksOwnerId !== userId || !tasksReadyToSave) return;
+      queueUserTasksSave(userId, tasks.value).catch(() => {});
+    }, 600);
   },
   { deep: true }
 );
@@ -1184,11 +1244,21 @@ const filteredExpertTeams = computed(() => {
 
 const installedCount = computed(() => installedSkills.value.length);
 const conversationExporting = ref(false);
+const conversationWorkbench = ref(null);
+const visibleTurnStart = ref(0);
+const CONVERSATION_TURN_BATCH_SIZE = 10;
+let conversationScrollRequestId = 0;
+let loadingEarlierTurns = false;
 // 当前任务对应的真实多轮对话(通过网页发起的);历史 mock 任务返回 null
 const liveConversation = computed(() => {
   const currentTask = tasks.value.find((task) => task.title === activeTask.value);
   const conv = currentTask?.conversation;
   return conv && conv.live ? conv : null;
+});
+const visibleConversationTurns = computed(() => {
+  const turns = liveConversation.value?.turns || [];
+  const start = Math.min(visibleTurnStart.value, Math.max(0, turns.length - 1));
+  return turns.slice(start).map((turn, offset) => ({ turn, index: start + offset }));
 });
 const activeRunningTurn = computed(() => {
   const turns = liveConversation.value?.turns || [];
@@ -1320,8 +1390,8 @@ async function exportActiveConversation() {
   conversationExporting.value = true;
   try {
     // 先把最后一轮防抖写入提前落盘，保证服务端导出内容是最新的。
-    clearTimeout(_tasksSaveTimer);
-    await saveWebConversations(currentUserId.value, tasks.value);
+    clearPendingTaskSave();
+    await saveUserTasks();
     const { blob, filename } = await exportWebConversation(currentUserId.value, conversation.sessionId);
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -1510,11 +1580,40 @@ function selectSection(section) {
   if (section === "automation") loadJobs();
 }
 
-function selectTask(task) {
+async function selectTask(task) {
+  const requestId = ++conversationScrollRequestId;
+  loadingEarlierTurns = false;
   taskFilterOpen.value = false;
+  const turns = task.conversation?.turns || [];
+  visibleTurnStart.value = Math.max(0, turns.length - CONVERSATION_TURN_BATCH_SIZE);
   activeTask.value = task.title;
   processExpanded.value = false;
   selectSection("task");
+  await nextTick();
+  if (requestId !== conversationScrollRequestId || activeTask.value !== task.title) return;
+  const workbench = conversationWorkbench.value;
+  if (!workbench) return;
+  workbench.scrollTop = workbench.scrollHeight;
+  requestAnimationFrame(() => {
+    if (requestId === conversationScrollRequestId && conversationWorkbench.value === workbench) {
+      workbench.scrollTop = workbench.scrollHeight;
+    }
+  });
+}
+
+async function onConversationScroll(event) {
+  const workbench = event.currentTarget;
+  if (workbench.scrollTop > 80 || visibleTurnStart.value <= 0 || loadingEarlierTurns) return;
+  const requestId = conversationScrollRequestId;
+  loadingEarlierTurns = true;
+  const previousHeight = workbench.scrollHeight;
+  const previousTop = workbench.scrollTop;
+  visibleTurnStart.value = Math.max(0, visibleTurnStart.value - CONVERSATION_TURN_BATCH_SIZE);
+  await nextTick();
+  if (requestId === conversationScrollRequestId && conversationWorkbench.value === workbench) {
+    workbench.scrollTop = previousTop + workbench.scrollHeight - previousHeight;
+  }
+  loadingEarlierTurns = false;
 }
 
 function startNewTask() {
@@ -1674,6 +1773,7 @@ async function submitPrompt() {
   });
 
   tasks.value = [task, ...tasks.value];
+  visibleTurnStart.value = 0;
   activeTask.value = displayTitle;
   prompt.value = "";
   selectedFiles.value = [];
@@ -1684,6 +1784,7 @@ async function submitPrompt() {
   selectSection("task");
 
   runTurn(conversation, task, title);
+  saveUserTasks().catch(() => {});
 }
 
 // 在当前任务里继续追问(多轮)
@@ -1701,6 +1802,7 @@ function sendFollowup() {
   if (last && last.status === "running") return;
   followupPrompt.value = "";
   runTurn(conv, currentTask, text);
+  saveUserTasks().catch(() => {});
 }
 
 function onFollowupKeydown(event) {
@@ -1736,6 +1838,8 @@ function pollRunStatus(turn, runId) {
       };
       if (turn.backendStatus.status === "completed") {
         if (status.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, status.output);
+        turn.llmOutput = String(status.llm_output || "");
+        turn.llmOutputRecorded = status.llm_output_recorded === true;
         stopReasoningTypewriter(turn);
         turn.status = "done";
         if (task.status === "processing") task.status = "done";
@@ -1770,6 +1874,8 @@ function runTurn(conversation, task, userMessage) {
     reasoningQueue: "",
     answer: "",
     answerQueue: "",
+    llmOutput: "",
+    llmOutputRecorded: false,
     status: "running", // running | done | failed
     error: "",
     expanded: false,
@@ -1955,6 +2061,8 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
     case "run.completed":
       stopReasoningTypewriter(turn);
       if (evt.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, evt.output);
+      turn.llmOutput = String(evt.llm_output || "");
+      turn.llmOutputRecorded = evt.llm_output_recorded === true;
       turn.status = "done";
       task.status = "done";
       conversation.history.push({ role: "user", content: userMessage });
@@ -3136,11 +3244,11 @@ function iconPath(name) {
           </div>
         </header>
 
-        <div class="workbench">
+        <div ref="conversationWorkbench" class="workbench" @scroll.passive="onConversationScroll">
           <section class="conversation">
             <!-- 真实多轮对话 -->
             <template v-if="liveConversation">
-              <template v-for="(turn, ti) in liveConversation.turns" :key="ti">
+              <template v-for="{ turn, index: ti } in visibleConversationTurns" :key="`${liveConversation.sessionId}:${ti}`">
                 <article class="message user">
                   <div v-if="liveConversation.skillObjects && liveConversation.skillObjects.length" class="message-skill-strip">
                     <span v-for="skill in liveConversation.skillObjects" :key="skill.name">
