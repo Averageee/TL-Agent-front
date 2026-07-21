@@ -1055,6 +1055,67 @@ export async function recordExpertUse(sessionKey, name) {
 // ── 定时任务(cron jobs,按工号隔离) ──────────────────────────────────
 
 /** 列出当前工号的定时任务。 */
+function businessSystemHeaders(sessionKey, json = false) {
+  return {
+    ...(json ? { "Content-Type": "application/json" } : {}),
+    ...(sessionKey ? {
+      "X-Hermes-Session-Key": sessionKey,
+      "X-Hermes-Expected-User": sessionKey,
+    } : {}),
+  };
+}
+
+async function businessSystemResponse(response, fallback) {
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.success === false) {
+    throw new Error(body.error || `${fallback} (${response.status})`);
+  }
+  return body;
+}
+
+export async function fetchBusinessSystems(sessionKey) {
+  const response = await fetch("/api/business-systems", {
+    cache: "no-store",
+    headers: businessSystemHeaders(sessionKey),
+  });
+  const body = await businessSystemResponse(response, "加载业务系统失败");
+  return Array.isArray(body.systems) ? body.systems : [];
+}
+
+export async function saveBusinessSystem(sessionKey, payload) {
+  const response = await fetch("/api/business-systems", {
+    method: "POST",
+    headers: businessSystemHeaders(sessionKey, true),
+    body: JSON.stringify(payload),
+  });
+  return businessSystemResponse(response, "保存业务系统失败");
+}
+
+export async function discoverBusinessSystem(sessionKey, systemId, openapiPath = "") {
+  const response = await fetch(`/api/business-systems/${encodeURIComponent(systemId)}/discover`, {
+    method: "POST",
+    headers: businessSystemHeaders(sessionKey, true),
+    body: JSON.stringify({ openapi_path: openapiPath }),
+  });
+  return businessSystemResponse(response, "发现业务系统接口失败");
+}
+
+export async function testBusinessSystem(sessionKey, systemId) {
+  const response = await fetch(`/api/business-systems/${encodeURIComponent(systemId)}/test`, {
+    method: "POST",
+    headers: businessSystemHeaders(sessionKey),
+  });
+  return businessSystemResponse(response, "测试业务系统连接失败");
+}
+
+export async function deleteBusinessSystem(sessionKey, systemId) {
+  const response = await fetch(`/api/business-systems/${encodeURIComponent(systemId)}`, {
+    method: "DELETE",
+    headers: businessSystemHeaders(sessionKey),
+  });
+  return businessSystemResponse(response, "删除业务系统失败");
+}
+
 export async function listJobs(sessionKey) {
   const res = await fetch("/api/jobs", {
     headers: { "X-Hermes-Session-Key": sessionKey },

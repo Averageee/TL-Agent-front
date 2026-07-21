@@ -5,7 +5,8 @@ const routes = [
   { key: "control", label: "实验场控制台", path: "/lab/control", mark: "LAB" },
   { key: "crm", label: "CRM 客户系统", path: "/lab/crm", mark: "CRM" },
   { key: "inventory", label: "仓储库存系统", path: "/lab/inventory", mark: "INV" },
-  { key: "assets", label: "资产设备系统", path: "/lab/assets", mark: "AST" }
+  { key: "assets", label: "资产设备系统", path: "/lab/assets", mark: "AST" },
+  { key: "water", label: "A 水厂液位系统", path: "/lab/water", mark: "WTR" }
 ];
 
 const currentKey = computed(() => {
@@ -35,6 +36,15 @@ const inventoryRows = ref([]);
 const assetsApiKey = ref("");
 const assetsStatus = ref("");
 const assetRows = ref([]);
+
+const waterCredentials = ref({ username: "water_reader", password: "" });
+const waterToken = ref("");
+const waterEndDate = new Date().toISOString().slice(0, 10);
+const waterStart = new Date();
+waterStart.setDate(waterStart.getDate() - 6);
+const waterStartDate = ref(waterStart.toISOString().slice(0, 10));
+const waterEndDateValue = ref(waterEndDate);
+const waterRows = ref([]);
 
 function navigate(path) {
   window.location.assign(path);
@@ -181,6 +191,44 @@ async function queryAssets() {
   }
 }
 
+async function loginWater() {
+  beginAction();
+  try {
+    const result = await requestJson("/lab-api/water/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(waterCredentials.value)
+    });
+    waterToken.value = result.access_token || "";
+    successMessage.value = "登录成功";
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
+async function queryWaterLevels() {
+  beginAction();
+  try {
+    const params = new URLSearchParams({
+      startTime: waterStartDate.value,
+      endTime: waterEndDateValue.value,
+      page: "1",
+      pageSize: "50"
+    });
+    const result = await requestJson(`/lab-api/water/levels?${params}`, {
+      headers: { Authorization: `Bearer ${waterToken.value}` }
+    });
+    waterRows.value = result.data?.series || [];
+    successMessage.value = `已读取 ${waterRows.value.length} 条水位数据`;
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
 onMounted(() => {
   if (currentKey.value === "control") loadControl();
 });
@@ -270,11 +318,18 @@ onMounted(() => {
         <section class="lab-data-section"><div class="lab-section-title"><h2>库存列表</h2><span>{{ inventoryRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>SKU</th><th>物料</th><th>仓库</th><th>库存状态</th><th>可用数量</th></tr></thead><tbody><tr v-for="item in inventoryRows" :key="item.sku"><td>{{ item.sku }}</td><td>{{ item.displayName }}</td><td>{{ item.warehouse }}</td><td>{{ item.stockState }}</td><td>{{ item.availableQty }}</td></tr><tr v-if="!inventoryRows.length"><td colspan="5">登录并查询后显示数据</td></tr></tbody></table></div></section>
       </template>
 
-      <template v-else>
+      <template v-else-if="currentKey === 'assets'">
         <section class="lab-login-band"><div><h2>Header API Key</h2><p>该系统使用自定义 Header、状态筛选和不同分页字段。</p></div>
           <div class="lab-form-grid"><label>API Key<input v-model="assetsApiKey" type="password" autocomplete="off" /></label><label>设备状态<select v-model="assetsStatus"><option value="">全部状态</option><option value="running">运行</option><option value="maintenance">维护</option><option value="alarm">告警</option><option value="idle">闲置</option></select></label><button type="button" :disabled="busy" @click="queryAssets">查询资产</button></div>
         </section>
         <section class="lab-data-section"><div class="lab-section-title"><h2>资产列表</h2><span>{{ assetRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>资产编码</th><th>资产名称</th><th>站点</th><th>生命周期状态</th><th>利用率</th></tr></thead><tbody><tr v-for="item in assetRows" :key="item.assetCode"><td>{{ item.assetCode }}</td><td>{{ item.assetName }}</td><td>{{ item.siteName }}</td><td>{{ item.lifecycleState }}</td><td>{{ item.utilizationRate }}%</td></tr><tr v-if="!assetRows.length"><td colspan="5">输入测试 Key 后查询</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else>
+        <section class="lab-login-band"><div><h2>网页表单登录</h2><p>该系统没有 OpenAPI，登录后由页面调用水位数据接口。</p></div>
+          <div class="lab-form-grid"><label>用户名<input v-model="waterCredentials.username" autocomplete="username" /></label><label>密码<input v-model="waterCredentials.password" type="password" autocomplete="current-password" /></label><button type="button" :disabled="busy" @click="loginWater">登录</button><label>开始日期<input v-model="waterStartDate" type="date" /></label><label>结束日期<input v-model="waterEndDateValue" type="date" /></label><button type="button" :disabled="busy || !waterToken" @click="queryWaterLevels">查询水位</button></div>
+        </section>
+        <section class="lab-data-section"><div class="lab-section-title"><h2>水位历史</h2><span>{{ waterRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>测点</th><th>采集时间</th><th>水位</th><th>单位</th></tr></thead><tbody><tr v-for="item in waterRows" :key="item.collectTime"><td>{{ item.stationName }}</td><td>{{ item.collectTime }}</td><td>{{ item.waterLevel }}</td><td>{{ item.unit }}</td></tr><tr v-if="!waterRows.length"><td colspan="4">登录并查询后显示数据</td></tr></tbody></table></div></section>
       </template>
     </main>
   </div>
