@@ -2578,21 +2578,26 @@ pre {
 }
 
 .experts-screen {
-  min-height: 100vh;
+  height: 100vh;
+  min-height: 0;
   padding: 0;
-  overflow: visible;
+  overflow: hidden;
   background: #f6f6f6;
 }
 
 .experts-layout {
-  min-height: 100vh;
+  height: 100%;
+  min-height: 0;
 }
 
 .experts-main {
+  display: flex;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  flex-direction: column;
   padding: 10px 12px 32px;
-  overflow: visible;
+  overflow: hidden;
   border-right: 0;
 }
 
@@ -2764,7 +2769,13 @@ pre {
 .expert-card-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(280px, 1fr));
+  min-height: 0;
+  flex: 1 1 0;
+  align-content: start;
   gap: 14px;
+  padding-right: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .expert-card {
@@ -3923,8 +3934,10 @@ pre {
 
 .expert-empty {
   display: grid;
-  min-height: 220px;
+  min-height: 0;
+  flex: 1 1 0;
   padding: 24px;
+  overflow-y: auto;
   color: #8a92a0;
   text-align: center;
   border: 1px dashed #dcdfe6;
@@ -4085,6 +4098,11 @@ pre {
 }
 
 .skill-screen {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
   color: #151a24;
   background: #ffffff;
 }
@@ -4185,7 +4203,7 @@ pre {
 }
 
 .skill-installed-block {
-  margin-top: 48px;
+  margin-top: 8px;
   padding-bottom: 28px;
   border-bottom: 1px solid #e7e9ee;
 }
@@ -4461,7 +4479,11 @@ pre {
 }
 
 .skill-market-block {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
   padding-top: 12px;
+  overflow: hidden;
 }
 
 .skill-market-bar {
@@ -4527,7 +4549,12 @@ pre {
 }
 
 .skill-directory-grid {
+  min-height: 0;
+  align-content: start;
   row-gap: 24px;
+  padding-right: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .skill-directory-item {
@@ -4580,6 +4607,12 @@ pre {
 }
 
 .business-screen {
+  display: flex;
+  height: 100vh;
+  min-height: 0;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: hidden;
   color: #151a24;
   background: #ffffff;
 }
@@ -4735,7 +4768,11 @@ pre {
 }
 
 .business-system-table {
+  min-height: 0;
+  flex: 1 1 0;
   margin-top: 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-top: 1px solid #d9dee4;
 }
 
@@ -4748,6 +4785,9 @@ pre {
 }
 
 .business-system-table-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   min-height: 38px;
   padding: 0 14px;
   color: #697482;
@@ -5448,25 +5488,6 @@ pre {
   .market-grid,
   .integration-grid {
     grid-template-columns: 1fr;
-  }
-
-  .experts-screen {
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
-  }
-
-  .experts-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto;
-    height: auto;
-    min-height: 100vh;
-  }
-
-  .experts-main {
-    overflow-y: visible;
-    border-right: 0;
-    border-bottom: 1px solid #eef0f4;
   }
 
   .ranking-panel {

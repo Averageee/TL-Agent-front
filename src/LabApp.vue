@@ -6,7 +6,10 @@ const routes = [
   { key: "crm", label: "CRM 客户系统", path: "/lab/crm", mark: "CRM" },
   { key: "inventory", label: "仓储库存系统", path: "/lab/inventory", mark: "INV" },
   { key: "assets", label: "资产设备系统", path: "/lab/assets", mark: "AST" },
-  { key: "water", label: "A 水厂液位系统", path: "/lab/water", mark: "WTR" }
+  { key: "water", label: "A 水厂监测系统", path: "/lab/water", mark: "W-A" },
+  { key: "water-b", label: "B 水厂监测系统", path: "/lab/water-b", mark: "W-B" },
+  { key: "water-c", label: "C 水厂监测系统", path: "/lab/water-c", mark: "W-C" },
+  { key: "water-d", label: "D 水厂监测系统", path: "/lab/water-d", mark: "W-D" }
 ];
 
 const currentKey = computed(() => {
@@ -37,7 +40,46 @@ const assetsApiKey = ref("");
 const assetsStatus = ref("");
 const assetRows = ref([]);
 
-const waterCredentials = ref({ username: "water_reader", password: "" });
+const waterPlantConfigs = {
+  water: {
+    apiSystem: "water",
+    username: "water_reader",
+    operations: [
+      { key: "levels", label: "查询水位", rowsPath: "data.series" },
+      { key: "pump-stations", label: "查询泵站", rowsPath: "data.pumpStations" },
+      { key: "flows", label: "查询流量", rowsPath: "data.flowReadings" }
+    ]
+  },
+  "water-b": {
+    apiSystem: "water-b",
+    username: "water_b_reader",
+    operations: [
+      { key: "levels", label: "查询水位", rowsPath: "payload.levelHistory" },
+      { key: "pump-stations", label: "查询泵站", rowsPath: "payload.stations" },
+      { key: "quality", label: "查询水质", rowsPath: "payload.qualitySamples" }
+    ]
+  },
+  "water-c": {
+    apiSystem: "water-c",
+    username: "water_c_reader",
+    operations: [
+      { key: "reservoir-levels", label: "查询液位", rowsPath: "result.reservoirLevels" },
+      { key: "flows", label: "查询流量", rowsPath: "result.flowSeries" },
+      { key: "energy", label: "查询能耗", rowsPath: "result.energyMeters" }
+    ]
+  },
+  "water-d": {
+    apiSystem: "water-d",
+    username: "water_d_reader",
+    operations: [
+      { key: "pump-stations", label: "查询泵站", rowsPath: "items" },
+      { key: "pressures", label: "查询压力", rowsPath: "data.pressureHistory" },
+      { key: "alarms", label: "查询告警", rowsPath: "records" }
+    ]
+  }
+};
+const currentWaterPlant = computed(() => waterPlantConfigs[currentKey.value] || null);
+const waterCredentials = ref({ username: currentWaterPlant.value?.username || "", password: "" });
 const waterToken = ref("");
 const waterEndDate = new Date().toISOString().slice(0, 10);
 const waterStart = new Date();
@@ -45,6 +87,17 @@ waterStart.setDate(waterStart.getDate() - 6);
 const waterStartDate = ref(waterStart.toISOString().slice(0, 10));
 const waterEndDateValue = ref(waterEndDate);
 const waterRows = ref([]);
+const waterActiveOperation = ref(null);
+const waterColumns = computed(() => Object.keys(waterRows.value[0] || {}));
+
+function valueAtPath(payload, path) {
+  return path.split(".").reduce((current, part) => current?.[part], payload);
+}
+
+function formatLabValue(value) {
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return value ?? "";
+}
 
 function navigate(path) {
   window.location.assign(path);
@@ -192,9 +245,11 @@ async function queryAssets() {
 }
 
 async function loginWater() {
+  const plant = currentWaterPlant.value;
+  if (!plant) return;
   beginAction();
   try {
-    const result = await requestJson("/lab-api/water/login", {
+    const result = await requestJson(`/lab-api/${plant.apiSystem}/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(waterCredentials.value)
@@ -208,7 +263,9 @@ async function loginWater() {
   }
 }
 
-async function queryWaterLevels() {
+async function queryWaterOperation(operation) {
+  const plant = currentWaterPlant.value;
+  if (!plant || !operation) return;
   beginAction();
   try {
     const params = new URLSearchParams({
@@ -217,11 +274,12 @@ async function queryWaterLevels() {
       page: "1",
       pageSize: "50"
     });
-    const result = await requestJson(`/lab-api/water/levels?${params}`, {
+    const result = await requestJson(`/lab-api/${plant.apiSystem}/${operation.key}?${params}`, {
       headers: { Authorization: `Bearer ${waterToken.value}` }
     });
-    waterRows.value = result.data?.series || [];
-    successMessage.value = `已读取 ${waterRows.value.length} 条水位数据`;
+    waterRows.value = valueAtPath(result, operation.rowsPath) || [];
+    waterActiveOperation.value = operation;
+    successMessage.value = `${operation.label.replace("查询", "已读取")} ${waterRows.value.length} 条数据`;
   } catch (error) {
     errorMessage.value = error.message;
   } finally {
@@ -282,7 +340,8 @@ onMounted(() => {
               <div v-if="system.password"><dt>测试密码</dt><dd><code>{{ system.password }}</code></dd></div>
               <div v-if="system.token"><dt>Bearer Token</dt><dd><code>{{ system.token }}</code></dd></div>
               <div v-if="system.apiKey"><dt>{{ system.apiKeyHeader }}</dt><dd><code>{{ system.apiKey }}</code></dd></div>
-              <div><dt>数据路径</dt><dd><code>{{ system.rowsPath }}</code></dd></div>
+              <div v-if="system.operations"><dt>只读接口（{{ system.operations.length }}）</dt><dd class="lab-operation-list"><code v-for="operation in system.operations" :key="operation.path">{{ operation.label }} · {{ operation.path }} → {{ operation.rowsPath }}</code></dd></div>
+              <div v-else><dt>数据路径</dt><dd><code>{{ system.rowsPath }}</code></dd></div>
             </dl>
             <label class="lab-fault">故障模式
               <select :value="system.faultMode" :disabled="busy" @change="setFault(system.id, $event.target.value)">
@@ -325,11 +384,12 @@ onMounted(() => {
         <section class="lab-data-section"><div class="lab-section-title"><h2>资产列表</h2><span>{{ assetRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>资产编码</th><th>资产名称</th><th>站点</th><th>生命周期状态</th><th>利用率</th></tr></thead><tbody><tr v-for="item in assetRows" :key="item.assetCode"><td>{{ item.assetCode }}</td><td>{{ item.assetName }}</td><td>{{ item.siteName }}</td><td>{{ item.lifecycleState }}</td><td>{{ item.utilizationRate }}%</td></tr><tr v-if="!assetRows.length"><td colspan="5">输入测试 Key 后查询</td></tr></tbody></table></div></section>
       </template>
 
-      <template v-else>
-        <section class="lab-login-band"><div><h2>网页表单登录</h2><p>该系统没有 OpenAPI，登录后由页面调用水位数据接口。</p></div>
-          <div class="lab-form-grid"><label>用户名<input v-model="waterCredentials.username" autocomplete="username" /></label><label>密码<input v-model="waterCredentials.password" type="password" autocomplete="current-password" /></label><button type="button" :disabled="busy" @click="loginWater">登录</button><label>开始日期<input v-model="waterStartDate" type="date" /></label><label>结束日期<input v-model="waterEndDateValue" type="date" /></label><button type="button" :disabled="busy || !waterToken" @click="queryWaterLevels">查询水位</button></div>
+      <template v-else-if="currentWaterPlant">
+        <section class="lab-login-band"><div><h2>网页表单登录</h2><p>该系统没有 OpenAPI，登录后可查询 3 个同源只读接口。</p></div>
+          <div class="lab-form-grid"><label>用户名<input v-model="waterCredentials.username" autocomplete="username" /></label><label>密码<input v-model="waterCredentials.password" type="password" autocomplete="current-password" /></label><button type="button" :disabled="busy" @click="loginWater">登录</button><label>开始日期<input v-model="waterStartDate" type="date" /></label><label>结束日期<input v-model="waterEndDateValue" type="date" /></label></div>
         </section>
-        <section class="lab-data-section"><div class="lab-section-title"><h2>水位历史</h2><span>{{ waterRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>测点</th><th>采集时间</th><th>水位</th><th>单位</th></tr></thead><tbody><tr v-for="item in waterRows" :key="item.collectTime"><td>{{ item.stationName }}</td><td>{{ item.collectTime }}</td><td>{{ item.waterLevel }}</td><td>{{ item.unit }}</td></tr><tr v-if="!waterRows.length"><td colspan="4">登录并查询后显示数据</td></tr></tbody></table></div></section>
+        <section class="lab-query-actions" aria-label="只读数据查询"><button v-for="operation in currentWaterPlant.operations" :key="operation.key" type="button" :disabled="busy || !waterToken" @click="queryWaterOperation(operation)">{{ operation.label }}</button></section>
+        <section class="lab-data-section"><div class="lab-section-title"><h2>{{ waterActiveOperation?.label.replace("查询", "") || "查询结果" }}</h2><span>{{ waterRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th v-for="column in waterColumns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(item, index) in waterRows" :key="`${waterActiveOperation?.key || 'row'}-${index}`"><td v-for="column in waterColumns" :key="column">{{ formatLabValue(item[column]) }}</td></tr><tr v-if="!waterRows.length"><td :colspan="Math.max(1, waterColumns.length)">登录并选择接口后显示数据</td></tr></tbody></table></div></section>
       </template>
     </main>
   </div>
@@ -351,10 +411,11 @@ button, input, select { font: inherit; letter-spacing: 0; }
 .lab-toolbar, .lab-login-band { display: flex; justify-content: space-between; gap: 24px; padding: 28px 0 20px; border-bottom: 1px solid #d8dee4; }.lab-toolbar h2, .lab-login-band h2, .lab-section-title h2, .lab-empty h2 { margin: 0; font-size: 16px; }.lab-toolbar p, .lab-login-band p, .lab-empty p { margin: 6px 0 0; color: #687784; font-size: 13px; }
 button { min-height: 34px; padding: 7px 12px; border: 1px solid #1f6695; border-radius: 4px; background: #1f6695; color: #fff; cursor: pointer; }button:hover { background: #195579; }button:disabled { opacity: .55; cursor: not-allowed; }button.secondary { background: #fff; color: #1f6695; }
 .lab-system-list { display: grid; gap: 12px; padding: 18px 0 28px; }.lab-system-row { border: 1px solid #cfd7de; border-radius: 6px; background: #fff; padding: 16px; }.lab-system-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }.lab-system-heading strong, .lab-system-heading small { display: block; }.lab-system-heading small { margin-top: 4px; color: #687784; font-size: 11px; }
-.lab-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; margin: 16px 0 12px; }.lab-details div { min-width: 0; }.lab-details dt { color: #687784; font-size: 10px; font-weight: 700; text-transform: uppercase; }.lab-details dd { display: flex; align-items: center; gap: 8px; margin: 5px 0 0; min-width: 0; }.lab-details code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #233f51; font-size: 12px; }.lab-details button { min-height: 26px; padding: 3px 8px; background: #fff; color: #1f6695; }
+.lab-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; margin: 16px 0 12px; }.lab-details div { min-width: 0; }.lab-details dt { color: #687784; font-size: 10px; font-weight: 700; text-transform: uppercase; }.lab-details dd { display: flex; align-items: center; gap: 8px; margin: 5px 0 0; min-width: 0; }.lab-details code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #233f51; font-size: 12px; }.lab-details dd.lab-operation-list { display: grid; gap: 4px; }.lab-operation-list code { white-space: normal; }.lab-details button { min-height: 26px; padding: 3px 8px; background: #fff; color: #1f6695; }
 .lab-fault { display: flex; align-items: center; gap: 9px; color: #687784; font-size: 12px; }.lab-fault select { min-height: 32px; }
 .lab-log-section, .lab-data-section { padding-top: 26px; }.lab-section-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }.lab-section-title span { color: #687784; font-size: 12px; }.lab-table-wrap { overflow-x: auto; border: 1px solid #cfd7de; border-radius: 6px; background: #fff; }table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }th, td { padding: 11px 12px; border-bottom: 1px solid #e4e8ec; text-align: left; overflow-wrap: anywhere; }th { background: #eef2f5; color: #52616e; font-size: 10px; text-transform: uppercase; }tbody tr:last-child td { border-bottom: 0; }.lab-status { display: inline-block; min-width: 36px; padding: 3px 6px; border-radius: 3px; text-align: center; }.lab-status.ok { background: #e6f4eb; color: #27663e; }.lab-status.bad { background: #fdeaea; color: #922f2f; }
 .lab-form-grid { display: flex; align-items: end; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }.lab-form-grid label { display: grid; gap: 5px; color: #52616e; font-size: 11px; }.lab-form-grid input, .lab-form-grid select, .lab-fault select { min-width: 150px; height: 34px; padding: 6px 8px; border: 1px solid #b9c4cc; border-radius: 4px; background: #fff; color: #17212b; }.lab-empty { margin-top: 24px; padding: 24px 0; border-top: 1px solid #d8dee4; border-bottom: 1px solid #d8dee4; }.lab-empty a { display: inline-block; margin-top: 12px; color: #1f6695; }
+.lab-query-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 20px; }
 @media (max-width: 900px) { .lab-shell { grid-template-columns: 1fr; }.lab-sidebar { position: static; height: auto; }.lab-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }.lab-back { margin-top: 14px; }.lab-main { padding: 0 18px 36px; }.lab-toolbar, .lab-login-band { display: block; }.lab-form-grid { justify-content: flex-start; margin-top: 18px; }.lab-details { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .lab-header { align-items: flex-start; flex-direction: column; justify-content: center; gap: 8px; }.lab-nav { grid-template-columns: 1fr; }.lab-system-heading { align-items: flex-start; }.lab-form-grid { display: grid; grid-template-columns: 1fr; }.lab-form-grid input, .lab-form-grid select { width: 100%; }.lab-main { padding-inline: 14px; } }
 </style>

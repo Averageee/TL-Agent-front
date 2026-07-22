@@ -572,10 +572,9 @@
 .app-shell[data-theme="light"] .automation-screen { padding: 18px 24px 24px; background: #fff; }
 .app-shell[data-theme="light"] .experts-screen,
 .app-shell[data-theme="light"] .skill-screen {
-  height: calc(100vh - 56px);
+  height: 100vh;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
 }
 .app-shell[data-theme="light"] .experts-topbar,
 .app-shell[data-theme="light"] .skill-page-header,
