@@ -72,7 +72,7 @@ const waterPlantConfigs = {
     apiSystem: "water-d",
     username: "water_d_reader",
     operations: [
-      { key: "pump-stations", label: "查询泵站", rowsPath: "items" },
+      { key: "tank-levels", label: "查询水位", rowsPath: "metrics.waterLevelDaily" },
       { key: "pressures", label: "查询压力", rowsPath: "data.pressureHistory" },
       { key: "alarms", label: "查询告警", rowsPath: "records" }
     ]
@@ -83,7 +83,7 @@ const waterCredentials = ref({ username: currentWaterPlant.value?.username || ""
 const waterToken = ref("");
 const waterEndDate = new Date().toISOString().slice(0, 10);
 const waterStart = new Date();
-waterStart.setDate(waterStart.getDate() - 6);
+waterStart.setDate(waterStart.getDate() - 29);
 const waterStartDate = ref(waterStart.toISOString().slice(0, 10));
 const waterEndDateValue = ref(waterEndDate);
 const waterRows = ref([]);

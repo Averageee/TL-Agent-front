@@ -32,7 +32,8 @@ import {
   saveBusinessSystem,
   discoverBusinessSystem,
   testBusinessSystem,
-  deleteBusinessSystem
+  deleteBusinessSystem,
+  saveBusinessWorkflowSkill
 } from "./api/runsClient";
 import { disposeAnswerCharts, renderAnswerCharts, renderAnswerMarkdown } from "./answerCharts";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
@@ -266,6 +267,15 @@ const taskConversations = {
 const allSkills = ref([]);
 // 当前工号已安装的技能名集合(GET /api/my-skills)。装了才进"已安装"+聊天可选。
 const mySkillNames = ref([]);
+const selectedSkillInputs = ref({});
+const workflowSkillDialog = ref(null);
+const workflowSkillForm = ref({});
+const workflowSkillDialogError = ref("");
+const workflowSkillCommandPending = ref(null);
+const workflowSaveDialog = ref(null);
+const workflowSaveForm = ref({ name: "", days: 7, output: "table" });
+const workflowSaveError = ref("");
+const workflowSaving = ref(false);
 // 统一技能分类表(来自全局目录 catalog.skillCategories,与后台一致)。
 const managedSkillCategories = ref([]);
 // 已安装 = 真实技能里、名字在"我的安装集合"中的那些。
@@ -283,7 +293,7 @@ function _hashStr(s) {
 // 把后端真实技能补上展示用字段(首字母图标 + 稳定配色)。
 function enrichSkill(skill) {
   const name = String(skill.name || "").trim();
-  const displayName = localizedSkillName(skill);
+  const displayName = String(skill.display_name || "").trim() || localizedSkillName(skill);
   return {
     name,
     description: String(skill.description || "暂无描述").trim(),
@@ -291,13 +301,17 @@ function enrichSkill(skill) {
     displayDescription: localizedSkillDescription(skill),
     category: String(skill.category || "").trim() || "未分类",
     version: String(skill.version || "").trim(),
+    source: String(skill.source || "").trim(),
+    workflowId: String(skill.workflow_id || "").trim(),
+    inputSchema: Array.isArray(skill.input_schema) ? skill.input_schema : [],
+    command: String(skill.command || name).trim(),
     initials: Array.from(displayName)[0] || "技",
     color: _skillPalette[_hashStr(name) % _skillPalette.length]
   };
 }
 
-async function refreshSkills() {
-  const list = await fetchSkills(); // GET /v1/skills(真实,已排除平台禁用)
+async function refreshSkills(sessionKey = "") {
+  const list = await fetchSkills(sessionKey); // GET /v1/skills(全局 + 当前用户个人技能)
   allSkills.value = Array.isArray(list) ? list.map(enrichSkill) : [];
 }
 async function refreshMySkills() {
@@ -396,7 +410,7 @@ async function refreshModelOptions() {
 
 function refreshManagedCatalogOnFocus() {
   refreshManagedCatalog();
-  refreshSkills();
+  refreshSkills(currentUserId.value);
   refreshModelOptions();
 }
 
@@ -435,6 +449,7 @@ async function doLogin() {
     await loadUserTasks();
     loadJobs();
     refreshMySkills();
+    refreshSkills(currentUserId.value);
     refreshUserPreferences();
   } catch (error) {
     loginError.value = String(error?.message || error);
@@ -450,6 +465,7 @@ async function validateStoredLogin() {
     currentUserName.value = user.name;
     await loadUserTasks();
     refreshMySkills();
+    refreshSkills(currentUserId.value);
     refreshUserPreferences();
   } catch {
     currentUserId.value = "";
@@ -487,6 +503,7 @@ async function doLogout() {
   businessSystemForm.value.apiKey = "";
   mySkillNames.value = []; // 清已安装技能,避免跨工号串
   selectedSkillNames.value = []; // 清聊天已选技能
+  selectedSkillInputs.value = {};
   accountMenuOpen.value = false;
   languageDialogOpen.value = false;
   supportDialogOpen.value = false;
@@ -1045,6 +1062,7 @@ function clearLocalUserSessionAfterIdentityChange() {
   jobs.value = [];
   mySkillNames.value = [];
   selectedSkillNames.value = [];
+  selectedSkillInputs.value = {};
   loginError.value = "登录账号已在其他标签页切换，请重新登录。";
 }
 
@@ -1229,12 +1247,16 @@ const visibleInstalledSkills = computed(() => {
 // 技能展示分类:在受管分类表里就用本身分类,否则(内置英文分类 apple/mlops…)归到"系统/内置"。
 function skillDisplayCat(skill) {
   const c = String(skill.category || "").trim();
+  if (skill.source === "business_workflow") return c || "业务工作流";
   return c && managedSkillCategories.value.includes(c) ? c : SYSTEM_SKILL_CATEGORY;
 }
 
 // 技能市场分类:统一分类表(与后台一致) + 有内置技能时追加"系统/内置"桶。
 const skillMarketCategories = computed(() => {
   const cats = ["全部", ...managedSkillCategories.value];
+  if (!cats.includes("业务工作流") && allSkills.value.some((skill) => skill.source === "business_workflow")) {
+    cats.push("业务工作流");
+  }
   if (allSkills.value.some((s) => !managedSkillCategories.value.includes(String(s.category || "").trim()))) {
     cats.push(SYSTEM_SKILL_CATEGORY);
   }
@@ -1258,9 +1280,128 @@ const selectedSkillObjects = computed(() =>
   installedSkills.value.filter((s) => selectedSkillNames.value.includes(s.name))
 );
 function toggleSelectedSkill(name) {
-  selectedSkillNames.value = selectedSkillNames.value.includes(name)
+  const selected = selectedSkillNames.value.includes(name);
+  selectedSkillNames.value = selected
     ? selectedSkillNames.value.filter((n) => n !== name)
     : [...selectedSkillNames.value, name];
+  if (selected) {
+    const next = { ...selectedSkillInputs.value };
+    delete next[name];
+    selectedSkillInputs.value = next;
+  }
+}
+
+function chooseSkill(skill, commandRemainder = null) {
+  if (!skill?.name) return;
+  if (selectedSkillNames.value.includes(skill.name)) {
+    toggleSelectedSkill(skill.name);
+    return;
+  }
+  if (skill.source !== "business_workflow") {
+    toggleSelectedSkill(skill.name);
+    return;
+  }
+  const values = {};
+  for (const input of skill.inputSchema || []) {
+    values[input.name] = input.default ?? (input.type === "boolean" ? false : "");
+  }
+  workflowSkillForm.value = values;
+  workflowSkillDialogError.value = "";
+  workflowSkillCommandPending.value = commandRemainder;
+  workflowSkillDialog.value = skill;
+  skillSelectOpen.value = false;
+}
+
+function closeWorkflowSkillDialog() {
+  workflowSkillDialog.value = null;
+  workflowSkillDialogError.value = "";
+  workflowSkillCommandPending.value = null;
+}
+
+function confirmWorkflowSkill() {
+  const skill = workflowSkillDialog.value;
+  if (!skill) return;
+  const values = { ...workflowSkillForm.value };
+  for (const input of skill.inputSchema || []) {
+    const value = values[input.name];
+    if (input.required && (value === "" || value === null || value === undefined)) {
+      workflowSkillDialogError.value = `${input.label || input.name}不能为空`;
+      return;
+    }
+    if (input.type === "integer") {
+      const number = Number(value);
+      if (!Number.isInteger(number) || number < Number(input.minimum) || number > Number(input.maximum)) {
+        workflowSkillDialogError.value = `${input.label || input.name}超出允许范围`;
+        return;
+      }
+      values[input.name] = number;
+    }
+  }
+  selectedSkillInputs.value = { ...selectedSkillInputs.value, [skill.name]: values };
+  selectedSkillNames.value = [...selectedSkillNames.value, skill.name];
+  const commandRemainder = workflowSkillCommandPending.value;
+  closeWorkflowSkillDialog();
+  if (commandRemainder !== null) {
+    prompt.value = commandRemainder;
+    nextTick(() => submitPrompt());
+  }
+}
+
+function workflowSkillSummary(skill) {
+  const values = selectedSkillInputs.value[skill.name] || {};
+  const parts = [];
+  if (values.days) parts.push(`近${values.days}天`);
+  if (values.output === "xlsx") parts.push("Excel");
+  if (values.output === "table") parts.push("表格");
+  return parts.join(" · ");
+}
+
+function openWorkflowSaveDialog(turn) {
+  const candidate = turn?.workflowCandidate;
+  if (!candidate?.eligible) return;
+  workflowSaveForm.value = {
+    name: String(candidate.suggested_name || "业务数据查询"),
+    days: Number(candidate.default_inputs?.days || 7),
+    output: String(candidate.default_inputs?.output || "table")
+  };
+  workflowSaveError.value = "";
+  workflowSaveDialog.value = turn;
+}
+
+function closeWorkflowSaveDialog() {
+  if (workflowSaving.value) return;
+  workflowSaveDialog.value = null;
+  workflowSaveError.value = "";
+}
+
+async function confirmWorkflowSave() {
+  const turn = workflowSaveDialog.value;
+  const name = workflowSaveForm.value.name.trim();
+  const days = Number(workflowSaveForm.value.days);
+  if (!name) {
+    workflowSaveError.value = "Skill 名称不能为空";
+    return;
+  }
+  if (!Number.isInteger(days) || days < 1 || days > 366) {
+    workflowSaveError.value = "查询天数必须在 1 到 366 之间";
+    return;
+  }
+  workflowSaving.value = true;
+  workflowSaveError.value = "";
+  try {
+    const saved = await saveBusinessWorkflowSkill(currentUserId.value, {
+      run_id: turn.runId,
+      name,
+      default_inputs: { days, output: workflowSaveForm.value.output }
+    });
+    turn.workflowSavedSkill = saved.skill || null;
+    await Promise.all([refreshSkills(currentUserId.value), refreshMySkills()]);
+    workflowSaveDialog.value = null;
+  } catch (error) {
+    workflowSaveError.value = String((error && error.message) || error);
+  } finally {
+    workflowSaving.value = false;
+  }
 }
 
 const expertCategories = computed(() =>
@@ -1333,23 +1474,48 @@ const approvalSummary = computed(() => {
   ).trim();
 });
 
+function markApprovalDenied(pending, message = "已拒绝执行受保护操作") {
+  if (!pending?.turn) return;
+  pending.turn.process.push({ kind: "msg", text: message });
+  pending.turn.error = "操作未获批准";
+}
+
+function dismissApprovalAsDenied() {
+  const pending = pendingApproval.value;
+  if (!pending) return;
+  pendingApproval.value = null;
+  approvalError.value = "";
+  markApprovalDenied(pending);
+  if (!currentUserId.value) return;
+  resolveApproval(pending.runId, "deny", currentUserId.value).catch(() => {
+    // 弹窗关闭优先；会话已过期时，后端已不会再执行该受保护操作。
+  });
+}
+
 async function respondToApproval(choice) {
   const pending = pendingApproval.value;
   if (!pending || approvalBusy.value || !currentUserId.value) return;
+  if (choice === "deny") {
+    dismissApprovalAsDenied();
+    return;
+  }
   approvalBusy.value = true;
   approvalError.value = "";
   try {
     await resolveApproval(pending.runId, choice, currentUserId.value);
-    if (choice === "deny") {
-      pending.turn.process.push({ kind: "msg", text: "已拒绝执行受保护操作" });
-      pending.turn.error = "操作未获批准";
-    } else {
+    if (pendingApproval.value === pending) {
       pending.turn.process.push({ kind: "msg", text: choice === "session" ? "已允许本次任务中的受保护操作" : "已允许本次操作" });
       if (pending.turn.backendStatus) pending.turn.backendStatus.status = "running";
+      pendingApproval.value = null;
     }
-    pendingApproval.value = null;
   } catch (error) {
-    approvalError.value = String(error?.message || error);
+    if (pendingApproval.value !== pending) return;
+    if (error?.code === "approval_not_active" || error?.code === "approval_not_pending") {
+      markApprovalDenied(pending, "审批请求已失效，本次受保护操作未执行");
+      pendingApproval.value = null;
+    } else {
+      approvalError.value = String(error?.message || error);
+    }
   } finally {
     approvalBusy.value = false;
   }
@@ -1634,7 +1800,7 @@ const workspacePanelAttachments = computed(() => liveConversation.value?.attachm
 function selectSection(section) {
   taskFilterOpen.value = false;
   activeSection.value = section;
-  if (section === "skills") refreshSkills();
+  if (section === "skills") refreshSkills(currentUserId.value);
   if (section === "business") loadBusinessSystems();
   if (section === "automation") loadJobs();
 }
@@ -1891,8 +2057,35 @@ function startNewTask() {
   });
 }
 
+function workflowSkillCommand(text) {
+  const value = String(text || "").trim();
+  if (!value.startsWith("/")) return null;
+  const workflows = installedSkills.value.filter((skill) => skill.source === "business_workflow");
+  for (const skill of workflows) {
+    const commands = [skill.command, skill.name, skill.displayName]
+      .map((item) => `/${String(item || "").trim()}`)
+      .filter((item) => item !== "/");
+    const command = commands.find((item) => value === item || value.startsWith(`${item} `));
+    if (command) return { skill, remainder: value.slice(command.length).trim() };
+  }
+  return null;
+}
+
 async function submitPrompt() {
-  const title = prompt.value.trim();
+  const typedPrompt = prompt.value.trim();
+  const command = workflowSkillCommand(typedPrompt);
+  if (command && !selectedSkillNames.value.includes(command.skill.name)) {
+    chooseSkill(command.skill, command.remainder);
+    return;
+  }
+  const selectedWorkflowSkills = selectedSkillObjects.value.filter(
+    (skill) => skill.source === "business_workflow"
+  );
+  const title = typedPrompt || (
+    selectedWorkflowSkills.length
+      ? `执行${selectedWorkflowSkills.map((skill) => `「${skill.displayName}」`).join("、")}`
+      : ""
+  );
   if (!title) {
     document.querySelector("#promptInput")?.focus();
     return;
@@ -1992,6 +2185,11 @@ async function submitPrompt() {
   // 用户在聊天框手选的技能(从已安装),与专家技能合并去重,一并透传 /v1/runs。
   // 这样无专家的普通对话也能用上技能,有专家时叠加。
   const mergedSkills = Array.from(new Set([...agentSkills, ...selectedSkillNames.value]));
+  const mergedSkillInputs = Object.fromEntries(
+    mergedSkills
+      .filter((name) => selectedSkillInputs.value[name])
+      .map((name) => [name, { ...selectedSkillInputs.value[name] }])
+  );
   const mergedSkillObjects = mergedSkills.map((name) => {
     const skill = installedSkills.value.find((item) => item.name === name) || allSkills.value.find((item) => item.name === name);
     return skill ? { name: skill.name, description: skill.description, color: skill.color, initials: skill.initials } : { name, description: "", color: "purple", initials: String(name || "?").slice(0, 1).toUpperCase() };
@@ -2014,6 +2212,7 @@ async function submitPrompt() {
     modelLabel: selectedModel.value?.name || "Auto",
     toolsets: agentToolsets, // 专家工具链(阶段2)
     skills: mergedSkills, // 专家技能 + 用户手选技能(合并去重)
+    skillInputs: mergedSkillInputs,
     skillObjects: mergedSkillObjects,
     teamMembers: agentTeamMembers, // 专家团成员完整配置(阶段4)
     knowledgeBases: mergedKnowledgeBases, // 专家/团绑库 + 用户手选库(阶段3a)
@@ -2057,6 +2256,16 @@ function sendFollowup() {
   const currentTask = activeTaskItem.value;
   const conv = currentTask?.conversation;
   if (!conv || !conv.live) return;
+  if (/(保存|生成|创建).{0,8}(skill|技能)/i.test(text)) {
+    const candidateTurn = [...conv.turns].reverse().find(
+      (turn) => turn.workflowCandidate?.eligible && !turn.workflowSavedSkill
+    );
+    if (candidateTurn) {
+      followupPrompt.value = "";
+      openWorkflowSaveDialog(candidateTurn);
+      return;
+    }
+  }
   const selectedRunModel = selectedModel.value?.id && selectedModel.value.id !== "auto" ? selectedModel.value.id : "";
   conv.model = selectedRunModel;
   conv.modelLabel = selectedModel.value?.name || "Auto";
@@ -2099,6 +2308,9 @@ function pollRunStatus(turn, runId) {
         team_members: Array.isArray(status.team_members) ? status.team_members : [],
         attachment_count: Number(status.attachment_count) || 0,
       };
+      if (status.business_workflow_candidate) {
+        turn.workflowCandidate = status.business_workflow_candidate;
+      }
       if (turn.backendStatus.status === "completed") {
         if (status.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, status.output);
         turn.llmOutput = String(status.llm_output || "");
@@ -2143,7 +2355,9 @@ function runTurn(conversation, task, userMessage) {
     error: "",
     expanded: false,
     runId: "",
-    backendStatus: null
+    backendStatus: null,
+    workflowCandidate: null,
+    workflowSavedSkill: null
   });
   conversation.turns.push(turn);
   task.status = "processing";
@@ -2159,6 +2373,7 @@ function runTurn(conversation, task, userMessage) {
         instructions: conversation.instructions, // 专家人设/方法论(无专家时为空,后端忽略)
         toolsets: conversation.toolsets, // 专家工具链(空则后端用平台默认)
         skills: conversation.skills, // 专家技能(空则后端忽略)
+        skillInputs: conversation.skillInputs,
         teamMembers: conversation.teamMembers, // 专家团成员(空则后端忽略)
         knowledgeBases: conversation.knowledgeBases, // 知识库(空则后端忽略,阶段3a)
         attachmentIds: conversation.attachmentIds
@@ -2314,6 +2529,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       if (evt.preview) turn.process.push({ kind: "cmd", text: evt.preview });
       break;
     case "tool.completed":
+      if (evt.workflow_candidate) turn.workflowCandidate = evt.workflow_candidate;
       if (evt.error) {
         const detail = String(evt.error_detail || "").trim();
         const message = detail ? `工具 ${evt.tool || ""} 执行出错：${detail}` : `工具 ${evt.tool || ""} 执行出错`;
@@ -2326,6 +2542,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       if (evt.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, evt.output);
       turn.llmOutput = String(evt.llm_output || "");
       turn.llmOutputRecorded = evt.llm_output_recorded === true;
+      if (evt.workflow_candidate) turn.workflowCandidate = evt.workflow_candidate;
       turn.status = "done";
       task.status = "done";
       conversation.history.push({ role: "user", content: userMessage });
@@ -2350,7 +2567,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
     case "approval.request":
       turn.process.push({ kind: "msg", text: "需要确认一个受保护操作" });
       approvalError.value = "";
-      pendingApproval.value = { runId: turn.runId || evt.run_id, turn, event: evt };
+      pendingApproval.value = { runId: evt.run_id || turn.runId, turn, event: evt };
       break;
     default:
       break;
@@ -3270,12 +3487,12 @@ function iconPath(name) {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('skills')" :key="path" :d="path" />
               </svg>
-              <span>{{ skill.displayName }}</span>
+              <span>{{ skill.displayName }}<template v-if="workflowSkillSummary(skill)"> · {{ workflowSkillSummary(skill) }}</template></span>
               <button
                 class="composer-chip-remove"
                 type="button"
                 :aria-label="`取消选择 ${skill.displayName}`"
-                @click="toggleSelectedSkill(skill.name)"
+                       @click="chooseSkill(skill)"
               >
                 ×
               </button>
@@ -3590,6 +3807,19 @@ function iconPath(name) {
                     </button>
                     <button type="button" :disabled="conversationExporting" :title="conversationExporting ? t('exportingResult') : t('exportResult')" :aria-label="conversationExporting ? t('exportingResult') : t('exportResult')" @click="exportActiveConversation">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                    </button>
+                    <button
+                      v-if="turn.workflowCandidate?.eligible"
+                      type="button"
+                      class="answer-workflow-save"
+                      :class="{ active: turn.workflowSavedSkill }"
+                      :disabled="Boolean(turn.workflowSavedSkill)"
+                      :title="turn.workflowSavedSkill ? '已保存为 Skill' : '保存为 Skill'"
+                      :aria-label="turn.workflowSavedSkill ? '已保存为 Skill' : '保存为 Skill'"
+                      @click="openWorkflowSaveDialog(turn)"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(turn.workflowSavedSkill ? 'checkmark' : 'skills')" :key="path" :d="path" /></svg>
+                      <span>{{ turn.workflowSavedSkill ? '已保存' : '保存为 Skill' }}</span>
                     </button>
                     <button type="button" :disabled="liveConversation.turns.some((item) => item.status === 'running')" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
@@ -4216,15 +4446,100 @@ function iconPath(name) {
     </aside>
 
     <Teleport to="body">
-      <div v-if="pendingApproval" class="app-confirm-overlay" @click.self="respondToApproval('deny')">
+      <div v-if="workflowSkillDialog" class="automation-form-overlay" @click.self="closeWorkflowSkillDialog">
+        <section class="workflow-skill-modal" role="dialog" aria-modal="true" aria-labelledby="workflowSkillTitle">
+          <header>
+            <div>
+              <span>个人业务 Skill</span>
+              <h2 id="workflowSkillTitle">{{ workflowSkillDialog.displayName }}</h2>
+            </div>
+            <button type="button" title="关闭" aria-label="关闭" @click="closeWorkflowSkillDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
+          </header>
+          <form @submit.prevent="confirmWorkflowSkill">
+            <label v-for="input in workflowSkillDialog.inputSchema" :key="input.name">
+              <span>{{ input.label || input.name }}</span>
+              <input
+                v-if="input.type === 'integer'"
+                v-model.number="workflowSkillForm[input.name]"
+                type="number"
+                :min="input.minimum"
+                :max="input.maximum"
+                :required="input.required"
+              />
+              <select v-else-if="input.type === 'enum'" v-model="workflowSkillForm[input.name]" :required="input.required">
+                <option v-for="option in input.options || []" :key="option" :value="option">
+                  {{ option === 'table' ? '合并表格' : option === 'xlsx' ? 'Excel 文件' : option }}
+                </option>
+              </select>
+              <input v-else v-model="workflowSkillForm[input.name]" type="text" :required="input.required" />
+            </label>
+            <p v-if="workflowSkillDialogError" class="workflow-dialog-error">{{ workflowSkillDialogError }}</p>
+            <footer>
+              <button type="button" class="app-confirm-cancel" @click="closeWorkflowSkillDialog">取消</button>
+              <button type="submit" class="solid-button">确认使用</button>
+            </footer>
+          </form>
+        </section>
+      </div>
+
+      <div v-if="workflowSaveDialog" class="automation-form-overlay" @click.self="closeWorkflowSaveDialog">
+        <section class="workflow-skill-modal" role="dialog" aria-modal="true" aria-labelledby="workflowSaveTitle">
+          <header>
+            <div>
+              <span>保存个人 Skill</span>
+              <h2 id="workflowSaveTitle">保存已验证的查询流程</h2>
+            </div>
+            <button type="button" title="关闭" aria-label="关闭" :disabled="workflowSaving" @click="closeWorkflowSaveDialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
+          </header>
+          <form @submit.prevent="confirmWorkflowSave">
+            <label>
+              <span>Skill 名称</span>
+              <input v-model="workflowSaveForm.name" type="text" maxlength="120" required />
+            </label>
+            <label>
+              <span>查询天数</span>
+              <input v-model.number="workflowSaveForm.days" type="number" min="1" max="366" required />
+            </label>
+            <label>
+              <span>输出方式</span>
+              <select v-model="workflowSaveForm.output">
+                <option value="table">合并表格</option>
+                <option value="xlsx">Excel 文件</option>
+              </select>
+            </label>
+            <div v-if="workflowSaveDialog.workflowCandidate?.systems?.length" class="workflow-system-list">
+              <span v-for="system in workflowSaveDialog.workflowCandidate.systems" :key="system.id">{{ system.name }}</span>
+            </div>
+            <p v-if="workflowSaveError" class="workflow-dialog-error">{{ workflowSaveError }}</p>
+            <footer>
+              <button type="button" class="app-confirm-cancel" :disabled="workflowSaving" @click="closeWorkflowSaveDialog">取消</button>
+              <button type="submit" class="solid-button" :disabled="workflowSaving">{{ workflowSaving ? '正在保存' : '保存' }}</button>
+            </footer>
+          </form>
+        </section>
+      </div>
+
+      <div v-if="pendingApproval" class="app-confirm-overlay" @click.self="dismissApprovalAsDenied">
         <section class="app-confirm-dialog app-approval-dialog" role="dialog" aria-modal="true" aria-labelledby="appApprovalTitle">
+          <button
+            class="app-confirm-close"
+            type="button"
+            aria-label="关闭并拒绝本次请求"
+            @click="dismissApprovalAsDenied"
+          >
+            ×
+          </button>
           <span class="app-confirm-icon app-approval-icon">审</span>
           <h2 id="appApprovalTitle">确认执行操作</h2>
           <p>TL-Agent 请求执行以下受保护操作，请确认是否允许。</p>
           <pre>{{ approvalSummary }}</pre>
           <p v-if="approvalError" class="app-approval-error">{{ approvalError }}</p>
           <footer>
-            <button class="app-confirm-cancel" type="button" :disabled="approvalBusy" @click="respondToApproval('deny')">拒绝</button>
+            <button class="app-confirm-cancel" type="button" @click="dismissApprovalAsDenied">拒绝</button>
             <button class="app-approval-session" type="button" :disabled="approvalBusy" @click="respondToApproval('session')">本次任务允许</button>
             <button class="app-approval-once" type="button" :disabled="approvalBusy" @click="respondToApproval('once')">
               {{ approvalBusy ? "处理中…" : "仅本次允许" }}

@@ -23,7 +23,7 @@ function sessionIdentityHeaders(sessionKey, extra = {}) {
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
  */
-export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, teamMembers, knowledgeBases, attachmentIds }) {
+export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, skillInputs, teamMembers, knowledgeBases, attachmentIds }) {
   const body = {
     input,
     session_id: sessionId,
@@ -37,6 +37,9 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   if (Array.isArray(toolsets) && toolsets.length) body.toolsets = toolsets;
   // 专家技能(可选):后端按名加载技能内容并拼进 system prompt。
   if (Array.isArray(skills) && skills.length) body.skills = skills;
+  if (skillInputs && typeof skillInputs === "object" && Object.keys(skillInputs).length) {
+    body.skill_inputs = skillInputs;
+  }
   // 专家团(可选):成员完整配置,后端组装团长前导 + 自动加 delegation 工具集。
   if (Array.isArray(teamMembers) && teamMembers.length) body.team_members = teamMembers;
   // 知识库(可选,阶段3a):授权这些公共库供本次 run 检索,后端确保 kb_search 工具可用 + 注入范围。
@@ -149,11 +152,11 @@ export async function fetchToolsets() {
 
 /** 拉取后端真实技能(GET /v1/skills),给管理端"专家技能"选择器用。
  *  返回 [{name,description,category}]。 */
-export async function fetchSkills() {
+export async function fetchSkills(sessionKey) {
   try {
     const res = await fetch("/v1/skills", {
       cache: "no-store",
-      headers: { Accept: "application/json" }
+      headers: sessionIdentityHeaders(sessionKey, { Accept: "application/json" })
     });
     if (!res.ok) return [];
     const json = await res.json();
@@ -161,6 +164,18 @@ export async function fetchSkills() {
   } catch {
     return [];
   }
+}
+
+/** 把一次已完成的业务查询保存为当前用户的个人工作流 Skill。 */
+export async function saveBusinessWorkflowSkill(sessionKey, payload) {
+  const res = await fetch("/api/business-workflows", {
+    method: "POST",
+    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload || {})
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || json.error || `保存失败 ${res.status}`);
+  return json;
 }
 
 // ── 用户自助技能("安装"集合,按工号隔离;opt-in) ──────────────────────
@@ -983,13 +998,18 @@ export async function resolveApproval(runId, choice, sessionKey) {
   });
   if (!res.ok) {
     let message = `审批操作失败 ${res.status}`;
+    let code = "";
     try {
       const body = await res.json();
       message = body?.error?.message || body?.error || message;
+      code = String(body?.error?.code || "");
     } catch {
       // 非 JSON 错误响应沿用状态码提示。
     }
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = res.status;
+    error.code = code;
+    throw error;
   }
   return res.json();
 }
