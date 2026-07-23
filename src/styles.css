@@ -4389,7 +4389,7 @@ pre {
   font-weight: 600;
 }
 
-/* 安装 / 已安装 / 移除 按钮 */
+/* 安装 / 已安装 / 卸载按钮 */
 .skill-install-btn,
 .skill-uninstall-btn {
   flex: 0 0 auto;
@@ -4434,6 +4434,38 @@ pre {
   color: #c0392b;
   background: #fdeaea;
   border-color: #f3c2bd;
+}
+
+.skill-card-actions {
+  display: flex;
+  align-self: center;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+}
+
+.skill-delete-btn {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  padding: 0;
+  border: 1px solid #e2e6ec;
+  border-radius: 7px;
+  background: #ffffff;
+  place-items: center;
+  cursor: pointer;
+}
+
+.skill-delete-btn:hover {
+  border-color: #f3c2bd;
+  background: #fdeaea;
+}
+
+.skill-delete-btn img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
 }
 
 .skill-empty-hint {
@@ -4587,6 +4619,26 @@ pre {
 .skill-category-row button.active {
   border-color: #151a24;
   background: #ffffff;
+}
+
+.skill-category-row .skill-category-manage-button {
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  color: #344054;
+  border-style: dashed;
+  border-radius: 50%;
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.skill-category-row .skill-category-manage-button:hover,
+.skill-category-row .skill-category-manage-button:focus-visible {
+  color: #067a63;
+  border-color: #159b7d;
+  outline: 0;
+  background: #f0fdf9;
 }
 
 .skill-sort-row button {
@@ -5208,6 +5260,101 @@ pre {
   border-radius: 7px;
   background: #fef3f2;
   font-size: 13px;
+}
+
+.workflow-category-modal {
+  width: min(620px, calc(100vw - 36px));
+}
+
+.workflow-category-content {
+  display: grid;
+  min-height: 0;
+  gap: 16px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.workflow-category-modal .workflow-category-create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 0;
+  overflow: visible;
+}
+
+.workflow-category-modal .workflow-category-create > label {
+  display: grid;
+  gap: 7px;
+  color: #344054;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.workflow-category-modal .workflow-category-create .solid-button {
+  height: 42px;
+  padding-inline: 18px;
+}
+
+.workflow-category-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid #eaecf0;
+}
+
+.workflow-category-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 58px;
+  padding: 9px 0;
+  border-bottom: 1px solid #eaecf0;
+}
+
+.workflow-category-list li > span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.workflow-category-list strong {
+  overflow: hidden;
+  color: #1d2939;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-category-list small {
+  color: #667085;
+  font-size: 12px;
+}
+
+.workflow-category-list button {
+  min-width: 52px;
+  height: 34px;
+  padding: 0 10px;
+  color: #344054;
+  border: 1px solid #d0d5dd;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.workflow-category-list button:hover:not(:disabled) {
+  border-color: #98a2b3;
+  background: #f9fafb;
+}
+
+.workflow-category-list button.danger {
+  color: #b42318;
+}
+
+.workflow-category-list input {
+  min-width: 0;
 }
 
 .workflow-system-list {
@@ -6028,6 +6175,22 @@ pre {
   .skill-category-row,
   .skill-sort-row {
     overflow-x: auto;
+  }
+
+  .workflow-category-content {
+    padding: 16px 14px;
+  }
+
+  .workflow-category-create {
+    grid-template-columns: 1fr;
+  }
+
+  .workflow-category-create .solid-button {
+    width: 100%;
+  }
+
+  .workflow-category-list li {
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
   .skill-directory-item,

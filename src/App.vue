@@ -33,7 +33,13 @@ import {
   discoverBusinessSystem,
   testBusinessSystem,
   deleteBusinessSystem,
-  saveBusinessWorkflowSkill
+  saveBusinessWorkflowSkill,
+  deleteBusinessWorkflowSkill,
+  fetchBusinessWorkflowCategories,
+  createBusinessWorkflowCategory,
+  renameBusinessWorkflowCategory,
+  deleteBusinessWorkflowCategory,
+  updateBusinessWorkflowCategory
 } from "./api/runsClient";
 import { disposeAnswerCharts, renderAnswerCharts, renderAnswerMarkdown } from "./answerCharts";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
@@ -274,10 +280,20 @@ const workflowSkillDialogError = ref("");
 const workflowSkillCommandPending = ref(null);
 const workflowSkillDialogSource = ref("selector");
 const workflowSaveDialog = ref(null);
-const workflowSaveForm = ref({ name: "", days: 7, output: "table" });
+const workflowSaveForm = ref({ name: "", categoryId: "", days: 7, output: "table" });
 const workflowSaveError = ref("");
 const workflowSaving = ref(false);
 const workflowReplayDialog = ref(null);
+const workflowCategories = ref([]);
+const workflowDefaultCategoryId = ref("");
+const workflowCategoryDialogOpen = ref(false);
+const workflowCategoryNewName = ref("");
+const workflowCategoryError = ref("");
+const workflowCategoryBusy = ref(false);
+const workflowCategoryRenamingId = ref("");
+const workflowCategoryRenameName = ref("");
+const workflowSkillCategoryId = ref("");
+const workflowSkillCategoryBusy = ref(false);
 // 统一技能分类表(来自全局目录 catalog.skillCategories,与后台一致)。
 const managedSkillCategories = ref([]);
 // 已安装 = 真实技能里、名字在"我的安装集合"中的那些。
@@ -302,6 +318,7 @@ function enrichSkill(skill) {
     displayName,
     displayDescription: localizedSkillDescription(skill),
     category: String(skill.category || "").trim() || "未分类",
+    categoryId: String(skill.category_id || "").trim(),
     version: String(skill.version || "").trim(),
     source: String(skill.source || "").trim(),
     workflowId: String(skill.workflow_id || "").trim(),
@@ -314,8 +331,20 @@ function enrichSkill(skill) {
 }
 
 async function refreshSkills(sessionKey = "") {
-  const list = await fetchSkills(sessionKey); // GET /v1/skills(全局 + 当前用户个人技能)
+  const [list, categoryData] = await Promise.all([
+    fetchSkills(sessionKey),
+    sessionKey
+      ? fetchBusinessWorkflowCategories(sessionKey).catch(() => null)
+      : Promise.resolve(null)
+  ]); // GET /v1/skills(全局 + 当前用户个人技能)
   allSkills.value = Array.isArray(list) ? list.map(enrichSkill) : [];
+  if (categoryData) {
+    workflowCategories.value = categoryData.categories;
+    workflowDefaultCategoryId.value = categoryData.defaultCategoryId;
+  } else if (!sessionKey) {
+    workflowCategories.value = [];
+    workflowDefaultCategoryId.value = "";
+  }
 }
 async function refreshMySkills() {
   if (!currentUserId.value) {
@@ -1262,10 +1291,10 @@ function setSkillView(view) {
 
 // 当前页签分类:统一分类表(与后台一致) + 当前列表需要的个人工作流/系统内置分类。
 const skillMarketCategories = computed(() => {
-  const cats = ["全部", ...managedSkillCategories.value];
-  if (!cats.includes("业务工作流") && visibleSkillCatalog.value.some((skill) => skill.source === "business_workflow")) {
-    cats.push("业务工作流");
+  if (activeSkillView.value === "mine") {
+    return ["全部", ...workflowCategories.value.map((category) => category.name)];
   }
+  const cats = ["全部", ...managedSkillCategories.value];
   if (visibleSkillCatalog.value.some((s) => s.source !== "business_workflow" && !managedSkillCategories.value.includes(String(s.category || "").trim()))) {
     cats.push(SYSTEM_SKILL_CATEGORY);
   }
@@ -1323,6 +1352,7 @@ function chooseSkill(skill, commandRemainder = null, source = "selector") {
   }
   workflowSkillForm.value = values;
   workflowSkillDialogError.value = "";
+  workflowSkillCategoryId.value = skill.categoryId || workflowDefaultCategoryId.value;
   workflowSkillCommandPending.value = commandRemainder;
   workflowSkillDialogSource.value = source;
   workflowSkillDialog.value = skill;
@@ -1334,6 +1364,120 @@ function closeWorkflowSkillDialog() {
   workflowSkillDialogError.value = "";
   workflowSkillCommandPending.value = null;
   workflowSkillDialogSource.value = "selector";
+  workflowSkillCategoryId.value = "";
+}
+
+function applyWorkflowCategoryResponse(result) {
+  workflowCategories.value = Array.isArray(result?.categories) ? result.categories : [];
+  workflowDefaultCategoryId.value = String(result?.default_category_id || "");
+  if (
+    activeSkillView.value === "mine"
+    && activeSkillCategory.value !== "全部"
+    && !workflowCategories.value.some((category) => category.name === activeSkillCategory.value)
+  ) {
+    activeSkillCategory.value = "全部";
+  }
+}
+
+function openWorkflowCategoryManager() {
+  workflowCategoryNewName.value = "";
+  workflowCategoryError.value = "";
+  workflowCategoryRenamingId.value = "";
+  workflowCategoryDialogOpen.value = true;
+}
+
+function closeWorkflowCategoryManager() {
+  if (workflowCategoryBusy.value) return;
+  workflowCategoryDialogOpen.value = false;
+  workflowCategoryRenamingId.value = "";
+  workflowCategoryError.value = "";
+}
+
+async function addWorkflowCategory() {
+  const name = String(workflowCategoryNewName.value || "").trim();
+  if (!name) {
+    workflowCategoryError.value = "请输入分类名称";
+    return;
+  }
+  workflowCategoryBusy.value = true;
+  workflowCategoryError.value = "";
+  try {
+    applyWorkflowCategoryResponse(await createBusinessWorkflowCategory(currentUserId.value, name));
+    workflowCategoryNewName.value = "";
+  } catch (error) {
+    workflowCategoryError.value = String(error?.message || error);
+  } finally {
+    workflowCategoryBusy.value = false;
+  }
+}
+
+function startWorkflowCategoryRename(category) {
+  workflowCategoryRenamingId.value = category.id;
+  workflowCategoryRenameName.value = category.name;
+  workflowCategoryError.value = "";
+}
+
+async function confirmWorkflowCategoryRename(category) {
+  const name = String(workflowCategoryRenameName.value || "").trim();
+  if (!name) {
+    workflowCategoryError.value = "请输入分类名称";
+    return;
+  }
+  workflowCategoryBusy.value = true;
+  workflowCategoryError.value = "";
+  try {
+    applyWorkflowCategoryResponse(
+      await renameBusinessWorkflowCategory(currentUserId.value, category.id, name)
+    );
+    workflowCategoryRenamingId.value = "";
+    await refreshSkills(currentUserId.value);
+  } catch (error) {
+    workflowCategoryError.value = String(error?.message || error);
+  } finally {
+    workflowCategoryBusy.value = false;
+  }
+}
+
+function removeWorkflowCategory(category) {
+  const skillCount = Number(category?.skill_count || 0);
+  workflowCategoryError.value = "";
+  if (skillCount > 0) {
+    workflowCategoryError.value = `该分类下还有 ${skillCount} 个技能，不能删除分类`;
+    return;
+  }
+  if (workflowCategories.value.length <= 1) {
+    workflowCategoryError.value = "至少需要保留一个个人 Skill 分类";
+    return;
+  }
+  deleteConfirm.value = {
+    type: "workflow_category",
+    title: "删除个人 Skill 分类",
+    message: `确定删除分类「${category.name}」吗？删除后无法恢复。`,
+    target: category,
+    error: ""
+  };
+}
+
+async function changeWorkflowSkillCategory() {
+  const skill = workflowSkillDialog.value;
+  if (!skill?.workflowId || !workflowSkillCategoryId.value) return;
+  const previousCategoryId = skill.categoryId;
+  workflowSkillCategoryBusy.value = true;
+  workflowSkillDialogError.value = "";
+  try {
+    await updateBusinessWorkflowCategory(
+      currentUserId.value,
+      skill.workflowId,
+      workflowSkillCategoryId.value
+    );
+    await refreshSkills(currentUserId.value);
+    workflowSkillDialog.value = allSkills.value.find((item) => item.name === skill.name) || skill;
+  } catch (error) {
+    workflowSkillCategoryId.value = previousCategoryId;
+    workflowSkillDialogError.value = String(error?.message || error);
+  } finally {
+    workflowSkillCategoryBusy.value = false;
+  }
 }
 
 function confirmWorkflowSkill() {
@@ -1454,6 +1598,7 @@ function openWorkflowSaveDialog(turn) {
   }
   workflowSaveForm.value = {
     name: String(candidate.suggested_name || "业务数据查询"),
+    categoryId: workflowDefaultCategoryId.value || workflowCategories.value[0]?.id || "",
     days: Number(candidate.default_inputs?.days || 7),
     output: String(candidate.default_inputs?.output || "table")
   };
@@ -1475,6 +1620,10 @@ async function confirmWorkflowSave() {
     workflowSaveError.value = "Skill 名称不能为空";
     return;
   }
+  if (!workflowSaveForm.value.categoryId) {
+    workflowSaveError.value = "请选择 Skill 分类";
+    return;
+  }
   if (!Number.isInteger(days) || days < 1 || days > 366) {
     workflowSaveError.value = "查询天数必须在 1 到 366 之间";
     return;
@@ -1485,6 +1634,7 @@ async function confirmWorkflowSave() {
     const saved = await saveBusinessWorkflowSkill(currentUserId.value, {
       run_id: turn.runId,
       name,
+      category_id: workflowSaveForm.value.categoryId,
       default_inputs: { days, output: workflowSaveForm.value.output }
     });
     turn.workflowSavedSkill = saved.skill || null;
@@ -2760,11 +2910,37 @@ async function confirmDelete() {
     } else if (current.type === "job" && currentUserId.value) {
       await deleteJob(currentUserId.value, current.target.id);
       await loadJobs();
+    } else if (current.type === "workflow_skill" && currentUserId.value) {
+      const skill = current.target;
+      await deleteBusinessWorkflowSkill(currentUserId.value, skill.workflowId);
+      selectedSkillNames.value = selectedSkillNames.value.filter((name) => name !== skill.name);
+      const nextInputs = { ...selectedSkillInputs.value };
+      delete nextInputs[skill.name];
+      selectedSkillInputs.value = nextInputs;
+      if (workflowSkillDialog.value?.name === skill.name) closeWorkflowSkillDialog();
+      await Promise.all([refreshSkills(currentUserId.value), refreshMySkills()]);
+    } else if (current.type === "workflow_category" && currentUserId.value) {
+      applyWorkflowCategoryResponse(
+        await deleteBusinessWorkflowCategory(currentUserId.value, current.target.id)
+      );
     }
     deleteConfirm.value = null;
+  } catch (error) {
+    current.error = String(error?.message || error);
   } finally {
     deleteConfirmBusy.value = false;
   }
+}
+
+function requestWorkflowSkillDelete(skill) {
+  if (!skill?.workflowId || isSkillInstalled(skill.name)) return;
+  deleteConfirm.value = {
+    type: "workflow_skill",
+    title: "删除个人 Skill",
+    message: `确定删除个人 Skill「${skill.displayName}」吗？删除后无法恢复。`,
+    target: skill,
+    error: ""
+  };
 }
 
 function selectTaskFilter(filterKey) {
@@ -4275,7 +4451,7 @@ function iconPath(name) {
                 <p>{{ skill.displayDescription }}</p>
               </div>
               <button class="skill-uninstall-btn" type="button" @click.stop="toggleInstallSkill(skill.name)">
-                {{ t("remove") }}
+                {{ t("uninstall") }}
               </button>
             </article>
           </div>
@@ -4324,6 +4500,14 @@ function iconPath(name) {
               >
                 {{ localizedCategory(category) }}
               </button>
+              <button
+                v-if="activeSkillView === 'mine'"
+                class="skill-category-manage-button"
+                type="button"
+                title="分类管理"
+                aria-label="分类管理"
+                @click="openWorkflowCategoryManager"
+              >+</button>
             </div>
           </div>
 
@@ -4343,14 +4527,26 @@ function iconPath(name) {
                 <p>{{ skill.displayDescription }}</p>
                 <span class="skill-cat-tag">{{ localizedCategory(skillDisplayCat(skill)) }}<template v-if="skill.version"> · v{{ skill.version }}</template></span>
               </div>
-              <button
-                class="skill-install-btn"
-                type="button"
-                :class="{ installed: isSkillInstalled(skill.name) }"
-                @click.stop="toggleInstallSkill(skill.name)"
-              >
-                {{ isSkillInstalled(skill.name) ? t("installed") : t("install") }}
-              </button>
+              <div class="skill-card-actions">
+                <button
+                  v-if="activeSkillView === 'mine' && skill.source === 'business_workflow' && !isSkillInstalled(skill.name)"
+                  class="skill-delete-btn"
+                  type="button"
+                  title="删除技能"
+                  :aria-label="`删除技能 ${skill.displayName}`"
+                  @click.stop="requestWorkflowSkillDelete(skill)"
+                >
+                  <img :src="deleteIcon" alt="" aria-hidden="true" />
+                </button>
+                <button
+                  class="skill-install-btn"
+                  type="button"
+                  :class="{ installed: isSkillInstalled(skill.name) }"
+                  @click.stop="toggleInstallSkill(skill.name)"
+                >
+                  {{ activeSkillView === 'mine' && isSkillInstalled(skill.name) ? t("uninstall") : isSkillInstalled(skill.name) ? t("installed") : t("install") }}
+                </button>
+              </div>
             </article>
             <p v-if="!currentSkillItems.length" class="skill-empty-hint">
               {{ activeSkillView === "mine" ? t("noMySkills") : t("noSkillMatch") }}
@@ -4612,6 +4808,18 @@ function iconPath(name) {
             <p v-else class="workflow-skill-description">
               {{ workflowSkillDialog.displayDescription || workflowSkillDialog.description }}
             </p>
+            <label>
+              <span>所属分类</span>
+              <select
+                v-model="workflowSkillCategoryId"
+                :disabled="workflowSkillCategoryBusy"
+                @change="changeWorkflowSkillCategory"
+              >
+                <option v-for="category in workflowCategories" :key="category.id" :value="category.id">
+                  {{ category.name }}
+                </option>
+              </select>
+            </label>
             <label v-for="input in workflowSkillDialog.inputSchema" :key="input.name">
               <span>{{ input.label || input.name }}</span>
               <input
@@ -4653,6 +4861,14 @@ function iconPath(name) {
             <label>
               <span>Skill 名称</span>
               <input v-model="workflowSaveForm.name" type="text" maxlength="120" required />
+            </label>
+            <label>
+              <span>分类</span>
+              <select v-model="workflowSaveForm.categoryId" required>
+                <option v-for="category in workflowCategories" :key="category.id" :value="category.id">
+                  {{ category.name }}
+                </option>
+              </select>
             </label>
             <label>
               <span>查询天数</span>
@@ -4708,6 +4924,44 @@ function iconPath(name) {
         </section>
       </div>
 
+      <div v-if="workflowCategoryDialogOpen" class="automation-form-overlay" @click.self="closeWorkflowCategoryManager">
+        <section class="workflow-skill-modal workflow-category-modal" role="dialog" aria-modal="true" aria-labelledby="workflowCategoryTitle">
+          <header>
+            <div>
+              <span>我的技能</span>
+              <h2 id="workflowCategoryTitle">分类管理</h2>
+            </div>
+            <button type="button" title="关闭" aria-label="关闭" :disabled="workflowCategoryBusy" @click="closeWorkflowCategoryManager">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
+          </header>
+          <div class="workflow-category-content">
+            <form class="workflow-category-create" @submit.prevent="addWorkflowCategory">
+              <label>
+                <span>新增分类</span>
+                <input v-model="workflowCategoryNewName" type="text" maxlength="32" placeholder="输入分类名称" required />
+              </label>
+              <button type="submit" class="solid-button" :disabled="workflowCategoryBusy">添加</button>
+            </form>
+            <p v-if="workflowCategoryError" class="workflow-dialog-error">{{ workflowCategoryError }}</p>
+            <ul class="workflow-category-list">
+              <li v-for="category in workflowCategories" :key="category.id">
+                <template v-if="workflowCategoryRenamingId === category.id">
+                  <input v-model="workflowCategoryRenameName" type="text" maxlength="32" @keyup.enter="confirmWorkflowCategoryRename(category)" />
+                  <button type="button" :disabled="workflowCategoryBusy" @click="confirmWorkflowCategoryRename(category)">确定</button>
+                  <button type="button" :disabled="workflowCategoryBusy" @click="workflowCategoryRenamingId = ''">取消</button>
+                </template>
+                <template v-else>
+                  <span><strong>{{ category.name }}</strong><small>{{ category.skill_count }} 个技能</small></span>
+                  <button type="button" :disabled="workflowCategoryBusy" @click="startWorkflowCategoryRename(category)">改名</button>
+                  <button class="danger" type="button" :disabled="workflowCategoryBusy" @click="removeWorkflowCategory(category)">删除</button>
+                </template>
+              </li>
+            </ul>
+          </div>
+        </section>
+      </div>
+
       <div v-if="pendingApproval" class="app-confirm-overlay" @click.self="dismissApprovalAsDenied">
         <section class="app-confirm-dialog app-approval-dialog" role="dialog" aria-modal="true" aria-labelledby="appApprovalTitle">
           <button
@@ -4749,6 +5003,7 @@ function iconPath(name) {
           <span class="app-confirm-icon"><img class="app-raster-icon app-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
           <h2 id="appDeleteConfirmTitle">{{ deleteConfirm.title }}</h2>
           <p>{{ deleteConfirm.message }}</p>
+          <p v-if="deleteConfirm.error" class="workflow-dialog-error">{{ deleteConfirm.error }}</p>
           <footer>
             <button class="app-confirm-cancel" type="button" :disabled="deleteConfirmBusy" @click="closeDeleteConfirm">
               取消

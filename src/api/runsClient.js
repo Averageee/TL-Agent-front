@@ -179,6 +179,64 @@ export async function saveBusinessWorkflowSkill(sessionKey, payload) {
   return json;
 }
 
+/** 删除当前用户一个已卸载的个人业务工作流 Skill。 */
+export async function deleteBusinessWorkflowSkill(sessionKey, workflowId) {
+  const res = await fetch(`/api/business-workflows/${encodeURIComponent(workflowId)}`, {
+    method: "DELETE",
+    headers: sessionIdentityHeaders(sessionKey)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || json.error || `删除失败 ${res.status}`);
+  return json;
+}
+
+export async function fetchBusinessWorkflowCategories(sessionKey) {
+  const response = await fetch("/api/business-workflow-categories", {
+    cache: "no-store",
+    headers: businessSystemHeaders(sessionKey)
+  });
+  const body = await businessSystemResponse(response, "加载个人 Skill 分类失败");
+  return {
+    categories: Array.isArray(body.categories) ? body.categories : [],
+    defaultCategoryId: String(body.default_category_id || "")
+  };
+}
+
+export async function createBusinessWorkflowCategory(sessionKey, name) {
+  const response = await fetch("/api/business-workflow-categories", {
+    method: "POST",
+    headers: businessSystemHeaders(sessionKey, true),
+    body: JSON.stringify({ name })
+  });
+  return businessSystemResponse(response, "新增个人 Skill 分类失败");
+}
+
+export async function renameBusinessWorkflowCategory(sessionKey, categoryId, name) {
+  const response = await fetch(`/api/business-workflow-categories/${encodeURIComponent(categoryId)}`, {
+    method: "PATCH",
+    headers: businessSystemHeaders(sessionKey, true),
+    body: JSON.stringify({ name })
+  });
+  return businessSystemResponse(response, "修改个人 Skill 分类失败");
+}
+
+export async function deleteBusinessWorkflowCategory(sessionKey, categoryId) {
+  const response = await fetch(`/api/business-workflow-categories/${encodeURIComponent(categoryId)}`, {
+    method: "DELETE",
+    headers: businessSystemHeaders(sessionKey)
+  });
+  return businessSystemResponse(response, "删除个人 Skill 分类失败");
+}
+
+export async function updateBusinessWorkflowCategory(sessionKey, workflowId, categoryId) {
+  const response = await fetch(`/api/business-workflows/${encodeURIComponent(workflowId)}`, {
+    method: "PATCH",
+    headers: businessSystemHeaders(sessionKey, true),
+    body: JSON.stringify({ category_id: categoryId })
+  });
+  return businessSystemResponse(response, "修改 Skill 分类失败");
+}
+
 // ── 用户自助技能("安装"集合,按工号隔离;opt-in) ──────────────────────
 
 /** 拉取当前工号已安装的技能名列表(GET /api/my-skills)。失败返回 []。 */

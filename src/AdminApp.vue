@@ -2789,8 +2789,7 @@ function countSkillsInCategory(cat) {
 }
 function openSkillCatManager(returnToSkill = false) {
   if (!SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter.value)) {
-    webSkillError.value = "请先在右上角选择水务业务、通用能力或平台工具，再管理该领域的二级分类。";
-    return;
+    adminSkillDomainFilter.value = SKILL_DOMAIN_GENERAL;
   }
   catCreateReturnToSkill.value = returnToSkill;
   skillCatNewName.value = "";
@@ -3946,8 +3945,7 @@ function iconPath(name) {
             <button
               class="admin-secondary-button"
               type="button"
-              :disabled="!SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter)"
-              :title="SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter) ? `管理${adminSkillDomainFilter}的二级分类` : '请先选择具体一级领域'"
+              :title="SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter) ? `管理${adminSkillDomainFilter}的二级分类` : '管理通用能力的二级分类'"
               @click="openSkillCatManager(false)"
             >分类</button>
             <button class="admin-primary-button" type="button" @click="openSkillCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
