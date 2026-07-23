@@ -4289,6 +4289,15 @@ pre {
   background: #fbfbfc;
 }
 
+.workflow-card-clickable {
+  cursor: pointer;
+}
+
+.workflow-card-clickable:focus-visible {
+  outline: 2px solid #159b7d;
+  outline-offset: 2px;
+}
+
 .skill-logo {
   display: grid;
   width: 40px;
@@ -4501,6 +4510,26 @@ pre {
   min-height: 0;
   padding-top: 12px;
   overflow: hidden;
+}
+
+.skill-view-tabs {
+  gap: 24px;
+}
+
+.skill-view-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  color: #a1a1a1;
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+
+.skill-view-tabs button.active,
+.skill-view-tabs button:hover {
+  color: #151a24;
 }
 
 .skill-market-bar {
@@ -5041,8 +5070,10 @@ pre {
 }
 
 .workflow-skill-modal {
+  display: flex;
   width: min(520px, calc(100vw - 36px));
   max-height: calc(100vh - 36px);
+  flex-direction: column;
   overflow: hidden;
   color: #111827;
   border-radius: 12px;
@@ -5098,9 +5129,36 @@ pre {
 
 .workflow-skill-modal form {
   display: grid;
+  min-height: 0;
   gap: 16px;
   padding: 20px;
   overflow-y: auto;
+}
+
+.workflow-skill-instructions {
+  max-height: min(300px, 42vh);
+  padding: 14px 16px;
+  overflow-y: auto;
+  color: #344054;
+  border: 1px solid #e4e7ec;
+  border-radius: 7px;
+  background: #f9fafb;
+  font-size: 14px;
+}
+
+.workflow-skill-instructions > :first-child {
+  margin-top: 0;
+}
+
+.workflow-skill-instructions > :last-child {
+  margin-bottom: 0;
+}
+
+.workflow-skill-description {
+  margin: 0;
+  color: #475467;
+  font-size: 14px;
+  line-height: 1.65;
 }
 
 .workflow-skill-modal form > label {
@@ -5165,6 +5223,47 @@ pre {
   border-radius: 6px;
   background: #f9fafb;
   font-size: 12px;
+}
+
+.workflow-replay-content {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.workflow-replay-content > p {
+  margin: 0;
+  color: #475467;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.workflow-replay-query {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  border: 1px solid #e4e7ec;
+  border-radius: 7px;
+  background: #f9fafb;
+}
+
+.workflow-replay-query span {
+  color: #667085;
+  font-size: 12px;
+}
+
+.workflow-replay-query strong {
+  overflow-wrap: anywhere;
+  color: #1d2939;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.workflow-replay-content footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 .automation-form-modal {

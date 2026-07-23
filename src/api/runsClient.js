@@ -23,7 +23,7 @@ function sessionIdentityHeaders(sessionKey, extra = {}) {
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
  */
-export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, skillInputs, teamMembers, knowledgeBases, attachmentIds }) {
+export async function startRun({ input, sessionId, conversationHistory, sessionKey, model, instructions, toolsets, skills, skillInputs, teamMembers, knowledgeBases, attachmentIds, captureWorkflow }) {
   const body = {
     input,
     session_id: sessionId,
@@ -45,6 +45,7 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
   // 知识库(可选,阶段3a):授权这些公共库供本次 run 检索,后端确保 kb_search 工具可用 + 注入范围。
   if (Array.isArray(knowledgeBases) && knowledgeBases.length) body.knowledge_bases = knowledgeBases;
   if (Array.isArray(attachmentIds) && attachmentIds.length) body.attachment_ids = attachmentIds;
+  if (captureWorkflow === true) body.capture_workflow = true;
   const res = await fetch("/v1/runs", {
     method: "POST",
     headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
