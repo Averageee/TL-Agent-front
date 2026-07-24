@@ -28,11 +28,6 @@ import {
   loginWebUser,
   fetchCurrentWebUser,
   logoutWebUser,
-  fetchBusinessSystems,
-  saveBusinessSystem,
-  discoverBusinessSystem,
-  testBusinessSystem,
-  deleteBusinessSystem,
   saveBusinessWorkflowSkill,
   deleteBusinessWorkflowSkill,
   fetchBusinessWorkflowCategories,
@@ -60,7 +55,6 @@ const sections = computed(() => [
   { key: "home", label: t("newTask"), icon: "checkSquare" },
   { key: "experts", label: t("experts"), icon: "expert" },
   { key: "skills", label: t("skills"), icon: "skills" },
-  { key: "business", label: currentLocale.value === "en-US" ? "Business systems" : "业务系统", icon: "server" },
   { key: "automation", label: t("automation"), icon: "automation" }
 ]);
 
@@ -529,10 +523,6 @@ async function doLogout() {
   tasks.value = []; // 清内存,避免残留到下一个登录用户
   activateTask(null);
   jobs.value = []; // 同上:清定时任务残留,避免跨工号串
-  businessSystems.value = [];
-  businessSystemForm.value.password = "";
-  businessSystemForm.value.token = "";
-  businessSystemForm.value.apiKey = "";
   mySkillNames.value = []; // 清已安装技能,避免跨工号串
   selectedSkillNames.value = []; // 清聊天已选技能
   selectedSkillInputs.value = {};
@@ -1163,26 +1153,6 @@ const expertFormOpen = ref(false);
 const automationFormOpen = ref(false);
 const automationError = ref("");
 const jobs = ref([]); // 当前工号的定时任务(按工号隔离)
-const businessSystems = ref([]);
-const businessSystemsLoading = ref(false);
-const businessSystemCreateBusy = ref(false);
-const businessSystemRowBusyId = ref("");
-const businessSystemError = ref("");
-const businessSystemSuccess = ref("");
-const businessSystemProgress = ref("");
-const businessSystemFormElement = ref(null);
-const businessSystemFieldErrors = ref({});
-const businessSystemForm = ref({
-  name: "",
-  baseUrl: "",
-  authType: "form",
-  username: "",
-  password: "",
-  token: "",
-  apiKey: "",
-  apiKeyHeader: "X-API-Key",
-  verifyTls: true,
-});
 const jobOutputOpen = ref(false);
 const jobOutputJob = ref(null);
 const jobOutputRuns = ref([]);
@@ -2045,211 +2015,7 @@ function selectSection(section) {
   taskFilterOpen.value = false;
   activeSection.value = section;
   if (section === "skills") refreshSkills(currentUserId.value);
-  if (section === "business") loadBusinessSystems();
   if (section === "automation") loadJobs();
-}
-
-async function loadBusinessSystems({ clearMessages = true } = {}) {
-  if (!currentUserId.value) {
-    businessSystems.value = [];
-    return;
-  }
-  businessSystemsLoading.value = true;
-  if (clearMessages) {
-    businessSystemError.value = "";
-    businessSystemSuccess.value = "";
-  }
-  try {
-    businessSystems.value = await fetchBusinessSystems(currentUserId.value);
-  } catch (error) {
-    businessSystemError.value = String(error?.message || error);
-  } finally {
-    businessSystemsLoading.value = false;
-  }
-}
-
-function resetBusinessSystemForm() {
-  businessSystemForm.value = {
-    name: "",
-    baseUrl: "",
-    authType: "form",
-    username: "",
-    password: "",
-    token: "",
-    apiKey: "",
-    apiKeyHeader: "X-API-Key",
-    verifyTls: true,
-  };
-  businessSystemFieldErrors.value = {};
-}
-
-function syncBusinessSystemFormFromDom() {
-  if (!businessSystemFormElement.value) return;
-  const values = new FormData(businessSystemFormElement.value);
-  const fields = {
-    name: "name",
-    baseUrl: "baseUrl",
-    authType: "authType",
-    username: "username",
-    password: "password",
-    token: "token",
-    apiKeyHeader: "apiKeyHeader",
-    apiKey: "apiKey",
-  };
-  Object.entries(fields).forEach(([name, key]) => {
-    if (values.has(name)) businessSystemForm.value[key] = String(values.get(name) || "");
-  });
-}
-
-function clearBusinessSystemFieldError(field) {
-  if (!businessSystemFieldErrors.value[field]) return;
-  const errors = { ...businessSystemFieldErrors.value };
-  delete errors[field];
-  businessSystemFieldErrors.value = errors;
-}
-
-function validateBusinessSystemConnection(form) {
-  const errors = {};
-  const name = form.name.trim();
-  const baseUrl = form.baseUrl.trim();
-  if (!name) errors.name = "请输入系统名称";
-  if (!baseUrl) {
-    errors.baseUrl = "请输入系统地址";
-  } else {
-    try {
-      const parsed = new URL(baseUrl);
-      if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
-        errors.baseUrl = "请输入完整的 http:// 或 https:// 地址";
-      } else if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-        errors.baseUrl = "地址不能包含账号、密码、查询参数或锚点";
-      }
-    } catch {
-      errors.baseUrl = "地址格式不正确，请输入完整 URL";
-    }
-  }
-  if (["form", "basic"].includes(form.authType)) {
-    if (!form.username.trim()) errors.username = "请输入用户名";
-    if (!form.password) errors.password = "请输入密码";
-  }
-  if (form.authType === "bearer" && !form.token) errors.token = "请输入 Bearer Token";
-  if (form.authType === "api_key") {
-    if (!form.apiKeyHeader.trim()) errors.apiKeyHeader = "请输入 Header 名称";
-    if (!form.apiKey) errors.apiKey = "请输入 API Key";
-  }
-  return errors;
-}
-
-async function createBusinessSystemConnection() {
-  syncBusinessSystemFormFromDom();
-  const form = businessSystemForm.value;
-  const name = form.name.trim();
-  const baseUrl = form.baseUrl.trim();
-  if (businessSystemCreateBusy.value) return;
-  if (businessSystemRowBusyId.value) {
-    businessSystemError.value = "正在处理已有连接，请稍后再新增系统。";
-    businessSystemSuccess.value = "";
-    businessSystemProgress.value = "";
-    return;
-  }
-  const validationErrors = validateBusinessSystemConnection(form);
-  businessSystemFieldErrors.value = validationErrors;
-  if (Object.keys(validationErrors).length) {
-    businessSystemError.value = Object.values(validationErrors)[0];
-    businessSystemSuccess.value = "";
-    businessSystemProgress.value = "";
-    return;
-  }
-  const systemId = `business-${Date.now().toString(36)}`;
-  businessSystemCreateBusy.value = true;
-  businessSystemError.value = "";
-  businessSystemSuccess.value = "";
-  businessSystemProgress.value = "正在安全连接并受控发现只读接口...";
-  try {
-    const connected = await saveBusinessSystem(currentUserId.value, {
-      system_id: systemId,
-      name,
-      base_url: baseUrl,
-      connector_type: "rest_json",
-      auth_type: form.authType,
-      username: form.username,
-      password: form.password,
-      token: form.token,
-      api_key: form.apiKey,
-      api_key_header: form.apiKeyHeader,
-      verify_tls: form.verifyTls,
-    });
-    resetBusinessSystemForm();
-    businessSystemSuccess.value = `连接成功，已发现 ${Number(connected.count || 0)} 个只读接口`;
-    await loadBusinessSystems({ clearMessages: false });
-  } catch (error) {
-    businessSystemError.value = `连接或发现失败，未保存记录：${String(error?.message || error)}`;
-  } finally {
-    businessSystemCreateBusy.value = false;
-    businessSystemProgress.value = "";
-  }
-}
-
-function beginBusinessSystemRowAction(system) {
-  if (!system?.id) return false;
-  if (businessSystemCreateBusy.value) {
-    businessSystemError.value = "正在新增业务系统，请稍后再操作已有连接。";
-    businessSystemSuccess.value = "";
-    return false;
-  }
-  if (businessSystemRowBusyId.value) {
-    businessSystemError.value = "另一项连接操作正在进行，请稍后再试。";
-    businessSystemSuccess.value = "";
-    return false;
-  }
-  businessSystemRowBusyId.value = system.id;
-  businessSystemError.value = "";
-  businessSystemSuccess.value = "";
-  return true;
-}
-
-function canRediscoverBusinessSystem(system) {
-  const operations = Array.isArray(system?.operations) ? system.operations : [];
-  return !operations.length || operations.some((operation) => operation?.source !== "manual");
-}
-
-async function testBusinessSystemConnection(system) {
-  if (!beginBusinessSystemRowAction(system)) return;
-  try {
-    const tested = await testBusinessSystem(currentUserId.value, system.id);
-    businessSystemSuccess.value = `${system.name} 连接正常，已通过 ${tested.operation_id} 读取 ${Number(tested.count || 0)} 条记录`;
-  } catch (error) {
-    businessSystemError.value = String(error?.message || error);
-  } finally {
-    businessSystemRowBusyId.value = "";
-  }
-}
-
-async function refreshBusinessSystemDiscovery(system) {
-  if (!beginBusinessSystemRowAction(system)) return;
-  try {
-    const discovered = await discoverBusinessSystem(currentUserId.value, system.id);
-    businessSystemSuccess.value = `${system.name} 已发现 ${Number(discovered.count || 0)} 个只读接口`;
-    await loadBusinessSystems({ clearMessages: false });
-  } catch (error) {
-    businessSystemError.value = String(error?.message || error);
-  } finally {
-    businessSystemRowBusyId.value = "";
-  }
-}
-
-async function removeBusinessSystemConnection(system) {
-  if (!system?.id) return;
-  if (!window.confirm(`确认删除业务系统“${system.name}”及其连接凭据？`)) return;
-  if (!beginBusinessSystemRowAction(system)) return;
-  try {
-    await deleteBusinessSystem(currentUserId.value, system.id);
-    businessSystemSuccess.value = `${system.name} 已删除`;
-    await loadBusinessSystems({ clearMessages: false });
-  } catch (error) {
-    businessSystemError.value = String(error?.message || error);
-  } finally {
-    businessSystemRowBusyId.value = "";
-  }
 }
 
 async function selectTask(task) {
@@ -4553,105 +4319,6 @@ function iconPath(name) {
             </p>
           </div>
         </section>
-      </section>
-
-      <section v-show="activeSection === 'business'" class="screen business-screen active">
-        <header class="business-header">
-          <div>
-            <h1>业务系统</h1>
-            <p>{{ businessSystems.length }} 个用户级连接</p>
-          </div>
-          <button class="business-refresh-button" type="button" :disabled="businessSystemsLoading" @click="loadBusinessSystems">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('refresh')" :key="path" :d="path" />
-            </svg>
-            刷新
-          </button>
-        </header>
-
-        <form ref="businessSystemFormElement" class="business-connection-form" novalidate @submit.prevent="createBusinessSystemConnection">
-          <label>系统名称
-            <input v-model="businessSystemForm.name" name="name" maxlength="100" placeholder="A 水厂" autocomplete="organization" :class="{ invalid: businessSystemFieldErrors.name }" :aria-invalid="!!businessSystemFieldErrors.name" @input="clearBusinessSystemFieldError('name')" />
-            <small v-if="businessSystemFieldErrors.name" class="business-field-error">{{ businessSystemFieldErrors.name }}</small>
-          </label>
-          <label class="business-address-field">系统地址
-            <input v-model="businessSystemForm.baseUrl" name="baseUrl" type="url" placeholder="https://system.example.com" autocomplete="url" :class="{ invalid: businessSystemFieldErrors.baseUrl }" :aria-invalid="!!businessSystemFieldErrors.baseUrl" @input="clearBusinessSystemFieldError('baseUrl')" />
-            <small v-if="businessSystemFieldErrors.baseUrl" class="business-field-error">{{ businessSystemFieldErrors.baseUrl }}</small>
-          </label>
-          <label>认证方式
-            <select v-model="businessSystemForm.authType" name="authType">
-              <option value="form">网页账号密码</option>
-              <option value="basic">HTTP Basic</option>
-              <option value="bearer">Bearer Token</option>
-              <option value="api_key">API Key</option>
-              <option value="none">无认证</option>
-            </select>
-          </label>
-          <template v-if="['form', 'basic'].includes(businessSystemForm.authType)">
-            <label>用户名
-              <input v-model="businessSystemForm.username" name="username" autocomplete="username" :class="{ invalid: businessSystemFieldErrors.username }" :aria-invalid="!!businessSystemFieldErrors.username" @input="clearBusinessSystemFieldError('username')" />
-              <small v-if="businessSystemFieldErrors.username" class="business-field-error">{{ businessSystemFieldErrors.username }}</small>
-            </label>
-            <label>密码
-              <input v-model="businessSystemForm.password" name="password" type="password" autocomplete="current-password" :class="{ invalid: businessSystemFieldErrors.password }" :aria-invalid="!!businessSystemFieldErrors.password" @input="clearBusinessSystemFieldError('password')" />
-              <small v-if="businessSystemFieldErrors.password" class="business-field-error">{{ businessSystemFieldErrors.password }}</small>
-            </label>
-          </template>
-          <label v-else-if="businessSystemForm.authType === 'bearer'">Token
-            <input v-model="businessSystemForm.token" name="token" type="password" autocomplete="off" :class="{ invalid: businessSystemFieldErrors.token }" :aria-invalid="!!businessSystemFieldErrors.token" @input="clearBusinessSystemFieldError('token')" />
-            <small v-if="businessSystemFieldErrors.token" class="business-field-error">{{ businessSystemFieldErrors.token }}</small>
-          </label>
-          <template v-else-if="businessSystemForm.authType === 'api_key'">
-            <label>Header
-              <input v-model="businessSystemForm.apiKeyHeader" name="apiKeyHeader" autocomplete="off" :class="{ invalid: businessSystemFieldErrors.apiKeyHeader }" :aria-invalid="!!businessSystemFieldErrors.apiKeyHeader" @input="clearBusinessSystemFieldError('apiKeyHeader')" />
-              <small v-if="businessSystemFieldErrors.apiKeyHeader" class="business-field-error">{{ businessSystemFieldErrors.apiKeyHeader }}</small>
-            </label>
-            <label>API Key
-              <input v-model="businessSystemForm.apiKey" name="apiKey" type="password" autocomplete="off" :class="{ invalid: businessSystemFieldErrors.apiKey }" :aria-invalid="!!businessSystemFieldErrors.apiKey" @input="clearBusinessSystemFieldError('apiKey')" />
-              <small v-if="businessSystemFieldErrors.apiKey" class="business-field-error">{{ businessSystemFieldErrors.apiKey }}</small>
-            </label>
-          </template>
-          <label class="business-tls-field"><input v-model="businessSystemForm.verifyTls" type="checkbox" />校验 TLS 证书</label>
-          <button
-            class="business-connect-button"
-            type="submit"
-            :disabled="businessSystemCreateBusy"
-            :aria-busy="businessSystemCreateBusy"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path v-for="path in iconPath('plus')" :key="path" :d="path" />
-            </svg>
-            {{ businessSystemCreateBusy ? '正在连接' : '连接并发现' }}
-          </button>
-        </form>
-
-        <p v-if="businessSystemProgress" class="business-message info" aria-live="polite">{{ businessSystemProgress }}</p>
-        <p v-if="businessSystemError" class="business-message error" aria-live="assertive">{{ businessSystemError }}</p>
-        <p v-if="businessSystemSuccess" class="business-message success" aria-live="polite">{{ businessSystemSuccess }}</p>
-
-        <div class="business-system-table">
-          <div class="business-system-table-head" aria-hidden="true">
-            <span>系统</span><span>连接</span><span>只读接口</span><span>操作</span>
-          </div>
-          <div v-for="system in businessSystems" :key="system.id" class="business-system-row">
-            <div class="business-system-name"><strong>{{ system.name }}</strong><small>{{ system.id }}</small></div>
-            <div class="business-system-connection"><code>{{ system.base_url }}</code><span>{{ system.auth_type }} · {{ system.credential_configured ? '凭据已配置' : '无凭据' }}</span></div>
-            <div class="business-system-operations"><strong>{{ system.operations?.length || 0 }}</strong><span>{{ system.operations?.[0]?.summary || '待发现' }}</span></div>
-            <div class="business-system-actions">
-              <button type="button" :disabled="businessSystemRowBusyId === system.id" title="测试连接" @click="testBusinessSystemConnection(system)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('link')" :key="path" :d="path" /></svg>
-              </button>
-              <button v-if="canRediscoverBusinessSystem(system)" type="button" :disabled="businessSystemRowBusyId === system.id" title="重新发现接口" @click="refreshBusinessSystemDiscovery(system)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
-              </button>
-              <button class="danger" type="button" :disabled="businessSystemRowBusyId === system.id" title="删除连接" @click="removeBusinessSystemConnection(system)">
-                <img :src="deleteIcon" alt="" />
-              </button>
-            </div>
-          </div>
-          <div v-if="!businessSystemsLoading && !businessSystems.length" class="business-system-empty">暂无业务系统连接</div>
-          <div v-if="businessSystemsLoading" class="business-system-empty">正在加载</div>
-        </div>
       </section>
 
       <section v-show="activeSection === 'automation'" class="screen automation-screen active">

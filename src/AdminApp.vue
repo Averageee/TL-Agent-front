@@ -70,6 +70,7 @@ import workbuddyMark from "./assets/workbuddy-mark.svg";
 import detailIcon from "./assets/icon-detail.png";
 import deleteIcon from "./assets/icon-delete.png";
 import uploadIcon from "./assets/icon-upload.png";
+import BusinessSystemsAdmin from "./BusinessSystemsAdmin.vue";
 import {
   localizedPluginDescription,
   localizedPluginName,
@@ -84,6 +85,7 @@ const tabs = [
   { key: "brand", label: "基础设置", icon: "palette" },
   { key: "models", label: "模型管理", icon: "bot" },
   { key: "databases", label: "数据库管理", icon: "database" },
+  { key: "business", label: "业务系统", icon: "database" },
   { key: "skills", label: "技能管理", icon: "box" },
   { key: "tools", label: "工具管理", icon: "bot" },
   { key: "experts", label: "专家管理", icon: "user" },
@@ -99,6 +101,7 @@ const ADMIN_TAB_PATHS = Object.freeze({
   brand: "/admin/settings",
   models: "/admin/models",
   databases: "/admin/databases",
+  business: "/admin/business-systems",
   skills: "/admin/skills",
   tools: "/admin/tools",
   experts: "/admin/experts",
@@ -2414,6 +2417,7 @@ const activeTitle = computed(() => {
   if (activeTab.value === "teams") return "专家团";
   if (activeTab.value === "knowledge") return "知识库";
   if (activeTab.value === "databases") return "数据库管理";
+  if (activeTab.value === "business") return "业务系统";
   if (activeTab.value === "users") return "用户管理";
   if (activeTab.value === "conversations") return conversationViewerUser.value
     ? `${conversationViewerUser.value.name}的会话`
@@ -3917,6 +3921,8 @@ function iconPath(name) {
           </footer>
         </section>
       </section>
+
+      <BusinessSystemsAdmin v-else-if="activeTab === 'business'" :admin-id="adminId" />
 
       <section v-else-if="activeTab === 'skills'" class="admin-page admin-skills-page" :class="{ 'admin-editor-active': activeEditorDialog === 'skill' }">
         <section v-if="activeEditorDialog !== 'skill'" class="admin-skill-classification">

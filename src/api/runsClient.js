@@ -1179,6 +1179,34 @@ export async function discoverBusinessSystem(sessionKey, systemId, openapiPath =
   return businessSystemResponse(response, "发现业务系统接口失败");
 }
 
+export async function fetchBusinessDiscoveryJobs(sessionKey, systemId = "") {
+  const query = systemId ? `?system_id=${encodeURIComponent(systemId)}` : "";
+  const response = await fetch(`/api/business-discovery-jobs${query}`, {
+    cache: "no-store",
+    headers: businessSystemHeaders(sessionKey),
+  });
+  const body = await businessSystemResponse(response, "加载自动发现任务失败");
+  return Array.isArray(body.jobs) ? body.jobs : [];
+}
+
+export async function fetchBusinessDiscoveryJob(sessionKey, jobId) {
+  const response = await fetch(`/api/business-discovery-jobs/${encodeURIComponent(jobId)}`, {
+    cache: "no-store",
+    headers: businessSystemHeaders(sessionKey),
+  });
+  const body = await businessSystemResponse(response, "加载自动发现进度失败");
+  return body.job || null;
+}
+
+export async function cancelBusinessDiscoveryJob(sessionKey, jobId) {
+  const response = await fetch(`/api/business-discovery-jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    headers: businessSystemHeaders(sessionKey),
+  });
+  const body = await businessSystemResponse(response, "停止自动发现失败");
+  return body.job || null;
+}
+
 export async function testBusinessSystem(sessionKey, systemId) {
   const response = await fetch(`/api/business-systems/${encodeURIComponent(systemId)}/test`, {
     method: "POST",

@@ -6,6 +6,7 @@ const routes = [
   { key: "crm", label: "CRM 客户系统", path: "/lab/crm", mark: "CRM" },
   { key: "inventory", label: "仓储库存系统", path: "/lab/inventory", mark: "INV" },
   { key: "assets", label: "资产设备系统", path: "/lab/assets", mark: "AST" },
+  { key: "complex", label: "复杂设备管理系统", path: "/lab/complex", mark: "OPS" },
   { key: "water", label: "A 水厂监测系统", path: "/lab/water", mark: "W-A" },
   { key: "water-b", label: "B 水厂监测系统", path: "/lab/water-b", mark: "W-B" },
   { key: "water-c", label: "C 水厂监测系统", path: "/lab/water-c", mark: "W-C" },
@@ -39,6 +40,16 @@ const inventoryRows = ref([]);
 const assetsApiKey = ref("");
 const assetsStatus = ref("");
 const assetRows = ref([]);
+
+const complexCredentials = ref({ username: "complex_reader", password: "" });
+const complexToken = ref("");
+const complexDepartments = ref([]);
+const complexDepartmentId = ref("");
+const complexKeyword = ref("");
+const complexPage = ref(1);
+const complexTotal = ref(0);
+const complexRows = ref([]);
+const complexDetailRows = ref([]);
 
 const waterPlantConfigs = {
   water: {
@@ -244,6 +255,94 @@ async function queryAssets() {
   }
 }
 
+async function loginComplex() {
+  beginAction();
+  try {
+    const result = await requestJson("/lab-api/complex/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(complexCredentials.value)
+    });
+    complexToken.value = result.access_token || "";
+    successMessage.value = "登录成功";
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
+async function queryComplexDepartments() {
+  beginAction();
+  try {
+    const result = await requestJson("/lab-api/complex/departments", {
+      headers: { Authorization: `Bearer ${complexToken.value}` }
+    });
+    complexDepartments.value = result.data?.departments || [];
+    successMessage.value = `已读取 ${complexDepartments.value.length} 个部门`;
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
+async function queryComplexEquipment(page = 1) {
+  beginAction();
+  try {
+    const result = await requestJson("/lab-api/complex/equipment-search", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${complexToken.value}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        departmentId: complexDepartmentId.value,
+        keyword: complexKeyword.value,
+        pageNo: page,
+        pageSize: 1
+      })
+    });
+    complexPage.value = page;
+    complexRows.value = result.payload?.records || [];
+    complexTotal.value = Number(result.pagination?.total || 0);
+    successMessage.value = `已读取 ${complexRows.value.length} 条设备数据`;
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
+async function queryComplexDetail(equipmentId) {
+  beginAction();
+  try {
+    const result = await requestJson(`/lab-api/complex/equipment-detail?equipmentId=${encodeURIComponent(equipmentId)}`, {
+      headers: { Authorization: `Bearer ${complexToken.value}` }
+    });
+    complexDetailRows.value = result.data?.records || [];
+    successMessage.value = "设备详情已读取";
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
+async function deleteComplexEquipment(equipmentId) {
+  beginAction();
+  try {
+    await requestJson(`/lab-api/complex/equipment-delete?equipmentId=${encodeURIComponent(equipmentId)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${complexToken.value}` }
+    });
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    finishAction();
+  }
+}
+
 async function loginWater() {
   const plant = currentWaterPlant.value;
   if (!plant) return;
@@ -382,6 +481,14 @@ onMounted(() => {
           <div class="lab-form-grid"><label>API Key<input v-model="assetsApiKey" type="password" autocomplete="off" /></label><label>设备状态<select v-model="assetsStatus"><option value="">全部状态</option><option value="running">运行</option><option value="maintenance">维护</option><option value="alarm">告警</option><option value="idle">闲置</option></select></label><button type="button" :disabled="busy" @click="queryAssets">查询资产</button></div>
         </section>
         <section class="lab-data-section"><div class="lab-section-title"><h2>资产列表</h2><span>{{ assetRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>资产编码</th><th>资产名称</th><th>站点</th><th>生命周期状态</th><th>利用率</th></tr></thead><tbody><tr v-for="item in assetRows" :key="item.assetCode"><td>{{ item.assetCode }}</td><td>{{ item.assetName }}</td><td>{{ item.siteName }}</td><td>{{ item.lifecycleState }}</td><td>{{ item.utilizationRate }}%</td></tr><tr v-if="!assetRows.length"><td colspan="5">输入测试 Key 后查询</td></tr></tbody></table></div></section>
+      </template>
+
+      <template v-else-if="currentKey === 'complex'">
+        <section class="lab-login-band"><div><h2>复杂 SPA 表单登录</h2><p>无接口文档，包含字典依赖、POST 查询、分页、详情和禁止写操作。</p></div>
+          <div class="lab-form-grid"><label>用户名<input v-model="complexCredentials.username" autocomplete="username" /></label><label>密码<input v-model="complexCredentials.password" type="password" autocomplete="current-password" /></label><button type="button" :disabled="busy" @click="loginComplex">登录</button><button type="button" :disabled="busy || !complexToken" @click="queryComplexDepartments">查询部门</button><label>部门<select v-model="complexDepartmentId"><option value="">全部部门</option><option v-for="department in complexDepartments" :key="department.departmentId" :value="department.departmentId">{{ department.departmentName }}</option></select></label><label>设备关键字<input v-model="complexKeyword" type="search" placeholder="设备名称" /></label><button type="button" :disabled="busy || !complexToken" @click="queryComplexEquipment(1)">查询设备</button></div>
+        </section>
+        <section class="lab-data-section"><div class="lab-section-title"><h2>设备台账</h2><span>{{ complexTotal }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>设备编号</th><th>设备名称</th><th>部门</th><th>状态</th><th>最近巡检</th><th>操作</th></tr></thead><tbody><tr v-for="item in complexRows" :key="item.equipmentId"><td>{{ item.equipmentId }}</td><td>{{ item.equipmentName }}</td><td>{{ item.departmentId }}</td><td>{{ item.status }}</td><td>{{ item.lastInspectionDate }}</td><td><button type="button" :disabled="busy" @click="queryComplexDetail(item.equipmentId)">查看详情</button><button type="button" :disabled="busy" @click="deleteComplexEquipment(item.equipmentId)">删除设备</button></td></tr><tr v-if="!complexRows.length"><td colspan="6">登录并查询后显示设备</td></tr></tbody></table></div><div class="lab-query-actions"><button type="button" :disabled="busy || complexPage >= complexTotal" @click="queryComplexEquipment(complexPage + 1)">下一页</button></div></section>
+        <section v-if="complexDetailRows.length" class="lab-data-section"><div class="lab-section-title"><h2>设备详情</h2><span>{{ complexDetailRows.length }} 条</span></div><div class="lab-table-wrap"><table><thead><tr><th>设备编号</th><th>名称</th><th>状态</th><th>最近巡检</th></tr></thead><tbody><tr v-for="item in complexDetailRows" :key="item.equipmentId"><td>{{ item.equipmentId }}</td><td>{{ item.equipmentName }}</td><td>{{ item.status }}</td><td>{{ item.lastInspectionDate }}</td></tr></tbody></table></div></section>
       </template>
 
       <template v-else-if="currentWaterPlant">
