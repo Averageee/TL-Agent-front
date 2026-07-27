@@ -103,6 +103,9 @@ async function loadSystems({ clearMessages = true, polling = false } = {}) {
       if (!running && latestJob?.status === "failed") {
         errorMessage.value = latestJob.error || "自动发现失败";
       }
+      if (!running && latestJob?.status === "cancelled") {
+        errorMessage.value = "初次注册已停止，临时连接未保留";
+      }
     }
   } catch (error) {
     errorMessage.value = String(error?.message || error);
@@ -209,7 +212,7 @@ async function createConnection() {
     });
     resetForm();
     rememberJob(connected.job);
-    successMessage.value = "连接已保存，自动发现已启动";
+    successMessage.value = "临时连接已保存，自动发现成功后才会正式启用";
     progressMessage.value = connected.job?.message || "等待自动发现";
     await loadSystems({ clearMessages: false });
   } catch (error) {
@@ -358,7 +361,7 @@ onBeforeUnmount(() => window.clearTimeout(pollTimer));
       </div>
       <div v-for="system in systems" :key="system.id" class="system-row">
         <div class="system-name"><strong>{{ system.name }}</strong><small>{{ system.id }}</small></div>
-        <div class="system-connection"><code>{{ system.base_url }}</code><span>{{ system.auth_type }} · {{ system.credential_configured ? '凭据已配置' : '无凭据' }}</span></div>
+        <div class="system-connection"><code>{{ system.base_url }}</code><span>{{ system.status === 'provisioning' ? '等待自动发现' : system.auth_type }} · {{ system.credential_configured ? '凭据已配置' : '无凭据' }}</span></div>
         <div class="system-operations"><strong>{{ system.operations?.length || 0 }}</strong><span :class="{ 'job-status': isSystemDiscovering(system) }">{{ jobSummary(system) }}</span></div>
         <div class="row-actions">
           <button type="button" :disabled="rowBusyId === system.id || isSystemDiscovering(system)" @click="testConnection(system)">测试</button>

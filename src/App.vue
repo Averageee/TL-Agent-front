@@ -1673,9 +1673,11 @@ const visibleConversationTurns = computed(() => {
   const start = Math.min(visibleTurnStart.value, Math.max(0, turns.length - 1));
   return turns.slice(start).map((turn, offset) => ({ turn, index: start + offset }));
 });
-const activeRunningTurn = computed(() => {
+const activeStoppableTurn = computed(() => {
   const turns = liveConversation.value?.turns || [];
-  return [...turns].reverse().find((turn) => turn.status === "running" && turn.runId) || null;
+  return [...turns].reverse().find((turn) => (
+    (turn.status === "running" && turn.runId) || Boolean(turn.answerQueue)
+  )) || null;
 });
 const stoppingRunId = ref("");
 const pendingApproval = ref(null);
@@ -1736,13 +1738,16 @@ async function respondToApproval(choice) {
 }
 
 async function stopActiveRun() {
-  const turn = activeRunningTurn.value;
-  if (!turn || !currentUserId.value || stoppingRunId.value) return;
+  const turn = activeStoppableTurn.value;
+  if (!turn || stoppingRunId.value) return;
+  const backendRunning = turn.status === "running" && Boolean(turn.runId);
   const runId = turn.runId;
-  stoppingRunId.value = runId;
 
   stopAnswerTypewriter(turn);
   stopReasoningTypewriter(turn);
+  if (!backendRunning) return;
+  if (!currentUserId.value) return;
+  stoppingRunId.value = runId;
   runEventStreamAborts.get(turn)?.();
   runEventStreamAborts.delete(turn);
   turn.status = "failed";
@@ -2267,7 +2272,7 @@ function sendFollowup() {
   const conv = currentTask?.conversation;
   if (!conv || !conv.live) return;
   const last = conv.turns[conv.turns.length - 1];
-  if (last && last.status === "running") return;
+  if (last && (last.status === "running" || last.answerQueue)) return;
   if (requestsWorkflowSave(text)) {
     const candidateTurn = [...conv.turns].reverse().find(
       (turn) => turn.workflowCandidate?.eligible
@@ -3780,7 +3785,7 @@ function iconPath(name) {
             <h1>{{ activeTask }}</h1>
           </div>
           <div class="header-actions">
-            <button v-if="activeRunningTurn" class="ghost-button" type="button" @click="stopActiveRun">{{ t("pause") }}</button>
+            <button v-if="activeStoppableTurn" class="ghost-button" type="button" @click="stopActiveRun">{{ t("pause") }}</button>
           </div>
         </header>
 
@@ -4006,14 +4011,14 @@ function iconPath(name) {
             </div>
             <button
               class="send-button followup-send"
-              :class="{ 'is-stop': activeRunningTurn || stoppingRunId }"
+              :class="{ 'is-stop': activeStoppableTurn || stoppingRunId }"
               type="button"
-              :aria-label="activeRunningTurn || stoppingRunId ? t('stopGenerating') : t('send')"
-              :title="activeRunningTurn || stoppingRunId ? t('stopGenerating') : t('send')"
+              :aria-label="activeStoppableTurn || stoppingRunId ? t('stopGenerating') : t('send')"
+              :title="activeStoppableTurn || stoppingRunId ? t('stopGenerating') : t('send')"
               :disabled="Boolean(stoppingRunId)"
-              @click="activeRunningTurn ? stopActiveRun() : sendFollowup()"
+              @click="activeStoppableTurn ? stopActiveRun() : sendFollowup()"
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(activeRunningTurn || stoppingRunId ? 'stop' : 'send')" :key="path" :d="path" /></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(activeStoppableTurn || stoppingRunId ? 'stop' : 'send')" :key="path" :d="path" /></svg>
             </button>
           </div>
         </div>
