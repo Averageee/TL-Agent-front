@@ -23,6 +23,7 @@ const errorMessage = ref("");
 const successMessage = ref("");
 const progressMessage = ref("");
 const jobsBySystem = ref({});
+const expandedReports = ref({});
 const formElement = ref(null);
 const fieldErrors = ref({});
 const form = ref(emptyForm());
@@ -53,6 +54,73 @@ function jobSummary(system) {
 
 function isSystemDiscovering(system) {
   return isActiveJob(jobFor(system));
+}
+
+function reportFor(system) {
+  return jobFor(system)?.report || null;
+}
+
+function hasDiscoveryReport(system) {
+  const report = reportFor(system);
+  return Boolean(report && Object.keys(report).length);
+}
+
+function toggleReport(system) {
+  expandedReports.value = {
+    ...expandedReports.value,
+    [system.id]: !expandedReports.value[system.id]
+  };
+}
+
+function candidateCount(report) {
+  if (Number.isFinite(Number(report?.candidate_count))) return Number(report.candidate_count);
+  if (Number.isFinite(Number(report?.candidate_operations))) return Number(report.candidate_operations);
+  return (report?.candidate_ledger || []).filter((item) => item.operation_id).length;
+}
+
+function rejectedCount(report) {
+  if (Number.isFinite(Number(report?.rejected_candidates))) return Number(report.rejected_candidates);
+  return (report?.candidate_ledger || []).filter((item) => item.status === "rejected").length;
+}
+
+function coverageRows(report) {
+  return (report?.module_coverage || []).slice(0, 24);
+}
+
+const rejectionLabels = {
+  untrusted_origin: "跨域地址未获信任",
+  unsafe_method: "HTTP 方法不是只读方法",
+  http_not_success: "捕获请求未成功",
+  credential_request: "认证或凭据请求",
+  navigation_metadata: "权限菜单等导航元数据",
+  unsafe_path: "路径包含写入语义",
+  post_missing_safe_action: "POST 缺少明确查询动作",
+  post_unsupported_encoding: "POST 编码不允许重放",
+  post_write_semantics: "POST 包含写入语义",
+  post_missing_read_semantics: "POST 读取语义不足",
+  post_unsafe_parameters: "POST 参数超出筛选范围",
+  post_mutation_response: "响应疑似写入结果",
+  unsupported_response_shape: "响应结构不可读取",
+  duplicate_operation: "重复接口",
+  authentication_failed: "验证时认证失败",
+  validation_timeout: "验证超时",
+  missing_required_parameter: "缺少验证参数",
+  empty_response: "验证返回空数据",
+  validation_http_error: "验证请求失败",
+  validation_failed: "未通过只读验证",
+  script_only_unverified: "仅在脚本中出现，未执行"
+};
+
+function rejectionRows(report) {
+  const counts = {};
+  (report?.candidate_ledger || []).forEach((item) => {
+    if (item.status !== "rejected" || !item.reason) return;
+    counts[item.reason] = (counts[item.reason] || 0) + 1;
+  });
+  return Object.entries(counts)
+    .map(([reason, count]) => ({ reason, count, label: rejectionLabels[reason] || reason }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 12);
 }
 
 function schedulePoll() {
@@ -359,17 +427,42 @@ onBeforeUnmount(() => window.clearTimeout(pollTimer));
       <div class="table-head" aria-hidden="true">
         <span>系统</span><span>连接</span><span>只读接口</span><span>操作</span>
       </div>
-      <div v-for="system in systems" :key="system.id" class="system-row">
-        <div class="system-name"><strong>{{ system.name }}</strong><small>{{ system.id }}</small></div>
-        <div class="system-connection"><code>{{ system.base_url }}</code><span>{{ system.status === 'provisioning' ? '等待自动发现' : system.auth_type }} · {{ system.credential_configured ? '凭据已配置' : '无凭据' }}</span></div>
-        <div class="system-operations"><strong>{{ system.operations?.length || 0 }}</strong><span :class="{ 'job-status': isSystemDiscovering(system) }">{{ jobSummary(system) }}</span></div>
-        <div class="row-actions">
-          <button type="button" :disabled="rowBusyId === system.id || isSystemDiscovering(system)" @click="testConnection(system)">测试</button>
-          <button v-if="isSystemDiscovering(system)" type="button" @click="stopDiscovery(jobFor(system))">停止</button>
-          <button v-else-if="canRediscover(system)" type="button" :disabled="rowBusyId === system.id" @click="rediscover(system)">重新发现</button>
-          <button class="delete-button" type="button" :disabled="rowBusyId === system.id || isSystemDiscovering(system)" title="删除连接" @click="removeConnection(system)"><img :src="deleteIcon" alt="" /></button>
+      <template v-for="system in systems" :key="system.id">
+        <div class="system-row">
+          <div class="system-name"><strong>{{ system.name }}</strong><small>{{ system.id }}</small></div>
+          <div class="system-connection"><code>{{ system.base_url }}</code><span>{{ system.status === 'provisioning' ? '等待自动发现' : system.auth_type }} · {{ system.credential_configured ? '凭据已配置' : '无凭据' }}</span></div>
+          <div class="system-operations"><strong>{{ system.operations?.length || 0 }}</strong><span :class="{ 'job-status': isSystemDiscovering(system) }">{{ jobSummary(system) }}</span></div>
+          <div class="row-actions">
+            <button v-if="hasDiscoveryReport(system)" type="button" :aria-expanded="Boolean(expandedReports[system.id])" @click="toggleReport(system)">{{ expandedReports[system.id] ? '收起报告' : '发现报告' }}</button>
+            <button type="button" :disabled="rowBusyId === system.id || isSystemDiscovering(system)" @click="testConnection(system)">测试</button>
+            <button v-if="isSystemDiscovering(system)" type="button" @click="stopDiscovery(jobFor(system))">停止</button>
+            <button v-else-if="canRediscover(system)" type="button" :disabled="rowBusyId === system.id" @click="rediscover(system)">重新发现</button>
+            <button class="delete-button" type="button" :disabled="rowBusyId === system.id || isSystemDiscovering(system)" title="删除连接" @click="removeConnection(system)"><img :src="deleteIcon" alt="" /></button>
+          </div>
         </div>
-      </div>
+        <section v-if="expandedReports[system.id]" class="discovery-report" :aria-label="`${system.name}发现报告`">
+          <div class="report-stats">
+            <span><strong>{{ candidateCount(reportFor(system)) }}</strong>候选操作</span>
+            <span><strong>{{ Number(reportFor(system)?.validated_operations || 0) }}</strong>验证通过</span>
+            <span><strong>{{ rejectedCount(reportFor(system)) }}</strong>已拒绝</span>
+            <span><strong>{{ Number(reportFor(system)?.script_candidates || 0) }}</strong>脚本线索</span>
+          </div>
+          <div class="report-columns">
+            <div class="coverage-list">
+              <h3>模块覆盖</h3>
+              <p v-if="!coverageRows(reportFor(system)).length" class="report-empty">暂无模块覆盖记录</p>
+              <div v-for="(item, index) in coverageRows(reportFor(system))" :key="`${item.route}-${index}`" class="report-line">
+                <span>{{ item.module || item.route }}</span><code>{{ item.route }}</code><b :data-status="item.status">{{ item.status }}</b>
+              </div>
+            </div>
+            <div class="rejection-list">
+              <h3>拒绝原因</h3>
+              <p v-if="!rejectionRows(reportFor(system)).length" class="report-empty">无拒绝候选</p>
+              <div v-for="item in rejectionRows(reportFor(system))" :key="item.reason" class="reason-line"><span>{{ item.label }}</span><strong>{{ item.count }}</strong></div>
+            </div>
+          </div>
+        </section>
+      </template>
       <div v-if="loading" class="empty-state">正在加载</div>
       <div v-else-if="!systems.length" class="empty-state">暂无业务系统连接</div>
     </div>
@@ -407,10 +500,25 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .system-name small, .system-connection span, .system-operations span { overflow: hidden; color: #718093; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .system-operations .job-status { color: #1d6e93; }
 .system-connection code { overflow: hidden; color: #1d5678; font-family: Consolas, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.row-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .row-actions button { border-color: #c9d3de; background: #fff; color: #27445f; font-size: 12px; }
 .row-actions .delete-button { width: 36px; padding: 0; border-color: #e4bcc1; }
 .delete-button img { width: 15px; height: 15px; object-fit: contain; }
+.discovery-report { border-bottom: 1px solid #d7e0e8; background: #f8fafb; padding: 16px 18px 18px; }
+.report-stats { display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)); border-bottom: 1px solid #dde5ec; padding-bottom: 14px; }
+.report-stats span { display: flex; flex-direction: column; gap: 3px; color: #667587; font-size: 12px; }
+.report-stats strong { color: #1b3448; font-size: 18px; }
+.report-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, .8fr); gap: 28px; padding-top: 14px; }
+.report-columns h3 { margin: 0 0 9px; color: #34475a; font-size: 12px; }
+.report-line { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(180px, 1.6fr) 72px; gap: 10px; align-items: center; min-height: 28px; border-top: 1px solid #e5eaf0; font-size: 12px; }
+.report-line span, .report-line code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-line code { color: #5c6d7e; }
+.report-line b { color: #536577; font-size: 11px; font-weight: 700; text-align: right; }
+.report-line b[data-status="visited"] { color: #16704f; }
+.report-line b[data-status="failed"] { color: #a62e3a; }
+.reason-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 28px; border-top: 1px solid #e5eaf0; color: #536273; font-size: 12px; }
+.reason-line strong { color: #9f3540; }
+.report-empty { margin: 0; color: #7a8796; font-size: 12px; }
 .empty-state { padding: 34px 0; color: #7a8796; text-align: center; }
 @media (max-width: 1100px) {
   .connection-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -418,6 +526,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .table-head { display: none; }
   .system-row { grid-template-columns: minmax(140px, .7fr) minmax(220px, 1.4fr) minmax(140px, .8fr); padding: 12px 0; }
   .row-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .report-columns { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
   .business-admin-page { overflow-y: auto; padding: 16px; }
@@ -426,5 +535,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .system-table { flex: 0 0 auto; overflow: visible; }
   .row-actions { grid-column: auto; }
   .row-actions button { flex: 1; }
+  .report-stats { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .report-line { grid-template-columns: minmax(100px, 1fr) 64px; }
+  .report-line code { display: none; }
 }
 </style>
