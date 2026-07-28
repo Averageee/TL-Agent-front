@@ -1083,6 +1083,31 @@ export async function resolveApproval(runId, choice, sessionKey) {
   return res.json();
 }
 
+/** 确认浏览器已收到一个审批请求，供后端快速识别 SSE/轮询是否可达。 */
+export async function acknowledgeApproval(runId, approvalId, sessionKey) {
+  const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}/approval/ack`, {
+    method: "POST",
+    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ approval_id: approvalId }),
+  });
+  if (!res.ok) {
+    let message = `审批确认失败 ${res.status}`;
+    let code = "";
+    try {
+      const body = await res.json();
+      message = body?.error?.message || body?.error || message;
+      code = String(body?.error?.code || "");
+    } catch {
+      // 非 JSON 错误响应沿用状态码提示。
+    }
+    const error = new Error(message);
+    error.status = res.status;
+    error.code = code;
+    throw error;
+  }
+  return res.json();
+}
+
 // ── 服务端对话历史(按工号隔离) ──────────────────────────────────────
 
 /** 拉取当前工号(sessionKey)在服务端保存的对话列表。 */

@@ -26,6 +26,7 @@ import {
   runJobNowSync,
   fetchJobOutput,
   resolveApproval,
+  acknowledgeApproval,
   loginWebUser,
   fetchCurrentWebUser,
   logoutWebUser,
@@ -1752,12 +1753,57 @@ const stoppingRunId = ref("");
 const pendingApproval = ref(null);
 const approvalBusy = ref(false);
 const approvalError = ref("");
+const acknowledgedApprovalIds = new Set();
+const approvalAcksInFlight = new Set();
 const approvalSummary = computed(() => {
   const event = pendingApproval.value?.event || {};
   return String(
     event.description || event.preview || event.command || event.tool_input || event.tool || "执行受保护操作"
   ).trim();
 });
+
+function showPendingApproval(turn, event) {
+  if (!turn || !event || typeof event !== "object") return;
+  const runId = String(event.run_id || turn.runId || "").trim();
+  const approvalId = String(event.approval_id || "").trim();
+  if (!runId) return;
+
+  const currentId = String(pendingApproval.value?.event?.approval_id || "");
+  if (!approvalId || approvalId !== currentId) {
+    turn.process.push({ kind: "msg", text: "需要确认一个受保护操作" });
+    approvalError.value = "";
+    pendingApproval.value = { runId, turn, event };
+  }
+
+  if (
+    !approvalId
+    || !currentUserId.value
+    || acknowledgedApprovalIds.has(approvalId)
+    || approvalAcksInFlight.has(approvalId)
+  ) return;
+  approvalAcksInFlight.add(approvalId);
+  // ACK means the dialog reached the rendered UI, not merely that JavaScript
+  // received an SSE/poll response. This prevents a stale poll from producing
+  // a confirmed-but-never-visible approval request.
+  nextTick()
+    .then(() => {
+      const visibleId = String(pendingApproval.value?.event?.approval_id || "");
+      if (visibleId !== approvalId) return null;
+      return acknowledgeApproval(runId, approvalId, currentUserId.value);
+    })
+    .then((result) => {
+      if (result !== null) acknowledgedApprovalIds.add(approvalId);
+    })
+    .catch((error) => {
+      if (
+        pendingApproval.value?.runId === runId
+        && !["approval_not_active", "approval_not_pending"].includes(error?.code)
+      ) {
+        approvalError.value = "审批请求连接异常，正在重试";
+      }
+    })
+    .finally(() => approvalAcksInFlight.delete(approvalId));
+}
 
 function markApprovalDenied(pending, message = "已拒绝执行受保护操作") {
   if (!pending?.turn) return;
@@ -2422,6 +2468,16 @@ function pollRunStatus(turn, runId, conversation, task) {
         team_members: Array.isArray(status.team_members) ? status.team_members : [],
         attachment_count: Number(status.attachment_count) || 0,
       };
+      if (status.status === "waiting_for_approval" && status.pending_approval) {
+        showPendingApproval(turn, status.pending_approval);
+      } else if (
+        pendingApproval.value?.runId === runId
+        && Object.prototype.hasOwnProperty.call(status, "pending_approval")
+        && status.pending_approval === null
+      ) {
+        pendingApproval.value = null;
+        approvalError.value = "";
+      }
       if (status.business_workflow_candidate) {
         turn.workflowCandidate = status.business_workflow_candidate;
       }
@@ -2691,9 +2747,13 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       task.status = "paused";
       break;
     case "approval.request":
-      turn.process.push({ kind: "msg", text: "需要确认一个受保护操作" });
-      approvalError.value = "";
-      pendingApproval.value = { runId: evt.run_id || turn.runId, turn, event: evt };
+      showPendingApproval(turn, evt);
+      break;
+    case "approval.responded":
+      if (pendingApproval.value?.runId === (evt.run_id || turn.runId)) {
+        pendingApproval.value = null;
+        approvalError.value = "";
+      }
       break;
     default:
       break;
