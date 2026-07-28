@@ -4,6 +4,7 @@ import {
   startRun,
   stopRun,
   fetchRunStatus,
+  fetchArtifactMetadata,
   streamRunEvents,
   uploadAttachment,
   fetchWebConversations,
@@ -41,6 +42,7 @@ import { composeExpertInstructions, composeTeamInstructions, defaultBrandSetting
 import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
+import ArtifactCards from "./components/ArtifactCards.vue";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 import deleteIcon from "./assets/icon-delete.png";
 
@@ -908,7 +910,9 @@ function activateTask(task) {
 }
 
 function taskIsActive(task) {
-  return Boolean(activeTaskId.value) && taskIdentity(task) === activeTaskId.value;
+  return activeSection.value === "task"
+    && Boolean(activeTaskId.value)
+    && taskIdentity(task) === activeTaskId.value;
 }
 
 // 当前登录用户工号。身份由后端 session cookie 决定；工号只作为 UI 展示和记忆 scope 传参。
@@ -1018,6 +1022,64 @@ async function sendFeedback() {
 
 // 任务列表按工号隔离,持久化到【服务端】(换设备也能看到自己的历史)。
 // 收尾历史里残留的"进行中"状态(流早已结束,避免一直显示"正在执行")。
+function normalizeArtifactList(items) {
+  const seen = new Set();
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    const id = String(item?.id || "");
+    if (!/^[a-f0-9]{32}$/.test(id) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function legacyArtifactsFromAnswer(answer) {
+  const artifacts = [];
+  const pattern = /\[([^\]]+)\]\((\/api\/(?:business-)?artifacts\/([a-f0-9]{32})\/download)\)/g;
+  for (const match of String(answer || "").matchAll(pattern)) {
+    artifacts.push({
+      schema_version: 1,
+      id: match[3],
+      filename: String(match[1] || "文件").replace(/^下载\s*/i, "").trim() || "文件",
+      extension: String(match[1] || "").split(".").pop().toLowerCase(),
+      bytes: 0,
+      download_url: match[2],
+      preview: { kind: "none", available: false },
+      legacy: true
+    });
+  }
+  return normalizeArtifactList(artifacts);
+}
+
+function mergeTurnArtifacts(turn, items) {
+  if (!turn) return;
+  const merged = normalizeArtifactList([...(turn.artifacts || []), ...(Array.isArray(items) ? items : [])]);
+  turn.artifacts = merged;
+}
+
+async function hydrateLegacyArtifacts(parsed, userId) {
+  const requests = [];
+  for (const task of parsed) {
+    const turns = task?.conversation?.turns;
+    if (!Array.isArray(turns)) continue;
+    for (const turn of turns) {
+      for (const artifact of turn.artifacts || []) {
+        if (!artifact?.legacy) continue;
+        requests.push(
+          fetchArtifactMetadata(artifact.id, userId)
+            .then((metadata) => {
+              if (metadata) mergeTurnArtifacts(turn, [metadata]);
+              turn.artifacts = (turn.artifacts || []).map((item) => (
+                item.id === artifact.id && metadata ? metadata : item
+              ));
+            })
+            .catch(() => {})
+        );
+      }
+    }
+  }
+  await Promise.all(requests);
+}
+
 function _normalizeLoadedTasks(parsed) {
   for (const t of parsed) {
     if (t.status === "processing") t.status = "done";
@@ -1025,6 +1087,10 @@ function _normalizeLoadedTasks(parsed) {
     if (Array.isArray(turns)) {
       for (const turn of turns) {
         if (turn.status === "running") turn.status = turn.answer ? "done" : "failed";
+        turn.artifacts = normalizeArtifactList([
+          ...(Array.isArray(turn.artifacts) ? turn.artifacts : []),
+          ...legacyArtifactsFromAnswer(turn.answer)
+        ]);
       }
     }
   }
@@ -1048,6 +1114,8 @@ async function loadUserTasks() {
   if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
   const userTasks = Array.isArray(data) ? data.filter((task) => !isLegacyDemoTask(task)) : [];
   tasks.value = _normalizeLoadedTasks(userTasks);
+  await hydrateLegacyArtifacts(tasks.value, userId);
+  if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
   activateTask(tasks.value[0] || null);
   await nextTick();
   if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
@@ -1164,6 +1232,7 @@ const deleteConfirmBusy = ref(false);
 const jobLiveRunning = ref(false); // 实时流进行中
 const jobLiveProcess = ref([]); // 过程步骤 {kind,text}:think/step/cmd/msg
 const jobLiveAnswer = ref(""); // 实时累积的最终回复
+const jobLiveArtifacts = ref([]); // 本次运行生成的结构化文件
 const jobLiveStatus = ref("idle"); // idle | running | done | failed
 const jobLiveError = ref("");
 const jobLiveAbort = ref(null); // 调用即断开 SSE(不影响后端继续跑)
@@ -1775,6 +1844,19 @@ function renderMarkdown(text) {
   return renderAnswerMarkdown(text);
 }
 
+function answerWithoutArtifactLinks(turn) {
+  const text = String(turn?.answer || "");
+  if (!Array.isArray(turn?.artifacts) || !turn.artifacts.length) return text;
+  const artifactIds = new Set(turn.artifacts.map((item) => String(item?.id || "")));
+  return text
+    .replace(
+      /\[[^\]]+\]\(\/api\/(?:business-)?artifacts\/([a-f0-9]{32})\/download\)/g,
+      (match, artifactId) => artifactIds.has(artifactId) ? "" : match
+    )
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd();
+}
+
 const vAnswerCharts = {
   mounted(element, binding) {
     if (binding.value !== false) renderAnswerCharts(element);
@@ -2343,6 +2425,7 @@ function pollRunStatus(turn, runId, conversation, task) {
       if (status.business_workflow_candidate) {
         turn.workflowCandidate = status.business_workflow_candidate;
       }
+      if (Array.isArray(status.artifacts)) mergeTurnArtifacts(turn, status.artifacts);
       if (turn.backendStatus.status === "completed") {
         if (status.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, status.output);
         turn.llmOutput = String(status.llm_output || "");
@@ -2391,6 +2474,7 @@ function runTurn(conversation, task, userMessage, options = {}) {
     expanded: false,
     runId: "",
     backendStatus: null,
+    artifacts: [],
     workflowCandidate: null,
     workflowSavedSkill: null,
     workflowSaveRequested
@@ -2574,12 +2658,16 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
         if (!turn.error) turn.error = message;
       }
       break;
+    case "artifact.created":
+      if (evt.artifact) mergeTurnArtifacts(turn, [evt.artifact]);
+      break;
     case "run.completed":
       stopReasoningTypewriter(turn);
       if (evt.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, evt.output);
       turn.llmOutput = String(evt.llm_output || "");
       turn.llmOutputRecorded = evt.llm_output_recorded === true;
       if (evt.workflow_candidate) turn.workflowCandidate = evt.workflow_candidate;
+      if (Array.isArray(evt.artifacts)) mergeTurnArtifacts(turn, evt.artifacts);
       turn.status = "done";
       task.status = "done";
       conversation.history.push({ role: "user", content: userMessage });
@@ -3037,10 +3125,20 @@ function applyJobLiveEvent(evt) {
     case "tool.completed":
       if (evt.error) jobLiveProcess.value.push({ kind: "msg", text: `工具 ${evt.tool || ""} 执行出错` });
       break;
+    case "artifact.created":
+      jobLiveArtifacts.value = normalizeArtifactList([
+        ...jobLiveArtifacts.value,
+        ...(evt.artifact ? [evt.artifact] : [])
+      ]);
+      break;
     case "run.completed":
       if (evt.output && !jobLiveAnswer.value && !jobLiveAnswerQueue.value) {
         enqueueJobLiveAnswerText(evt.output);
       }
+      jobLiveArtifacts.value = normalizeArtifactList([
+        ...jobLiveArtifacts.value,
+        ...(Array.isArray(evt.artifacts) ? evt.artifacts : [])
+      ]);
       jobLiveStatus.value = "done";
       break;
     case "run.failed":
@@ -3079,6 +3177,7 @@ function resetJobLive() {
   jobLiveRunning.value = false;
   jobLiveProcess.value = [];
   jobLiveAnswer.value = "";
+  jobLiveArtifacts.value = [];
   jobLiveError.value = "";
   jobLiveStatus.value = "idle";
 }
@@ -3851,7 +3950,7 @@ function iconPath(name) {
                       v-else-if="turn.answer"
                       v-answer-charts="turn.status === 'done' && !turn.answerQueue"
                       class="answer-md"
-                      v-html="renderMarkdown(turn.answer)"
+                      v-html="renderMarkdown(answerWithoutArtifactLinks(turn))"
                     ></div>
                     <div v-else-if="turn.status === 'running'" class="live-reasoning">
                       <div class="live-reasoning-title">正在思考</div>
@@ -3859,6 +3958,10 @@ function iconPath(name) {
                     </div>
                     <p v-else class="answer-intro">{{ t("executingWait") }}</p>
                   </div>
+                  <ArtifactCards
+                    v-if="turn.status === 'done' && !turn.answerQueue && turn.artifacts?.length"
+                    :artifacts="turn.artifacts"
+                  />
                   <div v-if="turn.status === 'done' && turn.answer && !turn.answerQueue" class="answer-actions" role="toolbar" :aria-label="t('answerActions')">
                     <button type="button" :class="{ active: turn.copyState === 'copied' }" :title="turn.copyState === 'copied' ? t('answerCopied') : t('copyAnswer')" :aria-label="turn.copyState === 'copied' ? t('answerCopied') : t('copyAnswer')" @click="copyTurnAnswer(turn)">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(turn.copyState === 'copied' ? 'checkmark' : 'copy')" :key="path" :d="path" /></svg>
@@ -4802,8 +4905,12 @@ function iconPath(name) {
                 v-if="jobLiveAnswer"
                 v-answer-charts="jobLiveStatus === 'done' && !jobLiveAnswerQueue"
                 class="job-live-answer answer-md"
-                v-html="renderMarkdown(jobLiveAnswer)"
+                v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: jobLiveAnswer, artifacts: jobLiveArtifacts }))"
               ></div>
+              <ArtifactCards
+                v-if="jobLiveStatus === 'done' && !jobLiveAnswerQueue && jobLiveArtifacts.length"
+                :artifacts="jobLiveArtifacts"
+              />
               <p v-if="jobLiveError" class="job-live-error">{{ jobLiveError }}</p>
               <p v-else-if="jobLiveRunning && !jobLiveProcess.length && !jobLiveAnswer" class="job-output-empty">
                 {{ t("runSubmitted", { seconds: jobLiveElapsed }) }}
@@ -4818,7 +4925,8 @@ function iconPath(name) {
               </p>
               <div v-for="(run, i) in jobOutputRuns" :key="i" class="job-output-run">
                 <div class="job-output-time">{{ formatRunTime(run.timestamp) }}</div>
-                <div v-answer-charts class="job-output-content answer-md" v-html="renderMarkdown(run.content)"></div>
+                <div v-answer-charts class="job-output-content answer-md" v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: run.content, artifacts: run.artifacts }))"></div>
+                <ArtifactCards v-if="run.artifacts?.length" :artifacts="run.artifacts" />
               </div>
             </template>
           </div>

@@ -69,6 +69,16 @@ export async function fetchRunStatus(runId, sessionKey) {
   return json;
 }
 
+/** Resolve one owner-scoped generated file for history-link compatibility. */
+export async function fetchArtifactMetadata(artifactId, sessionKey) {
+  const res = await fetch(`/api/artifacts/${encodeURIComponent(artifactId)}`, {
+    headers: sessionIdentityHeaders(sessionKey),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `读取文件信息失败 ${res.status}`);
+  return json.artifact || null;
+}
+
 function attachmentHeaders(sessionKey, extra = {}) {
   return sessionIdentityHeaders(sessionKey, extra);
 }
