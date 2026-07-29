@@ -25,8 +25,6 @@ import {
   setJobPaused,
   runJobNowSync,
   fetchJobOutput,
-  resolveApproval,
-  acknowledgeApproval,
   loginWebUser,
   fetchCurrentWebUser,
   logoutWebUser,
@@ -44,6 +42,7 @@ import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
 import ArtifactCards from "./components/ArtifactCards.vue";
+import { useApprovalFlow } from "./features/approval/useApprovalFlow";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 import deleteIcon from "./assets/icon-delete.png";
 
@@ -1750,107 +1749,19 @@ const activeStoppableTurn = computed(() => {
   )) || null;
 });
 const stoppingRunId = ref("");
-const pendingApproval = ref(null);
-const approvalBusy = ref(false);
-const approvalError = ref("");
-const acknowledgedApprovalIds = new Set();
-const approvalAcksInFlight = new Set();
-const approvalSummary = computed(() => {
-  const event = pendingApproval.value?.event || {};
-  return String(
-    event.description || event.preview || event.command || event.tool_input || event.tool || "执行受保护操作"
-  ).trim();
-});
-
-function showPendingApproval(turn, event) {
-  if (!turn || !event || typeof event !== "object") return;
-  const runId = String(event.run_id || turn.runId || "").trim();
-  const approvalId = String(event.approval_id || "").trim();
-  if (!runId) return;
-
-  const currentId = String(pendingApproval.value?.event?.approval_id || "");
-  if (!approvalId || approvalId !== currentId) {
-    turn.process.push({ kind: "msg", text: "需要确认一个受保护操作" });
-    approvalError.value = "";
-    pendingApproval.value = { runId, turn, event };
-  }
-
-  if (
-    !approvalId
-    || !currentUserId.value
-    || acknowledgedApprovalIds.has(approvalId)
-    || approvalAcksInFlight.has(approvalId)
-  ) return;
-  approvalAcksInFlight.add(approvalId);
-  // ACK means the dialog reached the rendered UI, not merely that JavaScript
-  // received an SSE/poll response. This prevents a stale poll from producing
-  // a confirmed-but-never-visible approval request.
-  nextTick()
-    .then(() => {
-      const visibleId = String(pendingApproval.value?.event?.approval_id || "");
-      if (visibleId !== approvalId) return null;
-      return acknowledgeApproval(runId, approvalId, currentUserId.value);
-    })
-    .then((result) => {
-      if (result !== null) acknowledgedApprovalIds.add(approvalId);
-    })
-    .catch((error) => {
-      if (
-        pendingApproval.value?.runId === runId
-        && !["approval_not_active", "approval_not_pending"].includes(error?.code)
-      ) {
-        approvalError.value = "审批请求连接异常，正在重试";
-      }
-    })
-    .finally(() => approvalAcksInFlight.delete(approvalId));
-}
-
-function markApprovalDenied(pending, message = "已拒绝执行受保护操作") {
-  if (!pending?.turn) return;
-  pending.turn.process.push({ kind: "msg", text: message });
-  pending.turn.error = "操作未获批准";
-}
-
-function dismissApprovalAsDenied() {
-  const pending = pendingApproval.value;
-  if (!pending) return;
-  pendingApproval.value = null;
-  approvalError.value = "";
-  markApprovalDenied(pending);
-  if (!currentUserId.value) return;
-  resolveApproval(pending.runId, "deny", currentUserId.value).catch(() => {
-    // 弹窗关闭优先；会话已过期时，后端已不会再执行该受保护操作。
-  });
-}
-
-async function respondToApproval(choice) {
-  const pending = pendingApproval.value;
-  if (!pending || approvalBusy.value || !currentUserId.value) return;
-  if (choice === "deny") {
-    dismissApprovalAsDenied();
-    return;
-  }
-  approvalBusy.value = true;
-  approvalError.value = "";
-  try {
-    await resolveApproval(pending.runId, choice, currentUserId.value);
-    if (pendingApproval.value === pending) {
-      pending.turn.process.push({ kind: "msg", text: choice === "session" ? "已允许本次任务中的受保护操作" : "已允许本次操作" });
-      if (pending.turn.backendStatus) pending.turn.backendStatus.status = "running";
-      pendingApproval.value = null;
-    }
-  } catch (error) {
-    if (pendingApproval.value !== pending) return;
-    if (error?.code === "approval_not_active" || error?.code === "approval_not_pending") {
-      markApprovalDenied(pending, "审批请求已失效，本次受保护操作未执行");
-      pendingApproval.value = null;
-    } else {
-      approvalError.value = String(error?.message || error);
-    }
-  } finally {
-    approvalBusy.value = false;
-  }
-}
+const {
+  allowedApprovalChoices,
+  approvalBusy,
+  approvalError,
+  approvalSummary,
+  clearApprovalsForRun,
+  dismissApprovalAsDenied,
+  handleApprovalResponded,
+  pendingApproval,
+  respondToApproval,
+  showPendingApproval,
+  syncRunApprovals,
+} = useApprovalFlow({ currentUserId });
 
 async function stopActiveRun() {
   const turn = activeStoppableTurn.value;
@@ -1872,7 +1783,7 @@ async function stopActiveRun() {
     error: ""
   };
   turn.error = "已中断";
-  if (pendingApproval.value?.runId === runId) pendingApproval.value = null;
+  clearApprovalsForRun(runId);
   const task = activeTaskItem.value;
   if (task) task.status = "paused";
 
@@ -2468,16 +2379,7 @@ function pollRunStatus(turn, runId, conversation, task) {
         team_members: Array.isArray(status.team_members) ? status.team_members : [],
         attachment_count: Number(status.attachment_count) || 0,
       };
-      if (status.status === "waiting_for_approval" && status.pending_approval) {
-        showPendingApproval(turn, status.pending_approval);
-      } else if (
-        pendingApproval.value?.runId === runId
-        && Object.prototype.hasOwnProperty.call(status, "pending_approval")
-        && status.pending_approval === null
-      ) {
-        pendingApproval.value = null;
-        approvalError.value = "";
-      }
+      syncRunApprovals(turn, { ...status, run_id: runId });
       if (status.business_workflow_candidate) {
         turn.workflowCandidate = status.business_workflow_candidate;
       }
@@ -2498,7 +2400,7 @@ function pollRunStatus(turn, runId, conversation, task) {
         stopReasoningTypewriter(turn, { flush: true });
         turn.status = "failed";
         turn.error = turn.backendStatus.error || (turn.backendStatus.status === "cancelled" ? "已中断" : turn.error || "运行失败");
-        if (pendingApproval.value?.runId === runId) pendingApproval.value = null;
+        clearApprovalsForRun(runId);
         task.status = "paused";
         runStatusPollers.delete(timer);
         return;
@@ -2706,6 +2608,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       if (evt.preview) turn.process.push({ kind: "cmd", text: evt.preview });
       break;
     case "tool.completed":
+      if (evt.approval_id) handleApprovalResponded(evt);
       if (evt.workflow_candidate) turn.workflowCandidate = evt.workflow_candidate;
       if (evt.error) {
         const detail = String(evt.error_detail || "").trim();
@@ -2728,7 +2631,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       task.status = "done";
       conversation.history.push({ role: "user", content: userMessage });
       conversation.history.push({ role: "assistant", content: evt.output || `${turn.answer || ""}${turn.answerQueue || ""}` });
-      if (pendingApproval.value?.runId === turn.runId) pendingApproval.value = null;
+      clearApprovalsForRun(turn.runId);
       maybeOpenRequestedWorkflowSave(turn, conversation, task);
       break;
     case "run.failed":
@@ -2736,7 +2639,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       stopReasoningTypewriter(turn, { flush: true });
       turn.status = "failed";
       turn.error = evt.error || turn.error || "运行失败";
-      if (pendingApproval.value?.runId === turn.runId) pendingApproval.value = null;
+      clearApprovalsForRun(turn.runId);
       task.status = "paused";
       break;
     case "run.cancelled":
@@ -2750,10 +2653,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       showPendingApproval(turn, evt);
       break;
     case "approval.responded":
-      if (pendingApproval.value?.runId === (evt.run_id || turn.runId)) {
-        pendingApproval.value = null;
-        approvalError.value = "";
-      }
+      handleApprovalResponded(evt);
       break;
     default:
       break;
@@ -4813,9 +4713,9 @@ function iconPath(name) {
           <pre>{{ approvalSummary }}</pre>
           <p v-if="approvalError" class="app-approval-error">{{ approvalError }}</p>
           <footer>
-            <button class="app-confirm-cancel" type="button" @click="dismissApprovalAsDenied">拒绝</button>
-            <button class="app-approval-session" type="button" :disabled="approvalBusy" @click="respondToApproval('session')">本次任务允许</button>
-            <button class="app-approval-once" type="button" :disabled="approvalBusy" @click="respondToApproval('once')">
+            <button v-if="allowedApprovalChoices.includes('deny')" class="app-confirm-cancel" type="button" @click="dismissApprovalAsDenied">拒绝</button>
+            <button v-if="allowedApprovalChoices.includes('session')" class="app-approval-session" type="button" :disabled="approvalBusy" @click="respondToApproval('session')">本次任务允许</button>
+            <button v-if="allowedApprovalChoices.includes('once')" class="app-approval-once" type="button" :disabled="approvalBusy" @click="respondToApproval('once')">
               {{ approvalBusy ? "处理中…" : "仅本次允许" }}
             </button>
           </footer>

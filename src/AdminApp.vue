@@ -19,14 +19,12 @@ import { seedExperts as sharedSeedExperts, seedSkills as sharedSeedSkills } from
 import {
   addMcpServer,
   createDbProfile,
-  createModel,
   createPublishLog,
   createSkill,
   createWebUser,
   deleteDbProfile,
   deleteKbDocument,
   deleteMcpServer,
-  deleteModel,
   deleteSkill,
   deleteWebUser,
   fetchAgentCallTrend,
@@ -41,8 +39,6 @@ import {
   fetchKnowledgeHitRates,
   fetchManagedSkills,
   fetchMcpServers,
-  fetchModel,
-  fetchModels,
   fetchModelUsageShare,
   fetchPlugins,
   fetchPublishLogs,
@@ -60,7 +56,6 @@ import {
   reloadPlugins,
   rollbackSkill,
   updateDbProfile,
-  updateModel,
   updateSkill,
   updateUserFeedbackStatus,
   updateWebUser,
@@ -71,6 +66,7 @@ import detailIcon from "./assets/icon-detail.png";
 import deleteIcon from "./assets/icon-delete.png";
 import uploadIcon from "./assets/icon-upload.png";
 import BusinessSystemsAdmin from "./BusinessSystemsAdmin.vue";
+import { useModelManagement } from "./features/admin/useModelManagement";
 import {
   localizedPluginDescription,
   localizedPluginName,
@@ -138,6 +134,7 @@ function modelCategoryFromLocation() {
 
 const adminCatalog = ref(normalizeCatalog()); // 先空,onMounted 从后端拉取
 const adminId = ref(""); // 管理员身份来自后端 session cookie
+const TABLE_PAGE_SIZE = 10;
 const catalogError = ref(""); // 保存到后端的错误提示
 const catalogLoading = ref(true);
 const availableToolsets = ref([]); // 后端可用工具集(给专家工具链选择器)
@@ -153,19 +150,50 @@ const skillRollbackConfirmItem = ref(null);
 const selectedSkillVersionPreview = ref(null);
 const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择器)
 const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示)
-const availableModels = ref([]); // 后台配置的模型清单(前台只读选择)
-const modelSearch = ref("");
-const modelCategory = ref("chat");
-const modelSubnavOpen = ref(false);
-const modelVendorFilter = ref("all");
-const modelStatusFilter = ref("all");
-const modelFormOpen = ref(false);
-const modelEditingId = ref("");
-const modelSaving = ref(false);
-const modelError = ref("");
-const modelForm = ref(createEmptyModel());
-const TABLE_PAGE_SIZE = 10;
-const modelPage = ref(1);
+const {
+  availableModels,
+  closeModelForm,
+  currentModelCategoryCount,
+  currentModelPage,
+  filteredModels,
+  modelCategory,
+  modelCategoryTabs,
+  modelEditingId,
+  modelEndpoint,
+  modelError,
+  modelForm,
+  modelFormOpen,
+  modelPage,
+  modelPageCount,
+  modelSaving,
+  modelSearch,
+  modelStatusFilter,
+  modelSubnavOpen,
+  modelTypeLabel,
+  modelVendorFilter,
+  modelVendorOptions,
+  modelVisibleEnd,
+  modelVisibleStart,
+  openModelCreator,
+  openModelEditor,
+  paginatedModels,
+  refreshModelList,
+  removeModel,
+  setModelPage,
+  submitModelForm,
+  toggleModelEnabled,
+} = useModelManagement({
+  adminId,
+  pageSize: TABLE_PAGE_SIZE,
+  onDeleteConfirm: (options) => openDeleteConfirm(options),
+  onEditorClose: () => {
+    if (activeEditorDialog.value === "model") activeEditorDialog.value = "";
+  },
+  onEditorOpen: () => {
+    activeEditorDialog.value = "model";
+  },
+  onLog: (title, detail) => pushLog(title, detail),
+});
 
 // 前台用户白名单:工号 + 密码登录，密码由管理员设置/重置。
 const webUsers = ref([]);
@@ -711,141 +739,6 @@ async function refreshToolLists() {
   availableToolsets.value = await fetchToolsets();
   availableMcpServers.value = await fetchMcpServers();
   availablePlugins.value = await fetchPlugins();
-}
-
-async function refreshModelList() {
-  availableModels.value = await fetchModels(adminId.value);
-}
-
-function createEmptyModel() {
-  return {
-    id: "",
-    name: "",
-    model: "",
-    provider: "",
-    baseUrl: "",
-    apiKey: "",
-    apiMode: "chat_completions",
-    contextLength: 0,
-    credentialConfigured: false,
-    icon: "square",
-    tone: "slate",
-    type: "chat",
-    dim: 1024,
-    enabled: true
-  };
-}
-
-function openModelCreator() {
-  modelForm.value = createEmptyModel();
-  modelForm.value.type = modelCategory.value;
-  modelEditingId.value = "";
-  modelError.value = "";
-  modelFormOpen.value = true;
-  activeEditorDialog.value = "model";
-}
-
-async function openModelEditor(model) {
-  modelError.value = "";
-  let detail = model;
-  try {
-    detail = await fetchModel(adminId.value, model.id);
-  } catch (error) {
-    modelError.value = String(error?.message || error);
-    return;
-  }
-  modelForm.value = {
-    id: detail.id || "",
-    name: detail.name || "",
-    model: detail.model || "",
-    provider: detail.provider || "",
-    baseUrl: detail.base_url || "",
-    apiKey: "",
-    apiMode: detail.api_mode || "chat_completions",
-    contextLength: Number(detail.context_length) || 0,
-    credentialConfigured: detail.credential_configured === true,
-    icon: detail.icon || "square",
-    tone: detail.tone || "slate",
-    type: detail.type || "chat",
-    dim: Number(detail.dim) || 1024,
-    enabled: detail.enabled !== false,
-    source: detail.source || "custom"
-  };
-  modelEditingId.value = detail.id || "";
-  modelFormOpen.value = true;
-  activeEditorDialog.value = "model";
-}
-
-function closeModelForm() {
-  modelFormOpen.value = false;
-  modelEditingId.value = "";
-  modelError.value = "";
-  if (activeEditorDialog.value === "model") activeEditorDialog.value = "";
-}
-
-async function submitModelForm() {
-  modelError.value = "";
-  const form = modelForm.value;
-  const payload = {
-    id: form.id.trim(),
-    name: form.name.trim(),
-    model: form.model.trim(),
-    provider: form.provider.trim(),
-    base_url: form.baseUrl.trim(),
-    api_key: form.apiKey.trim(),
-    api_mode: form.type === "chat" ? form.apiMode : "chat_completions",
-    context_length: Number(form.contextLength) || 0,
-    icon: form.icon,
-    tone: form.tone,
-    type: form.type,
-    dim: form.type === "embedding" ? Number(form.dim) : 0,
-    enabled: form.enabled
-  };
-  if (!/^[A-Za-z0-9_.:@+-]{1,96}$/.test(payload.id)) {
-    modelError.value = "模型 ID 仅限字母/数字/._:@+-，≤96";
-    return;
-  }
-  if (!payload.name) payload.name = payload.id;
-  if (!payload.model && payload.id !== "auto") payload.model = payload.id;
-  if (payload.id !== "auto" && !/^https?:\/\//i.test(payload.base_url)) {
-    modelError.value = "请填写以 http:// 或 https:// 开头的 API Base URL";
-    return;
-  }
-  modelSaving.value = true;
-  try {
-    const res = modelEditingId.value
-      ? await updateModel(adminId.value, modelEditingId.value, payload)
-      : await createModel(adminId.value, payload);
-    availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
-    pushLog(modelEditingId.value ? "模型配置已更新" : "模型配置已新增", `${payload.name} · ${payload.model || "Auto"}`);
-    closeModelForm();
-  } catch (e) {
-    modelError.value = String((e && e.message) || e);
-  } finally {
-    modelSaving.value = false;
-  }
-}
-
-async function toggleModelEnabled(model) {
-  try {
-    const res = await updateModel(adminId.value, model.id, { enabled: model.enabled === false });
-    availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
-  } catch (e) {
-    modelError.value = String((e && e.message) || e);
-  }
-}
-
-function removeModel(model) {
-  openDeleteConfirm({
-    title: "删除模型配置",
-    name: model.name || model.id,
-    detail: "删除后，该模型不会再出现在后台和前台可选模型列表中。",
-    action: async () => {
-      const res = await deleteModel(adminId.value, model.id);
-      availableModels.value = Array.isArray(res.data) ? res.data : await fetchModels();
-      pushLog("模型配置已删除", model.name || model.id);
-    }
-  });
 }
 
 // ── 数据库管理 ─────────────────────────────────────────────────
@@ -2324,60 +2217,6 @@ const toolTypeTabs = computed(() => [
   { key: "mcp", label: "MCP 服务", count: adminToolRows.value.filter((item) => item.source === "mcp").length },
   { key: "plugin", label: "插件", count: adminToolRows.value.filter((item) => item.source === "plugin").length }
 ]);
-
-const filteredModels = computed(() => {
-  const keyword = modelSearch.value.trim().toLowerCase();
-  const items = (availableModels.value || []).filter((model) => {
-    if ((model.type || "chat") !== modelCategory.value) return false;
-    if (modelVendorFilter.value !== "all" && String(model.provider || "unknown").toLowerCase() !== modelVendorFilter.value) return false;
-    if (modelStatusFilter.value === "enabled" && model.enabled === false) return false;
-    if (modelStatusFilter.value === "disabled" && model.enabled !== false) return false;
-    return true;
-  });
-  if (!keyword) return items;
-  return items.filter((model) => `${model.id} ${model.name || ""} ${model.model || ""} ${model.provider || ""}`
-    .toLowerCase().includes(keyword));
-});
-
-const modelPageCount = computed(() => Math.max(1, Math.ceil(filteredModels.value.length / TABLE_PAGE_SIZE)));
-const currentModelPage = computed(() => Math.min(modelPage.value, modelPageCount.value));
-const paginatedModels = computed(() => {
-  const start = (currentModelPage.value - 1) * TABLE_PAGE_SIZE;
-  return filteredModels.value.slice(start, start + TABLE_PAGE_SIZE);
-});
-const modelVisibleStart = computed(() => filteredModels.value.length ? (currentModelPage.value - 1) * TABLE_PAGE_SIZE + 1 : 0);
-const modelVisibleEnd = computed(() => Math.min(currentModelPage.value * TABLE_PAGE_SIZE, filteredModels.value.length));
-
-function setModelPage(page) {
-  modelPage.value = Math.min(Math.max(1, page), modelPageCount.value);
-}
-
-watch([modelSearch, modelCategory, modelVendorFilter, modelStatusFilter], () => {
-  modelPage.value = 1;
-});
-
-const modelVendorOptions = computed(() => {
-  const vendors = new Set((availableModels.value || []).map((model) => String(model.provider || "Unknown").trim()).filter(Boolean));
-  return Array.from(vendors).sort();
-});
-
-function modelTypeLabel(type) {
-  if (type === "embedding") return "Embedding";
-  if (type === "rerank") return "Rerank";
-  return "LLM";
-}
-
-function modelEndpoint(model) {
-  if (model.id === "auto") return "Gateway default";
-  return model.base_url || "Not configured";
-}
-
-const modelCategoryTabs = computed(() => [
-  { key: "chat", label: "对话模型", count: availableModels.value.filter((model) => (model.type || "chat") === "chat").length },
-  { key: "embedding", label: "Embedding 模型", count: availableModels.value.filter((model) => model.type === "embedding").length },
-  { key: "rerank", label: "Rerank 模型", count: availableModels.value.filter((model) => model.type === "rerank").length }
-]);
-const currentModelCategoryCount = computed(() => modelCategoryTabs.value.find((tab) => tab.key === modelCategory.value)?.count || 0);
 
 const publishedKnowledgeCount = computed(() => knowledgeBases.value.filter((knowledgeBase) => knowledgeBase.enabled !== false).length);
 const knowledgeDocumentTotal = computed(() => Object.values(kbStats.value || {}).reduce((sum, count) => sum + (Number(count) || 0), 0));

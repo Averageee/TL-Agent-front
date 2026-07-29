@@ -1059,11 +1059,11 @@ export async function stopRun(runId, sessionKey) {
 }
 
 /** 回应一个待审批请求:choice ∈ once | session | always | deny。 */
-export async function resolveApproval(runId, choice, sessionKey) {
+export async function resolveApproval(runId, approvalId, choice, sessionKey) {
   const res = await fetch(`/v1/runs/${runId}/approval`, {
     method: "POST",
     headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ choice }),
+    body: JSON.stringify({ approval_id: approvalId, choice }),
   });
   if (!res.ok) {
     let message = `审批操作失败 ${res.status}`;
