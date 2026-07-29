@@ -2197,6 +2197,63 @@ h1 {
   background: transparent;
 }
 
+.conversation-turn,
+.conversation-turn-content {
+  width: 100%;
+  min-width: 0;
+}
+
+.conversation-turn {
+  position: relative;
+}
+
+.conversation-turn-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.conversation-turn.share-selecting {
+  padding-left: 32px;
+}
+
+.share-turn-checkbox {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  z-index: 2;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: #ffffff;
+  border: 1px solid #98a2b3;
+  border-radius: 4px;
+  background: var(--surface);
+  place-items: center;
+  cursor: pointer;
+}
+
+.share-turn-checkbox.checked {
+  border-color: #175cd3;
+  background: #175cd3;
+}
+
+.share-turn-checkbox svg,
+.share-checkbox-box svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.2;
+}
+
+.conversation-turn.share-selected .message.user {
+  box-shadow: 0 0 0 2px rgba(23, 92, 211, 0.3);
+}
+
 .message {
   max-width: 88%;
   padding: 13px 15px;
@@ -2376,6 +2433,7 @@ h1 {
 .answer-actions {
   display: flex;
   min-height: 32px;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-top: 14px;
@@ -2427,6 +2485,179 @@ h1 {
 
 .answer-actions .answer-workflow-save span {
   white-space: nowrap;
+}
+
+.answer-detail-control {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+}
+
+.answer-detail-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  width: min(248px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 8px 14px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+
+.answer-detail-popover dl,
+.answer-detail-popover dd {
+  margin: 0;
+}
+
+.answer-detail-popover dl > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.answer-detail-popover dl > div + div {
+  border-top: 1px solid var(--border);
+}
+
+.answer-detail-popover dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.answer-detail-popover dd {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.conversation-share-bar {
+  display: flex;
+  width: min(964px, calc(100% - 48px));
+  min-height: 64px;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin: 12px auto 20px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+
+.conversation-share-bar button {
+  font: inherit;
+}
+
+.conversation-share-select-all,
+.conversation-share-revoke,
+.conversation-share-copy,
+.conversation-share-close {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.conversation-share-select-all {
+  padding: 0 8px;
+  color: var(--text);
+  border: 0;
+  background: transparent;
+}
+
+.share-checkbox-box {
+  display: grid;
+  width: 19px;
+  height: 19px;
+  color: #ffffff;
+  border: 1px solid #98a2b3;
+  border-radius: 4px;
+  place-items: center;
+}
+
+.conversation-share-select-all.checked .share-checkbox-box {
+  border-color: #175cd3;
+  background: #175cd3;
+}
+
+.conversation-share-count,
+.conversation-share-error {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.conversation-share-error {
+  color: #b42318;
+  overflow-wrap: anywhere;
+}
+
+.conversation-share-revoke {
+  padding: 0 12px;
+  color: #b42318;
+  border: 1px solid #fda29b;
+  background: transparent;
+}
+
+.conversation-share-copy {
+  min-width: 112px;
+  padding: 0 15px;
+  color: #ffffff;
+  border: 1px solid #175cd3;
+  background: #175cd3;
+  font-weight: 700;
+}
+
+.conversation-share-copy svg,
+.conversation-share-close svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.conversation-share-close {
+  width: 38px;
+  flex: 0 0 38px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+}
+
+.conversation-share-revoke:hover:not(:disabled) {
+  background: #fff1f0;
+}
+
+.conversation-share-copy:hover:not(:disabled) {
+  background: #1849a9;
+}
+
+.conversation-share-close:hover:not(:disabled),
+.conversation-share-select-all:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-strong);
+}
+
+.conversation-share-bar button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .answer-intro {
@@ -3292,6 +3523,10 @@ pre {
 
 .followup-send {
   flex: none;
+}
+
+.app-shell[data-theme="light"] .task-screen .conversation-turn-content {
+  gap: 28px;
 }
 
 .followup-send.is-stop svg {
@@ -5675,6 +5910,30 @@ pre {
 
   .message {
     max-width: 100%;
+  }
+
+  .conversation-turn.share-selecting {
+    padding-left: 28px;
+  }
+
+  .conversation-share-bar {
+    width: 100%;
+    min-height: 0;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+
+  .conversation-share-count,
+  .conversation-share-error {
+    flex-basis: calc(100% - 92px);
+  }
+
+  .conversation-share-revoke {
+    margin-left: auto;
+  }
+
+  .conversation-share-copy {
+    flex: 1;
   }
 
   .experts-main {

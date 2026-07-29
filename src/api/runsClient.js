@@ -1148,6 +1148,54 @@ export async function exportWebConversation(sessionKey, sessionId) {
   };
 }
 
+async function conversationShareJson(res, fallback) {
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(json?.error?.message || `${fallback} ${res.status}`);
+    error.status = res.status;
+    error.code = String(json?.error?.code || "");
+    throw error;
+  }
+  return json;
+}
+
+/** 创建或更新当前会话唯一的七天分享链接。 */
+export async function upsertConversationShare(sessionKey, sessionId, turnIndexes) {
+  const res = await fetch("/api/conversation-shares", {
+    method: "POST",
+    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ session_id: sessionId, turn_indexes: turnIndexes }),
+  });
+  return conversationShareJson(res, "创建分享失败");
+}
+
+/** 读取当前用户对指定会话的分享状态。 */
+export async function fetchConversationShare(sessionKey, sessionId) {
+  const res = await fetch(`/api/conversation-shares/${encodeURIComponent(sessionId)}`, {
+    headers: sessionIdentityHeaders(sessionKey),
+  });
+  return conversationShareJson(res, "读取分享状态失败");
+}
+
+/** 撤销当前用户对指定会话的分享并删除快照。 */
+export async function revokeConversationShare(sessionKey, sessionId) {
+  const res = await fetch(`/api/conversation-shares/${encodeURIComponent(sessionId)}`, {
+    method: "DELETE",
+    headers: sessionIdentityHeaders(sessionKey),
+  });
+  return conversationShareJson(res, "撤销分享失败");
+}
+
+/** 匿名读取公开分享快照。 */
+export async function fetchPublicConversationShare(token) {
+  const res = await fetch(`/api/conversation-shares/public/${encodeURIComponent(token)}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  const json = await conversationShareJson(res, "读取分享失败");
+  return json.data || null;
+}
+
 /** 获取服务端按热度或创建时间排序的专家。 */
 export async function fetchRankedExperts(sort = "hot") {
   const res = await fetch(`/api/experts?sort=${encodeURIComponent(sort)}`);

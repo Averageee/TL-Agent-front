@@ -43,6 +43,7 @@ import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
 import ArtifactCards from "./components/ArtifactCards.vue";
 import { useApprovalFlow } from "./features/approval/useApprovalFlow";
+import { useConversationShare } from "./features/share/useConversationShare";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
 import deleteIcon from "./assets/icon-delete.png";
 
@@ -448,11 +449,16 @@ refreshModelOptions(); // 模型源来自后台模型管理;失败时用内置�
 
 function onGlobalClick(event) {
   if (taskMenuFor.value) taskMenuFor.value = null;
+  answerDetailTurn.value = null;
   const target = event.target;
   const inModelSelect = modelSelectRoot.value?.contains(target) || followupModelSelectRoot.value?.contains(target);
   if (!inModelSelect) modelSelectOpen.value = false;
   if (!skillSelectRoot.value?.contains(target)) skillSelectOpen.value = false;
   if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
+}
+
+function onGlobalKeydown(event) {
+  if (event.key === "Escape") answerDetailTurn.value = null;
 }
 
 // ---- 登录 / 退出(工号 + 密码；后端 HttpOnly cookie 维护 session) ----
@@ -593,6 +599,7 @@ onMounted(() => {
   window.addEventListener("focus", refreshVisibleUserContext);
   document.addEventListener("visibilitychange", refreshVisibleUserContext);
   document.addEventListener("click", onGlobalClick);
+  document.addEventListener("keydown", onGlobalKeydown);
   window.addEventListener("pointermove", resizeSidebar);
   window.addEventListener("pointerup", stopSidebarResize);
   window.addEventListener("mousemove", resizeSidebar);
@@ -603,6 +610,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", refreshVisibleUserContext);
   document.removeEventListener("visibilitychange", refreshVisibleUserContext);
   document.removeEventListener("click", onGlobalClick);
+  document.removeEventListener("keydown", onGlobalKeydown);
   window.removeEventListener("pointermove", resizeSidebar);
   window.removeEventListener("pointerup", stopSidebarResize);
   window.removeEventListener("mousemove", resizeSidebar);
@@ -877,6 +885,7 @@ const skillSelectSearch = ref("");
 const knowledgeSelectOpen = ref(false);
 const modelSelectRoot = ref(null);
 const followupModelSelectRoot = ref(null);
+const answerDetailTurn = ref(null);
 const skillSelectRoot = ref(null);
 const knowledgeSelectRoot = ref(null);
 const knowledgeSelectSearch = ref("");
@@ -1737,6 +1746,24 @@ const liveConversation = computed(() => {
   const conv = activeTaskItem.value?.conversation;
   return conv && conv.live ? conv : null;
 });
+const {
+  state: conversationShare,
+  selectedCount: conversationShareSelectedCount,
+  allSelected: conversationShareAllSelected,
+  open: openConversationShare,
+  close: closeConversationShare,
+  isSelected: conversationShareTurnSelected,
+  toggle: toggleConversationShareTurn,
+  toggleAll: toggleAllConversationShareTurns,
+  copyLink: copyConversationShareLink,
+  revoke: revokeActiveConversationShare
+} = useConversationShare({
+  currentUserId,
+  liveConversation,
+  clearPendingTaskSave,
+  saveUserTasks,
+  revealAllTurns: () => { visibleTurnStart.value = 0; }
+});
 const visibleConversationTurns = computed(() => {
   const turns = liveConversation.value?.turns || [];
   const start = Math.min(visibleTurnStart.value, Math.max(0, turns.length - 1));
@@ -1859,11 +1886,62 @@ function setTurnReaction(turn, reaction) {
   turn.reaction = turn.reaction === reaction ? "" : reaction;
 }
 
+function toggleAnswerDetail(turn) {
+  answerDetailTurn.value = answerDetailTurn.value === turn ? null : turn;
+}
+
+function answerModelLabel(turn) {
+  const model = String(turn?.responseModel || "").trim();
+  if (!model) return "暂无记录";
+  return modelOptions.value.find((item) => item.id === model || item.model === model)?.name || model;
+}
+
+function shanghaiDateParts(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  const date = new Date(numeric < 1_000_000_000_000 ? numeric * 1000 : numeric);
+  if (Number.isNaN(date.getTime())) return null;
+  return Object.fromEntries(new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(date).map((part) => [part.type, part.value]));
+}
+
+function answerCompletedTimeLabel(value) {
+  const completed = shanghaiDateParts(value);
+  if (!completed) return "暂无记录";
+  const today = shanghaiDateParts(Date.now());
+  const time = `${completed.hour}:${completed.minute}`;
+  if (
+    today
+    && completed.year === today.year
+    && completed.month === today.month
+    && completed.day === today.day
+  ) return `今天 ${time}`;
+  return `${completed.year}年${completed.month}月${completed.day}日 ${time}`;
+}
+
 function retryTurn(conversation, turn) {
   if (!conversation || !turn?.user || conversation.turns.some((item) => item.status === "running")) return;
   const task = tasks.value.find((item) => item.conversation?.sessionId === conversation.sessionId);
   if (!task) return;
   runTurn(conversation, task, turn.user);
+}
+
+function requestConversationShareRevoke() {
+  if (!conversationShare.active || !conversationShare.sessionId) return;
+  deleteConfirm.value = {
+    type: "conversation_share",
+    title: "撤销对话分享",
+    message: "撤销后链接将立即失效，对应的对话与文件快照也会从服务器删除。确定继续吗？",
+    target: conversationShare.sessionId,
+    error: ""
+  };
 }
 
 async function exportActiveConversation() {
@@ -2054,6 +2132,28 @@ const workspacePanelModel = computed(() => {
     : value;
 });
 const workspacePanelAttachments = computed(() => liveConversation.value?.attachments || []);
+function workspaceArtifactDownloadUrl(artifact) {
+  const url = String(artifact?.download_url || "");
+  return /^\/api\/(?:business-)?artifacts\/[a-f0-9]{32}\/download(?:[?#].*)?$/.test(url) ? url : "";
+}
+const workspacePanelGeneratedFiles = computed(() => {
+  const files = [];
+  const seen = new Set();
+  for (const turn of liveConversation.value?.turns || []) {
+    for (const artifact of turn?.artifacts || []) {
+      const id = String(artifact?.id || "");
+      const downloadUrl = workspaceArtifactDownloadUrl(artifact);
+      if (!id || !downloadUrl || seen.has(id)) continue;
+      seen.add(id);
+      files.push({
+        id,
+        filename: String(artifact?.filename || "下载文件"),
+        downloadUrl
+      });
+    }
+  }
+  return files;
+});
 
 function selectSection(section) {
   taskFilterOpen.value = false;
@@ -2379,12 +2479,14 @@ function pollRunStatus(turn, runId, conversation, task) {
         team_members: Array.isArray(status.team_members) ? status.team_members : [],
         attachment_count: Number(status.attachment_count) || 0,
       };
+      if (status.model) turn.responseModel = String(status.model);
       syncRunApprovals(turn, { ...status, run_id: runId });
       if (status.business_workflow_candidate) {
         turn.workflowCandidate = status.business_workflow_candidate;
       }
       if (Array.isArray(status.artifacts)) mergeTurnArtifacts(turn, status.artifacts);
       if (turn.backendStatus.status === "completed") {
+        turn.completedAt = Number(status.completed_at || status.updated_at || 0) || null;
         if (status.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, status.output);
         turn.llmOutput = String(status.llm_output || "");
         turn.llmOutputRecorded = status.llm_output_recorded === true;
@@ -2418,6 +2520,7 @@ function pollRunStatus(turn, runId, conversation, task) {
 function runTurn(conversation, task, userMessage, options = {}) {
   const workflowSaveRequested = options.requestWorkflowSave === true || requestsWorkflowSave(userMessage);
   const captureWorkflow = options.captureWorkflow === true || workflowSaveRequested;
+  const ownsInitialAttachments = conversation.turns.length === 0;
   const turn = reactive({
     user: userMessage,
     process: [],
@@ -2433,9 +2536,13 @@ function runTurn(conversation, task, userMessage, options = {}) {
     runId: "",
     backendStatus: null,
     artifacts: [],
+    attachmentIds: ownsInitialAttachments ? [...(conversation.attachmentIds || [])] : [],
+    attachments: ownsInitialAttachments ? [...(conversation.attachments || [])] : [],
     workflowCandidate: null,
     workflowSavedSkill: null,
-    workflowSaveRequested
+    workflowSaveRequested,
+    responseModel: "",
+    completedAt: null
   });
   conversation.turns.push(turn);
   task.status = "processing";
@@ -2627,6 +2734,8 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       turn.llmOutputRecorded = evt.llm_output_recorded === true;
       if (evt.workflow_candidate) turn.workflowCandidate = evt.workflow_candidate;
       if (Array.isArray(evt.artifacts)) mergeTurnArtifacts(turn, evt.artifacts);
+      turn.responseModel = String(evt.model || turn.backendStatus?.model || "");
+      turn.completedAt = Number(evt.completed_at || evt.timestamp || 0) || null;
       turn.status = "done";
       task.status = "done";
       conversation.history.push({ role: "user", content: userMessage });
@@ -2742,6 +2851,12 @@ async function confirmDelete() {
       applyWorkflowCategoryResponse(
         await deleteBusinessWorkflowCategory(currentUserId.value, current.target.id)
       );
+    } else if (current.type === "conversation_share") {
+      const revoked = await revokeActiveConversationShare();
+      if (!revoked) {
+        current.error = conversationShare.error || "撤销分享失败";
+        return;
+      }
     }
     deleteConfirm.value = null;
   } catch (error) {
@@ -3273,6 +3388,7 @@ function iconPath(name) {
     chart: ["M4 19V5M4 19h16M8 16v-5M12 16V8M16 16v-9"],
     mail: ["M4 4h16v16H4z", "m4 7 8 6 8-6"],
     link: ["M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11 4.9", "M14 11a5 5 0 0 0-7.1 0l-2.8 2.8a5 5 0 0 0 7.1 7.1L13 19.1"],
+    share: ["m15 17 5-5-5-5", "M4 18v-2a4 4 0 0 1 4-4h12"],
     sliders: ["M4 7h8M16 7h4M14 5v4M4 17h4M12 17h8M10 15v4"],
     panelLeft: ["M4 5h16v14H4z", "M9 5v14"],
     spark: ["M12 3v4M12 17v4M5 12h4M15 12h4"],
@@ -3852,8 +3968,30 @@ function iconPath(name) {
           <section class="conversation">
             <!-- 真实多轮对话 -->
             <template v-if="liveConversation">
-              <template v-for="{ turn, index: ti } in visibleConversationTurns" :key="`${liveConversation.sessionId}:${ti}`">
-                <article class="message user">
+              <section
+                v-for="{ turn, index: ti } in visibleConversationTurns"
+                :key="`${liveConversation.sessionId}:${ti}`"
+                class="conversation-turn"
+                :class="{
+                  'share-selecting': conversationShare.open,
+                  'share-selected': conversationShare.open && conversationShareTurnSelected(ti)
+                }"
+              >
+                <button
+                  v-if="conversationShare.open && turn.status === 'done' && turn.answer && !turn.answerQueue"
+                  class="share-turn-checkbox"
+                  type="button"
+                  :class="{ checked: conversationShareTurnSelected(ti) }"
+                  :aria-label="conversationShareTurnSelected(ti) ? `取消选择第 ${ti + 1} 轮` : `选择第 ${ti + 1} 轮`"
+                  :aria-pressed="conversationShareTurnSelected(ti)"
+                  @click="toggleConversationShareTurn(ti)"
+                >
+                  <svg v-if="conversationShareTurnSelected(ti)" viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
+                  </svg>
+                </button>
+                <div class="conversation-turn-content">
+                  <article class="message user">
                   <div v-if="liveConversation.skillObjects && liveConversation.skillObjects.length" class="message-skill-strip">
                     <span v-for="skill in liveConversation.skillObjects" :key="skill.name">
                       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -3863,8 +4001,8 @@ function iconPath(name) {
                     </span>
                   </div>
                   <p>{{ turn.user }}</p>
-                </article>
-                <article class="message assistant">
+                  </article>
+                  <article class="message assistant">
                   <div class="message-head">
                     <img :src="brandSettings.logoDataUrl || workbuddyMark" alt="" />
                     <span class="message-name">{{ brandSettings.companyName }}</span>
@@ -3935,6 +4073,9 @@ function iconPath(name) {
                     <button type="button" :disabled="conversationExporting" :title="conversationExporting ? t('exportingResult') : t('exportResult')" :aria-label="conversationExporting ? t('exportingResult') : t('exportResult')" @click="exportActiveConversation">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
                     </button>
+                    <button type="button" title="分享对话" aria-label="分享对话" @click="openConversationShare">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('share')" :key="path" :d="path" /></svg>
+                    </button>
                     <button
                       v-if="turn.workflowCandidate?.eligible"
                       type="button"
@@ -3951,9 +4092,35 @@ function iconPath(name) {
                     <button type="button" :disabled="liveConversation.turns.some((item) => item.status === 'running')" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
                     </button>
+                    <div class="answer-detail-control">
+                      <button
+                        type="button"
+                        :class="{ active: answerDetailTurn === turn }"
+                        title="详情"
+                        aria-label="详情"
+                        aria-haspopup="dialog"
+                        :aria-expanded="answerDetailTurn === turn"
+                        @click.stop="toggleAnswerDetail(turn)"
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('more')" :key="path" :d="path" /></svg>
+                      </button>
+                      <div
+                        v-if="answerDetailTurn === turn"
+                        class="answer-detail-popover"
+                        role="dialog"
+                        aria-label="回答详情"
+                        @click.stop
+                      >
+                        <dl>
+                          <div><dt>模型</dt><dd>{{ answerModelLabel(turn) }}</dd></div>
+                          <div><dt>完成时间</dt><dd>{{ answerCompletedTimeLabel(turn.completedAt) }}</dd></div>
+                        </dl>
+                      </div>
+                    </div>
                   </div>
-                </article>
-              </template>
+                  </article>
+                </div>
+              </section>
             </template>
 
             <!-- 历史 / 示例任务(mock) -->
@@ -4014,7 +4181,48 @@ function iconPath(name) {
             </template>
           </section>
         </div>
-        <div v-if="liveConversation" class="followup-composer">
+        <div v-if="liveConversation && conversationShare.open" class="conversation-share-bar" role="region" aria-label="分享对话">
+          <button
+            class="conversation-share-select-all"
+            type="button"
+            :class="{ checked: conversationShareAllSelected }"
+            :aria-pressed="conversationShareAllSelected"
+            @click="toggleAllConversationShareTurns"
+          >
+            <span class="share-checkbox-box" aria-hidden="true">
+              <svg v-if="conversationShareAllSelected" viewBox="0 0 24 24">
+                <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
+              </svg>
+            </span>
+            全选
+          </button>
+          <p v-if="conversationShare.error" class="conversation-share-error">{{ conversationShare.error }}</p>
+          <span v-else class="conversation-share-count">已选择 {{ conversationShareSelectedCount }} 轮</span>
+          <button
+            v-if="conversationShare.active"
+            class="conversation-share-revoke"
+            type="button"
+            :disabled="conversationShare.busy"
+            @click="requestConversationShareRevoke"
+          >
+            撤销分享
+          </button>
+          <button
+            class="conversation-share-copy"
+            type="button"
+            :disabled="conversationShare.busy || conversationShareSelectedCount === 0"
+            @click="copyConversationShareLink"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-for="path in iconPath(conversationShare.copied ? 'checkmark' : 'link')" :key="path" :d="path" />
+            </svg>
+            {{ conversationShare.busy ? '正在生成…' : (conversationShare.copied ? '链接已复制' : '复制链接') }}
+          </button>
+          <button class="conversation-share-close" type="button" title="退出分享" aria-label="退出分享" :disabled="conversationShare.busy" @click="closeConversationShare">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+          </button>
+        </div>
+        <div v-if="liveConversation && !conversationShare.open" class="followup-composer">
           <textarea
             v-model="followupPrompt"
             class="followup-input"
@@ -4520,6 +4728,24 @@ function iconPath(name) {
         </div>
         <p v-else class="inspector-empty">后端记录附件 {{ workspacePanelBackend?.attachment_count || 0 }} 个</p>
       </section>
+
+      <section class="inspector-card inspector-generated-files">
+        <h2>生成文件</h2>
+        <div v-if="workspacePanelGeneratedFiles.length" class="inspector-generated-file-list">
+          <a
+            v-for="file in workspacePanelGeneratedFiles"
+            :key="file.id"
+            :href="file.downloadUrl"
+            :download="file.filename"
+            :title="`下载 ${file.filename}`"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('file')" :key="path" :d="path" /></svg>
+            <span>{{ file.filename }}</span>
+            <svg class="inspector-generated-download" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+          </a>
+        </div>
+        <p v-else class="inspector-empty">本次对话尚无生成文件</p>
+      </section>
     </aside>
 
     <Teleport to="body">
@@ -4744,7 +4970,7 @@ function iconPath(name) {
               取消
             </button>
             <button class="app-confirm-danger" type="button" :disabled="deleteConfirmBusy" @click="confirmDelete">
-              {{ deleteConfirmBusy ? "删除中…" : "确认删除" }}
+              {{ deleteConfirmBusy ? (deleteConfirm.type === 'conversation_share' ? '撤销中…' : '删除中…') : (deleteConfirm.type === 'conversation_share' ? '确认撤销' : '确认删除') }}
             </button>
           </footer>
         </section>

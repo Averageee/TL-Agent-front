@@ -570,6 +570,13 @@
 .inspector-file-list { display: grid; gap: 8px; }
 .inspector-file-list span { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 8px; overflow: hidden; color: #374151; border: 1px solid #f3f4f6; border-radius: 8px; background: #f9fafb; font-size: 10px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .inspector-file-list svg { width: 14px; height: 14px; flex: 0 0 auto; color: #3b82f6; }
+.inspector-generated-file-list { display: grid; max-height: 156px; gap: 7px; padding-right: 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #d1d5db transparent; }
+.inspector-generated-file-list a { display: grid; grid-template-columns: 15px minmax(0, 1fr) 15px; align-items: center; gap: 7px; min-width: 0; color: #2563eb; font-size: 12px; line-height: 18px; text-decoration: none; }
+.inspector-generated-file-list a:hover { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+.inspector-generated-file-list a:focus-visible { border-radius: 3px; outline: 2px solid #93c5fd; outline-offset: 2px; }
+.inspector-generated-file-list a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inspector-generated-file-list svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.inspector-generated-file-list .inspector-generated-download { justify-self: end; }
 
 .app-shell[data-theme="light"] .experts-screen,
 .app-shell[data-theme="light"] .skill-screen,
@@ -614,4 +621,17 @@
   .app-shell[data-theme="light"] .sidebar-nav-item span,
   .app-shell[data-theme="light"] .history-section,
   .app-shell[data-theme="light"] .search-box { display: none; }
+}
+
+@media (max-width: 760px) {
+  .app-shell[data-theme="light"],
+  .app-shell[data-theme="light"].sidebar-collapsed,
+  .app-shell[data-theme="light"].inspector-collapsed,
+  .app-shell[data-theme="light"].sidebar-collapsed.inspector-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell[data-theme="light"] .sidebar {
+    display: none;
+  }
 }
