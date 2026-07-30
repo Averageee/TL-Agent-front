@@ -2047,6 +2047,30 @@ h1 {
   background: transparent;
 }
 
+.knowledge-select-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  padding: 0 8px 6px;
+  color: #4d867c;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.knowledge-select-summary button {
+  padding: 3px 6px;
+  color: #0f766e;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+}
+
+.knowledge-select-summary button:hover {
+  background: #dff7f1;
+}
+
 .knowledge-select-list {
   flex: 1;
   min-height: 0;
@@ -2055,7 +2079,7 @@ h1 {
 
 .knowledge-select-item {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr) 18px;
   gap: 10px;
   align-items: center;
   width: 100%;
@@ -2072,6 +2096,13 @@ h1 {
 
 .knowledge-select-item.active {
   background: #ecfdf9;
+}
+
+.knowledge-select-tick {
+  color: #0f766e;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
 }
 
 .knowledge-select-meta {
@@ -3207,6 +3238,24 @@ pre {
   visibility: hidden;
 }
 
+.history-pending-approval {
+  flex: 0 0 auto;
+  max-width: 52px;
+  padding: 2px 5px;
+  color: #9a3412;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  line-height: 16px;
+  border: 1px solid #fdba74;
+  border-radius: 4px;
+  background: #fff7ed;
+}
+
+.history-item:hover .history-pending-approval,
+.history-item.active .history-pending-approval {
+  visibility: hidden;
+}
+
 .history-more {
   position: absolute;
   right: 8px;
@@ -3839,6 +3888,8 @@ pre {
 }
 .automation-job-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   flex: none;
 }
@@ -3856,6 +3907,10 @@ pre {
 }
 .automation-job-actions button.danger {
   color: #d92d20;
+}
+
+.automation-page-error {
+  margin: 14px 0 0;
 }
 
 /* 自动化表单:按间隔输入 / 单次提示 / 错误 */
@@ -4715,6 +4770,49 @@ pre {
   text-align: center;
 }
 
+.skill-data-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  color: #912018;
+  border: 1px solid #f5b7b1;
+  border-radius: 7px;
+  background: #fff4f2;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.skill-data-error button,
+.skill-select-load-error button {
+  flex: 0 0 auto;
+  padding: 0;
+  color: #067a63;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.skill-select-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  color: #912018;
+  font-size: 13px;
+}
+
+.skill-install-btn:disabled,
+.skill-uninstall-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 /* 聊天框"选择技能"多选勾标 */
 .skill-select-tick {
   margin-left: auto;
@@ -5183,6 +5281,50 @@ pre {
   line-height: 1.65;
 }
 
+.skill-detail-content {
+  display: grid;
+  min-height: 0;
+  gap: 16px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.skill-detail-lead {
+  margin: 0;
+  color: #344054;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.skill-detail-summary {
+  padding: 15px 16px;
+  border: 1px solid #e4e7ec;
+  border-radius: 7px;
+  background: #f9fafb;
+}
+
+.skill-detail-summary h3 {
+  margin: 0 0 8px;
+  color: #1d2939;
+  font-size: 14px;
+}
+
+.skill-detail-summary p {
+  margin: 0;
+  color: #475467;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.skill-detail-uninstall {
+  color: #b42318;
+  border-color: #fda29b;
+}
+
+.skill-detail-uninstall:hover {
+  background: #fff1f0;
+}
+
 .workflow-skill-modal form > label {
   display: grid;
   gap: 7px;
@@ -5539,6 +5681,17 @@ pre {
   padding: 0 14px;
   border-radius: 9px;
   background: #ffffff;
+}
+
+.automation-once-input {
+  width: 100%;
+}
+
+.automation-next-run {
+  margin: -6px 0 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .automation-time-input input {

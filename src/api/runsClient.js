@@ -65,7 +65,12 @@ export async function fetchRunStatus(runId, sessionKey) {
     headers: sessionIdentityHeaders(sessionKey),
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json.error && json.error.message) || `读取运行状态失败 ${res.status}`);
+  if (!res.ok) {
+    const error = new Error((json.error && json.error.message) || `读取运行状态失败 ${res.status}`);
+    error.status = res.status;
+    error.code = json.error && json.error.code;
+    throw error;
+  }
   return json;
 }
 
@@ -164,17 +169,14 @@ export async function fetchToolsets() {
 /** 拉取后端真实技能(GET /v1/skills),给管理端"专家技能"选择器用。
  *  返回 [{name,description,category}]。 */
 export async function fetchSkills(sessionKey) {
-  try {
-    const res = await fetch("/v1/skills", {
-      cache: "no-store",
-      headers: sessionIdentityHeaders(sessionKey, { Accept: "application/json" })
-    });
-    if (!res.ok) return [];
-    const json = await res.json();
-    return Array.isArray(json.data) ? json.data : [];
-  } catch {
-    return [];
-  }
+  const res = await fetch("/v1/skills", {
+    cache: "no-store",
+    headers: sessionIdentityHeaders(sessionKey, { Accept: "application/json" })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `请求失败 ${res.status}`);
+  if (!Array.isArray(json.data)) throw new Error("响应格式错误");
+  return json.data;
 }
 
 /** 把一次已完成的业务查询保存为当前用户的个人工作流 Skill。 */
@@ -249,18 +251,15 @@ export async function updateBusinessWorkflowCategory(sessionKey, workflowId, cat
 
 // ── 用户自助技能("安装"集合,按工号隔离;opt-in) ──────────────────────
 
-/** 拉取当前工号已安装的技能名列表(GET /api/my-skills)。失败返回 []。 */
+/** 拉取当前工号已安装的技能名列表(GET /api/my-skills)。 */
 export async function fetchMySkills(sessionKey) {
-  try {
-    const res = await fetch("/api/my-skills", {
-      headers: { Accept: "application/json", ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) }
-    });
-    if (!res.ok) return [];
-    const json = await res.json();
-    return Array.isArray(json.data) ? json.data : [];
-  } catch {
-    return [];
-  }
+  const res = await fetch("/api/my-skills", {
+    headers: { Accept: "application/json", ...(sessionKey ? { "X-Hermes-Session-Key": sessionKey } : {}) }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `请求失败 ${res.status}`);
+  if (!Array.isArray(json.data)) throw new Error("响应格式错误");
+  return json.data;
 }
 
 /** 覆盖当前工号已安装的技能名列表(PUT /api/my-skills)。失败抛错。 */
@@ -1307,12 +1306,12 @@ export async function deleteBusinessSystem(sessionKey, systemId) {
 }
 
 export async function listJobs(sessionKey) {
-  const res = await fetch("/api/jobs", {
+  const res = await fetch("/api/jobs?include_disabled=true", {
     headers: { "X-Hermes-Session-Key": sessionKey },
   });
   if (!res.ok) throw new Error(`加载定时任务失败 ${res.status}`);
   const json = await res.json();
-  return Array.isArray(json.jobs) ? json.jobs : [];
+  return Array.isArray(json.jobs) ? json.jobs.filter((job) => job?.state !== "completed") : [];
 }
 
 /** 创建定时任务。payload: {name, prompt, schedule, repeat?, deliver?} */
@@ -1327,6 +1326,21 @@ export async function createJob(sessionKey, payload) {
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || `创建定时任务失败 ${res.status}`);
+  return json.job;
+}
+
+/** 更新定时任务的名称、提示词与执行计划。 */
+export async function updateJob(sessionKey, jobId, payload) {
+  const res = await fetch(`/api/jobs/${jobId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `更新定时任务失败 ${res.status}`);
   return json.job;
 }
 

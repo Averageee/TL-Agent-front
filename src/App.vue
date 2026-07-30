@@ -21,6 +21,7 @@ import {
   fetchModels,
   listJobs,
   createJob,
+  updateJob,
   deleteJob,
   setJobPaused,
   runJobNowSync,
@@ -41,6 +42,7 @@ import { composeExpertInstructions, composeTeamInstructions, defaultBrandSetting
 import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
+import { localizedSkillSummary } from "./skillSummaries";
 import ArtifactCards from "./components/ArtifactCards.vue";
 import { useApprovalFlow } from "./features/approval/useApprovalFlow";
 import { useConversationShare } from "./features/share/useConversationShare";
@@ -270,6 +272,10 @@ const taskConversations = {
 const allSkills = ref([]);
 // 当前工号已安装的技能名集合(GET /api/my-skills)。装了才进"已安装"+聊天可选。
 const mySkillNames = ref([]);
+const skillCatalogError = ref("");
+const skillStatusError = ref("");
+const skillActionError = ref("");
+const skillPageError = computed(() => skillCatalogError.value || skillStatusError.value || skillActionError.value);
 const selectedSkillInputs = ref({});
 const workflowSkillDialog = ref(null);
 const workflowSkillForm = ref({});
@@ -321,6 +327,7 @@ function enrichSkill(skill) {
     workflowId: String(skill.workflow_id || "").trim(),
     inputSchema: Array.isArray(skill.input_schema) ? skill.input_schema : [],
     instructionsMarkdown: String(skill.instructions_markdown || "").trim(),
+    summary: localizedSkillSummary(skill),
     command: String(skill.command || name).trim(),
     initials: Array.from(displayName)[0] || "技",
     color: _skillPalette[_hashStr(name) % _skillPalette.length]
@@ -328,32 +335,52 @@ function enrichSkill(skill) {
 }
 
 async function refreshSkills(sessionKey = "") {
-  const [list, categoryData] = await Promise.all([
-    fetchSkills(sessionKey),
-    sessionKey
-      ? fetchBusinessWorkflowCategories(sessionKey).catch(() => null)
-      : Promise.resolve(null)
-  ]); // GET /v1/skills(全局 + 当前用户个人技能)
-  allSkills.value = Array.isArray(list) ? list.map(enrichSkill) : [];
-  if (categoryData) {
-    workflowCategories.value = categoryData.categories;
-    workflowDefaultCategoryId.value = categoryData.defaultCategoryId;
-  } else if (!sessionKey) {
-    workflowCategories.value = [];
-    workflowDefaultCategoryId.value = "";
+  try {
+    const [list, categoryData] = await Promise.all([
+      fetchSkills(sessionKey),
+      sessionKey
+        ? fetchBusinessWorkflowCategories(sessionKey).catch(() => null)
+        : Promise.resolve(null)
+    ]); // GET /v1/skills(全局 + 当前用户个人技能)
+    allSkills.value = list.map(enrichSkill);
+    skillCatalogError.value = "";
+    if (categoryData) {
+      workflowCategories.value = categoryData.categories;
+      workflowDefaultCategoryId.value = categoryData.defaultCategoryId;
+    } else if (!sessionKey) {
+      workflowCategories.value = [];
+      workflowDefaultCategoryId.value = "";
+    }
+  } catch (error) {
+    skillCatalogError.value = `技能目录加载失败：${String(error?.message || error)}`;
   }
 }
 async function refreshMySkills() {
   if (!currentUserId.value) {
     mySkillNames.value = [];
+    skillStatusError.value = "";
     return;
   }
-  mySkillNames.value = await fetchMySkills(currentUserId.value);
+  try {
+    mySkillNames.value = await fetchMySkills(currentUserId.value);
+    skillStatusError.value = "";
+  } catch (error) {
+    skillStatusError.value = `安装状态加载失败：${String(error?.message || error)}`;
+  }
+}
+
+async function retrySkillData() {
+  skillActionError.value = "";
+  await Promise.all([refreshSkills(currentUserId.value), refreshMySkills()]);
 }
 // 安装/卸载一个技能(opt-in 切换);乐观更新 + 落盘,失败回滚。
 async function toggleInstallSkill(name) {
-  if (!currentUserId.value) return;
+  if (!currentUserId.value || skillStatusError.value) return;
   const has = mySkillNames.value.includes(name);
+  const previousSkillNames = [...mySkillNames.value];
+  const previousSelectedSkillNames = [...selectedSkillNames.value];
+  skillActionError.value = "";
+  workflowSkillDialogError.value = "";
   mySkillNames.value = has
     ? mySkillNames.value.filter((n) => n !== name)
     : [...mySkillNames.value, name];
@@ -361,8 +388,12 @@ async function toggleInstallSkill(name) {
   if (has) selectedSkillNames.value = selectedSkillNames.value.filter((n) => n !== name);
   try {
     await saveMySkills(currentUserId.value, mySkillNames.value);
-  } catch {
-    await refreshMySkills(); // 落盘失败:回到服务端真实状态
+  } catch (error) {
+    mySkillNames.value = previousSkillNames;
+    selectedSkillNames.value = previousSelectedSkillNames;
+    const message = `${has ? "卸载" : "安装"}失败：${String(error?.message || error)}`;
+    skillActionError.value = message;
+    if (workflowSkillDialog.value?.name === name) workflowSkillDialogError.value = message;
   }
 }
 
@@ -380,6 +411,7 @@ const expertCategoryKeys = [
 const expertColors = ["teal", "blue", "violet", "green", "amber", "rose"];
 
 const experts = ref(seedExperts.map((expert) => ({ ...expert, tags: [...expert.tags] })));
+const expertRanking = ref(experts.value.slice(0, 10));
 const expertSortMode = ref("hot");
 
 const knowledgeBases = ref([]); // 真实知识库来自后端 catalog;不再预填演示种子(避免前台出现假库)
@@ -404,18 +436,41 @@ function applyBrowserBrand() {
   favicon.href = faviconHref;
 }
 
+function applyHotExpertRanking(rankedExperts = null) {
+  const enabledByName = new Map(
+    experts.value.map((expert) => [String(expert.name || "").trim().toLowerCase(), expert])
+  );
+  const source = Array.isArray(rankedExperts) ? rankedExperts : expertRanking.value;
+  const next = mergeByName(
+    source
+      .map((expert) => enabledByName.get(String(expert?.name || "").trim().toLowerCase()))
+      .filter(Boolean)
+  );
+  expertRanking.value = (next.length ? next : experts.value).slice(0, 10);
+}
+
+async function refreshExpertRanking() {
+  try {
+    applyHotExpertRanking(await fetchRankedExperts("hot"));
+  } catch {
+    applyHotExpertRanking();
+  }
+}
+
 async function refreshManagedCatalog() {
   const managedCatalog = await fetchAdminCatalog(); // 全局目录(后端);失败返回空,种子兜底
   brandSettings.value = managedCatalog.brand;
-  let rankedExperts = [];
+  let rankedExperts = null;
   try {
     rankedExperts = await fetchRankedExperts(expertSortMode.value);
   } catch {
-    rankedExperts = managedCatalog.experts;
+    // 目录仍使用后台发布顺序；右侧榜单保留上次成功结果。
   }
-  experts.value = mergeByName([...rankedExperts, ...managedCatalog.experts, ...baseExperts]).filter(
+  experts.value = mergeByName([...(rankedExperts || []), ...managedCatalog.experts, ...baseExperts]).filter(
     (expert) => expert.enabled !== false
   );
+  if (expertSortMode.value === "hot") applyHotExpertRanking(rankedExperts);
+  else await refreshExpertRanking();
   knowledgeBases.value = mergeByName([...managedCatalog.knowledgeBases, ...baseKnowledgeBases]).filter(
     (knowledgeBase) => knowledgeBase.enabled !== false
   );
@@ -458,7 +513,9 @@ function onGlobalClick(event) {
 }
 
 function onGlobalKeydown(event) {
-  if (event.key === "Escape") answerDetailTurn.value = null;
+  if (event.key !== "Escape") return;
+  answerDetailTurn.value = null;
+  if (workflowSkillDialog.value) closeWorkflowSkillDialog();
 }
 
 // ---- 登录 / 退出(工号 + 密码；后端 HttpOnly cookie 维护 session) ----
@@ -479,6 +536,7 @@ async function doLogin() {
     const user = await loginWebUser(uid, password);
     currentUserId.value = user.employee_id;
     currentUserName.value = user.name;
+    skillActionError.value = "";
     loginInput.value.password = "";
     await loadUserTasks();
     loadJobs();
@@ -534,6 +592,8 @@ async function doLogout() {
   mySkillNames.value = []; // 清已安装技能,避免跨工号串
   selectedSkillNames.value = []; // 清聊天已选技能
   selectedSkillInputs.value = {};
+  skillStatusError.value = "";
+  skillActionError.value = "";
   accountMenuOpen.value = false;
   languageDialogOpen.value = false;
   supportDialogOpen.value = false;
@@ -597,7 +657,7 @@ function resizeSidebarByKeyboard(event) {
 
 onMounted(() => {
   window.addEventListener("focus", refreshVisibleUserContext);
-  document.addEventListener("visibilitychange", refreshVisibleUserContext);
+  document.addEventListener("visibilitychange", handleDocumentVisibilityChange);
   document.addEventListener("click", onGlobalClick);
   document.addEventListener("keydown", onGlobalKeydown);
   window.addEventListener("pointermove", resizeSidebar);
@@ -608,14 +668,18 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", refreshVisibleUserContext);
-  document.removeEventListener("visibilitychange", refreshVisibleUserContext);
+  document.removeEventListener("visibilitychange", handleDocumentVisibilityChange);
   document.removeEventListener("click", onGlobalClick);
   document.removeEventListener("keydown", onGlobalKeydown);
   window.removeEventListener("pointermove", resizeSidebar);
   window.removeEventListener("pointerup", stopSidebarResize);
   window.removeEventListener("mousemove", resizeSidebar);
   window.removeEventListener("mouseup", stopSidebarResize);
-  runStatusPollers.forEach((timer) => clearTimeout(timer));
+  flushInactiveRunOutput({ all: true });
+  saveUserTasks().catch(() => {});
+  runStatusPollers.forEach((timer) => {
+    if (timer !== null) clearTimeout(timer);
+  });
   runStatusPollers.clear();
   runEventStreamAborts.forEach((abort) => abort());
   runEventStreamAborts.clear();
@@ -704,19 +768,6 @@ const _seedExpertTeams = [
     members: ["报告匠", "工艺管家", "数析师"],
     tags: ["提标改造", "调试记录", "验收汇报"]
   }
-];
-
-const expertRanking = [
-  ["工艺管家", "污水工艺专家", "艺", "gold"],
-  ["化验质控", "水质化验质控专家", "验", "teal"],
-  ["中控值守", "污水厂中控专家", "控", "blue"],
-  ["污泥管家", "污泥处置专家", "泥", "rose"],
-  ["设备卫士", "设备维保专家", "设", "amber"],
-  ["合规哨兵", "环保合规专员", "规", "violet"],
-  ["泵站管家", "污水泵站运维专家", "泵", "green"],
-  ["达标卫士", "出水达标分析师", "达", "teal"],
-  ["药剂优化师", "药剂投加优化专家", "药", "blue"],
-  ["报告匠", "运行报告生成专家", "报", "amber"]
 ];
 
 const automationTemplates = [
@@ -891,13 +942,28 @@ const knowledgeSelectRoot = ref(null);
 const knowledgeSelectSearch = ref("");
 const selectedModel = ref(modelOptions.value[0]);
 const selectedSkillNames = ref([]); // 聊天框手选的技能(多选,技能名);随 run 透传
-const selectedKnowledgeBase = ref(null);
+const selectedKnowledgeBases = ref([]); // 聊天框手选的知识库(多选);新任务创建后固定到当前对话
 const selectedExpert = ref(null); // 当前召唤的专家(为新任务注入人设/方法论)
 const selectedTeam = ref(null); // 当前召唤的专家团(团长编排 + 成员委派)
 const accountMenuOpen = ref(false);
 const tasks = ref([]); // 当前登录用户的任务列表(按工号隔离,见 loadUserTasks)
 const fallbackTaskIds = new WeakMap();
 let fallbackTaskIdSequence = 0;
+
+function taskRunningTurn(task) {
+  const turns = task?.conversation?.turns || [];
+  return [...turns].reverse().find((turn) => turn.status === "running" || Boolean(turn.answerQueue)) || null;
+}
+
+function taskPendingApproval(task) {
+  const turn = taskRunningTurn(task);
+  return Boolean(
+    turn?.backendStatus?.pending_approval
+    || (turn?.backendStatus?.pending_approvals || []).length
+  );
+}
+
+const hasRunningRun = computed(() => tasks.value.some((task) => Boolean(taskRunningTurn(task))));
 
 function taskIdentity(task) {
   if (!task || typeof task !== "object") return "";
@@ -1091,17 +1157,30 @@ async function hydrateLegacyArtifacts(parsed, userId) {
 
 function _normalizeLoadedTasks(parsed) {
   for (const t of parsed) {
-    if (t.status === "processing") t.status = "done";
     const turns = t.conversation && t.conversation.turns;
+    let hasRecoverableRun = false;
     if (Array.isArray(turns)) {
       for (const turn of turns) {
-        if (turn.status === "running") turn.status = turn.answer ? "done" : "failed";
+        if (turn.answerQueue) turn.answer = `${turn.answer || ""}${turn.answerQueue}`;
+        if (turn.reasoningQueue) turn.reasoningText = `${turn.reasoningText || ""}${turn.reasoningQueue}`;
+        turn.answerQueue = "";
+        turn.reasoningQueue = "";
+        if (turn.status === "running") {
+          if (turn.runId) {
+            hasRecoverableRun = true;
+          } else {
+            turn.status = "failed";
+            turn.error = turn.error || "运行标识缺失，无法恢复";
+          }
+        }
         turn.artifacts = normalizeArtifactList([
           ...(Array.isArray(turn.artifacts) ? turn.artifacts : []),
           ...legacyArtifactsFromAnswer(turn.answer)
         ]);
       }
     }
+    if (hasRecoverableRun) t.status = "processing";
+    else if (t.status === "processing") t.status = "done";
   }
   return parsed;
 }
@@ -1130,6 +1209,7 @@ async function loadUserTasks() {
   if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
   tasksOwnerId = userId;
   tasksReadyToSave = true;
+  resumePersistedRuns(userId).catch(() => {});
 }
 let tasksLoadRequestId = 0;
 let tasksOwnerId = "";
@@ -1185,6 +1265,18 @@ async function revalidateVisibleUserSession() {
 function refreshVisibleUserContext() {
   refreshManagedCatalogOnFocus();
   revalidateVisibleUserSession();
+  if (!document.hidden && currentUserId.value) {
+    resumePersistedRuns(currentUserId.value, { refreshTracked: true }).catch(() => {});
+  }
+}
+
+function handleDocumentVisibilityChange() {
+  if (document.hidden) {
+    flushInactiveRunOutput({ all: true });
+    saveUserTasks().catch(() => {});
+    return;
+  }
+  refreshVisibleUserContext();
 }
 
 function queueUserTasksSave(userId, data) {
@@ -1229,6 +1321,9 @@ const showAllInstalled = ref(false);
 const expertFormOpen = ref(false);
 const automationFormOpen = ref(false);
 const automationError = ref("");
+const automationPageError = ref("");
+const editingAutomationJob = ref(null);
+const automationSaving = ref(false);
 const jobs = ref([]); // 当前工号的定时任务(按工号隔离)
 const jobOutputOpen = ref(false);
 const jobOutputJob = ref(null);
@@ -1254,6 +1349,7 @@ const automationForm = ref({
     "每天 09:00 汇总昨日污水厂进出水指标、工艺参数、设备运行、药剂投加、污泥处置和异常事项，生成运行日报。",
   frequency: "每天",
   time: "09:00",
+  onceAt: "",
   days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
   intervalValue: 1,
   intervalUnit: "小时",
@@ -1405,6 +1501,36 @@ function chooseSkill(skill, commandRemainder = null, source = "selector") {
   workflowSkillDialogSource.value = source;
   workflowSkillDialog.value = skill;
   skillSelectOpen.value = false;
+}
+
+function openSkillDetail(skill) {
+  if (!skill?.name) return;
+  if (skill.source === "business_workflow") {
+    chooseSkill(skill, null, "catalog");
+    return;
+  }
+  workflowSkillForm.value = {};
+  workflowSkillDialogError.value = "";
+  workflowSkillCategoryId.value = "";
+  workflowSkillCommandPending.value = null;
+  workflowSkillDialogSource.value = "catalog";
+  workflowSkillDialog.value = skill;
+}
+
+function useSkillFromDetail() {
+  const skill = workflowSkillDialog.value;
+  if (!skill?.name) return;
+  if (!selectedSkillNames.value.includes(skill.name)) {
+    selectedSkillNames.value = [...selectedSkillNames.value, skill.name];
+  }
+  closeWorkflowSkillDialog();
+  activeSection.value = "home";
+}
+
+async function toggleSkillInstallationFromDetail() {
+  const skill = workflowSkillDialog.value;
+  if (!skill?.name) return;
+  await toggleInstallSkill(skill.name);
 }
 
 function closeWorkflowSkillDialog() {
@@ -1927,7 +2053,7 @@ function answerCompletedTimeLabel(value) {
 }
 
 function retryTurn(conversation, turn) {
-  if (!conversation || !turn?.user || conversation.turns.some((item) => item.status === "running")) return;
+  if (!conversation || !turn?.user || hasRunningRun.value) return;
   const task = tasks.value.find((item) => item.conversation?.sessionId === conversation.sessionId);
   if (!task) return;
   runTurn(conversation, task, turn.user);
@@ -2109,7 +2235,7 @@ const workspacePanelTools = computed(() => {
 const workspacePanelKnowledge = computed(() => {
   if (workspacePanelBackend.value?.knowledge_bases?.length) return workspacePanelBackend.value.knowledge_bases;
   if (liveConversation.value?.knowledgeBases?.length) return liveConversation.value.knowledgeBases;
-  return selectedKnowledgeBase.value ? [selectedKnowledgeBase.value.name] : [];
+  return selectedKnowledgeBases.value.map((knowledgeBase) => knowledgeBase.name);
 });
 const workspacePanelStatus = computed(() => {
   const turn = workspacePanelTurn.value;
@@ -2158,6 +2284,7 @@ const workspacePanelGeneratedFiles = computed(() => {
 function selectSection(section) {
   taskFilterOpen.value = false;
   activeSection.value = section;
+  flushInactiveRunOutput();
   if (section === "skills") refreshSkills(currentUserId.value);
   if (section === "automation") loadJobs();
 }
@@ -2170,6 +2297,7 @@ async function selectTask(task) {
   const turns = task.conversation?.turns || [];
   visibleTurnStart.value = Math.max(0, turns.length - CONVERSATION_TURN_BATCH_SIZE);
   activateTask(task);
+  flushInactiveRunOutput();
   processExpanded.value = false;
   selectSection("task");
   await nextTick();
@@ -2226,6 +2354,7 @@ function workflowSkillCommand(text) {
 }
 
 async function submitPrompt() {
+  if (hasRunningRun.value) return;
   const typedPrompt = prompt.value.trim();
   const command = workflowSkillCommand(typedPrompt);
   if (command && !selectedSkillNames.value.includes(command.skill.name)) {
@@ -2292,16 +2421,15 @@ async function submitPrompt() {
       attachmentUploading.value = false;
     }
   }
-  const knowledgeBaseForTask = selectedKnowledgeBase.value
-    ? {
-        name: selectedKnowledgeBase.value.name,
-        description: selectedKnowledgeBase.value.description,
-        category: selectedKnowledgeBase.value.category,
-        owner: selectedKnowledgeBase.value.owner,
-        documentCount: selectedKnowledgeBase.value.documentCount,
-        scope: selectedKnowledgeBase.value.scope
-      }
-    : null;
+  const knowledgeBasesForTask = selectedKnowledgeBases.value.map((knowledgeBase) => ({
+    name: knowledgeBase.name,
+    description: knowledgeBase.description,
+    category: knowledgeBase.category,
+    owner: knowledgeBase.owner,
+    documentCount: knowledgeBase.documentCount,
+    scope: knowledgeBase.scope
+  }));
+  const knowledgeBaseForTask = knowledgeBasesForTask[0] || null;
 
   // 召唤的"智能体"：专家 或 专家团(二选一)，整段对话粘住。
   //  - 专家:   instructions=人设/方法论, toolsets/skills=本专家
@@ -2350,7 +2478,7 @@ async function submitPrompt() {
   });
   const selectedRunModel = selectedModel.value?.id && selectedModel.value.id !== "auto" ? selectedModel.value.id : "";
   // 专家/团绑定的库 + 用户在聊天框手选的库,合并去重透传(后端据此授权 kb_search 检索范围)。
-  const userKnowledgeBases = selectedKnowledgeBase.value ? [selectedKnowledgeBase.value.name] : [];
+  const userKnowledgeBases = knowledgeBasesForTask.map((knowledgeBase) => knowledgeBase.name);
   const mergedKnowledgeBases = Array.from(new Set([...agentKnowledgeBases, ...userKnowledgeBases]));
 
   // 每个新任务 = 一个独立对话(session_id),用 turns 承接多轮消息
@@ -2376,12 +2504,18 @@ async function submitPrompt() {
 
   const summaryParts = [];
   if (agentLabel) summaryParts.push(`${agentLabel.role}`);
-  if (knowledgeBaseForTask) summaryParts.push(`知识来源：${knowledgeBaseForTask.name}`);
+  if (knowledgeBaseForTask) {
+    const knowledgeSummary = knowledgeBasesForTask.length > 1
+      ? `${knowledgeBaseForTask.name} 等 ${knowledgeBasesForTask.length} 个`
+      : knowledgeBaseForTask.name;
+    summaryParts.push(`知识来源：${knowledgeSummary}`);
+  }
 
   const task = reactive({
     title: displayTitle,
     summary: summaryParts.length ? summaryParts.join(" · ") : "正在执行…",
     knowledgeBase: knowledgeBaseForTask,
+    knowledgeBases: knowledgeBasesForTask,
     expert: agentLabel,
     time: "现在",
     status: "processing",
@@ -2405,6 +2539,7 @@ async function submitPrompt() {
 
 // 在当前任务里继续追问(多轮)
 function sendFollowup() {
+  if (hasRunningRun.value && !taskRunningTurn(activeTaskItem.value)) return;
   const text = followupPrompt.value.trim();
   if (!text) return;
   const currentTask = activeTaskItem.value;
@@ -2454,66 +2589,143 @@ function onFollowupKeydown(event) {
   sendFollowup();
 }
 
-const runStatusPollers = new Set();
+const runStatusPollers = new Map();
 const runEventStreamAborts = new Map();
 
-function pollRunStatus(turn, runId, conversation, task) {
-  let timer = null;
+function turnIsForeground(conversation, task) {
+  return !document.hidden
+    && activeSection.value === "task"
+    && activeTaskItem.value === task
+    && liveConversation.value === conversation;
+}
+
+function recordCompletedTurnHistory(conversation, turn, output) {
+  if (!conversation || !turn || turn.historyRecorded === true) return;
+  const user = String(turn.user || "");
+  const answer = String(output || "");
+  const history = Array.isArray(conversation.history) ? conversation.history : [];
+  history.push({ role: "user", content: user });
+  history.push({ role: "assistant", content: answer });
+  conversation.history = history;
+  turn.historyRecorded = true;
+}
+
+function applyPolledRunStatus(turn, runId, conversation, task, status, options = {}) {
+  if (turn.status !== "running") return true;
+  turn.backendStatus = {
+    status: status.status,
+    error: status.error || "",
+    model: status.model || "",
+    active_tool: status.active_tool || null,
+    activity: Array.isArray(status.activity) ? status.activity : [],
+    tool_calls: Array.isArray(status.tool_calls) ? status.tool_calls : [],
+    knowledge_bases: Array.isArray(status.knowledge_bases) ? status.knowledge_bases : [],
+    toolsets: Array.isArray(status.toolsets) ? status.toolsets : [],
+    skills: Array.isArray(status.skills) ? status.skills : [],
+    team_members: Array.isArray(status.team_members) ? status.team_members : [],
+    attachment_count: Number(status.attachment_count) || 0,
+    pending_approval: status.pending_approval ? {
+      approval_id: String(status.pending_approval.approval_id || ""),
+      tool: String(status.pending_approval.tool || ""),
+    } : null,
+    pending_approvals: (Array.isArray(status.pending_approvals) ? status.pending_approvals : [])
+      .map((item) => ({
+        approval_id: String(item?.approval_id || ""),
+        tool: String(item?.tool || ""),
+      })),
+  };
+  if (status.model) turn.responseModel = String(status.model);
+  syncRunApprovals(turn, { ...status, run_id: runId });
+  if (status.business_workflow_candidate) turn.workflowCandidate = status.business_workflow_candidate;
+  if (Array.isArray(status.artifacts)) mergeTurnArtifacts(turn, status.artifacts);
+
+  if (status.status === "completed") {
+    const output = String(status.output || "");
+    turn.completedAt = Number(status.completed_at || status.updated_at || 0) || null;
+    reconcileAnswerOutput(turn, output, {
+      instant: options.instant === true || !turnIsForeground(conversation, task),
+    });
+    turn.llmOutput = String(status.llm_output || "");
+    turn.llmOutputRecorded = status.llm_output_recorded === true;
+    stopReasoningTypewriter(turn, { flush: true });
+    turn.status = "done";
+    task.status = "done";
+    recordCompletedTurnHistory(conversation, turn, output);
+    clearApprovalsForRun(runId);
+    maybeOpenRequestedWorkflowSave(turn, conversation, task);
+    saveUserTasks().catch(() => {});
+    return true;
+  }
+  if (["failed", "cancelled"].includes(status.status)) {
+    stopAnswerTypewriter(turn, { flush: true });
+    stopReasoningTypewriter(turn, { flush: true });
+    turn.status = "failed";
+    turn.error = turn.backendStatus.error || (status.status === "cancelled" ? "已中断" : turn.error || "运行失败");
+    clearApprovalsForRun(runId);
+    task.status = "paused";
+    saveUserTasks().catch(() => {});
+    return true;
+  }
+  return false;
+}
+
+async function refreshRunStatus(turn, runId, conversation, task, options = {}) {
+  try {
+    const status = await fetchRunStatus(runId, currentUserId.value);
+    return applyPolledRunStatus(turn, runId, conversation, task, status, options);
+  } catch (error) {
+    if (error?.status !== 404 || turn.status !== "running") return false;
+    stopAnswerTypewriter(turn, { flush: true });
+    stopReasoningTypewriter(turn, { flush: true });
+    turn.status = "failed";
+    turn.error = "运行记录已过期或服务已重启，无法继续恢复";
+    task.status = "paused";
+    clearApprovalsForRun(runId);
+    saveUserTasks().catch(() => {});
+    return true;
+  }
+}
+
+function pollRunStatus(turn, runId, conversation, task, options = {}) {
+  if (!runId || runStatusPollers.has(runId)) return;
+  runStatusPollers.set(runId, null);
   const poll = async () => {
-    if (timer !== null) runStatusPollers.delete(timer);
-    if (turn.status !== "running") return;
-    try {
-      const status = await fetchRunStatus(runId, currentUserId.value);
-      if (turn.status !== "running") return;
-      // 只保留工作面板所需的最小状态，避免把完整 output 再写入对话缓存。
-      turn.backendStatus = {
-        status: status.status,
-        error: status.error || "",
-        model: status.model || "",
-        active_tool: status.active_tool || null,
-        activity: Array.isArray(status.activity) ? status.activity : [],
-        tool_calls: Array.isArray(status.tool_calls) ? status.tool_calls : [],
-        knowledge_bases: Array.isArray(status.knowledge_bases) ? status.knowledge_bases : [],
-        toolsets: Array.isArray(status.toolsets) ? status.toolsets : [],
-        skills: Array.isArray(status.skills) ? status.skills : [],
-        team_members: Array.isArray(status.team_members) ? status.team_members : [],
-        attachment_count: Number(status.attachment_count) || 0,
-      };
-      if (status.model) turn.responseModel = String(status.model);
-      syncRunApprovals(turn, { ...status, run_id: runId });
-      if (status.business_workflow_candidate) {
-        turn.workflowCandidate = status.business_workflow_candidate;
-      }
-      if (Array.isArray(status.artifacts)) mergeTurnArtifacts(turn, status.artifacts);
-      if (turn.backendStatus.status === "completed") {
-        turn.completedAt = Number(status.completed_at || status.updated_at || 0) || null;
-        if (status.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, status.output);
-        turn.llmOutput = String(status.llm_output || "");
-        turn.llmOutputRecorded = status.llm_output_recorded === true;
-        stopReasoningTypewriter(turn);
-        turn.status = "done";
-        if (task.status === "processing") task.status = "done";
-        maybeOpenRequestedWorkflowSave(turn, conversation, task);
-        runStatusPollers.delete(timer);
-        return;
-      }
-      if (["failed", "cancelled"].includes(turn.backendStatus.status)) {
-        stopAnswerTypewriter(turn, { flush: true });
-        stopReasoningTypewriter(turn, { flush: true });
-        turn.status = "failed";
-        turn.error = turn.backendStatus.error || (turn.backendStatus.status === "cancelled" ? "已中断" : turn.error || "运行失败");
-        clearApprovalsForRun(runId);
-        task.status = "paused";
-        runStatusPollers.delete(timer);
-        return;
-      }
-    } catch {
-      // SSE remains the primary delivery path; transient polling failures retry.
+    const existingTimer = runStatusPollers.get(runId);
+    if (existingTimer !== null && existingTimer !== undefined) window.clearTimeout(existingTimer);
+    runStatusPollers.set(runId, null);
+    if (turn.status !== "running") {
+      runStatusPollers.delete(runId);
+      return;
     }
-    timer = window.setTimeout(poll, 1000);
-    runStatusPollers.add(timer);
+    const terminal = await refreshRunStatus(turn, runId, conversation, task, options);
+    if (terminal || turn.status !== "running") {
+      runStatusPollers.delete(runId);
+      return;
+    }
+    const timer = window.setTimeout(poll, 1000);
+    runStatusPollers.set(runId, timer);
   };
   poll();
+}
+
+async function resumePersistedRuns(userId, options = {}) {
+  if (!userId || currentUserId.value !== userId) return;
+  const refreshes = [];
+  for (const task of tasks.value) {
+    const conversation = task?.conversation;
+    if (!conversation?.live) continue;
+    for (const turn of conversation.turns || []) {
+      if (turn.status !== "running" || !turn.runId) continue;
+      if (runStatusPollers.has(turn.runId)) {
+        if (options.refreshTracked) {
+          refreshes.push(refreshRunStatus(turn, turn.runId, conversation, task, { instant: true }));
+        }
+        continue;
+      }
+      pollRunStatus(turn, turn.runId, conversation, task, { instant: true });
+    }
+  }
+  await Promise.all(refreshes);
 }
 
 // 发起一轮:新增一个 turn,调用后端,把流式事件灌进这个 turn
@@ -2542,7 +2754,8 @@ function runTurn(conversation, task, userMessage, options = {}) {
     workflowSavedSkill: null,
     workflowSaveRequested,
     responseModel: "",
-    completedAt: null
+    completedAt: null,
+    historyRecorded: false
   });
   conversation.turns.push(turn);
   task.status = "processing";
@@ -2565,10 +2778,11 @@ function runTurn(conversation, task, userMessage, options = {}) {
         captureWorkflow
       });
       turn.runId = runId;
+      await saveUserTasks().catch(() => {});
       pollRunStatus(turn, runId, conversation, task);
       const abortEventStream = streamRunEvents(runId, {
         sessionKey: currentUserId.value,
-        onEvent: (evt) => applyTurnEvent(conversation, task, turn, evt, userMessage),
+        onEvent: (evt) => applyTurnEvent(conversation, task, turn, evt),
         onError: (err) => {
           runEventStreamAborts.delete(turn);
           if (turn.status === "running") {
@@ -2578,9 +2792,7 @@ function runTurn(conversation, task, userMessage, options = {}) {
         onDone: () => {
           runEventStreamAborts.delete(turn);
           if (turn.status === "running") {
-            stopReasoningTypewriter(turn);
-            turn.status = "done";
-            task.status = "done";
+            turn.process.push({ kind: "msg", text: "事件流已结束，正在通过运行状态恢复" });
           }
         }
       });
@@ -2677,6 +2889,36 @@ function stopAnswerTypewriter(turn, options = {}) {
   turn.answerQueue = "";
 }
 
+function reconcileAnswerOutput(turn, output, options = {}) {
+  if (!turn) return;
+  const authoritative = String(output || "");
+  if (!authoritative) {
+    if (options.instant) stopAnswerTypewriter(turn, { flush: true });
+    return;
+  }
+  if (options.instant || !authoritative.startsWith(String(turn.answer || ""))) {
+    stopAnswerTypewriter(turn);
+    turn.answer = authoritative;
+    return;
+  }
+  stopAnswerTypewriter(turn);
+  turn.answerQueue = authoritative.slice(String(turn.answer || "").length);
+  startAnswerTypewriter(turn);
+}
+
+function flushInactiveRunOutput(options = {}) {
+  for (const task of tasks.value) {
+    const conversation = task?.conversation;
+    if (!conversation?.live) continue;
+    const shouldFlush = options.all === true || !turnIsForeground(conversation, task);
+    if (!shouldFlush) continue;
+    for (const turn of conversation.turns || []) {
+      stopAnswerTypewriter(turn, { flush: true });
+      stopReasoningTypewriter(turn, { flush: true });
+    }
+  }
+}
+
 function startAnswerTypewriter(turn) {
   if (!turn || answerTypeTimers.has(turn)) return;
   const tick = () => {
@@ -2699,15 +2941,17 @@ function enqueueAnswerText(turn, text) {
 }
 
 // 把后端 SSE 事件映射到「当前这一轮」
-function applyTurnEvent(conversation, task, turn, evt, userMessage) {
+function applyTurnEvent(conversation, task, turn, evt) {
   if (turn.status !== "running") return;
   switch (evt.event) {
     case "message.delta":
-      stopReasoningTypewriter(turn);
-      enqueueAnswerText(turn, evt.delta);
+      stopReasoningTypewriter(turn, { flush: !turnIsForeground(conversation, task) });
+      if (turnIsForeground(conversation, task)) enqueueAnswerText(turn, evt.delta);
+      else turn.answer = `${turn.answer || ""}${evt.delta || ""}`;
       break;
     case "reasoning.available":
-      enqueueReasoningText(turn, evt.text);
+      if (turnIsForeground(conversation, task)) enqueueReasoningText(turn, evt.text);
+      else turn.reasoningText = `${turn.reasoningText || ""}${evt.text || ""}`;
       appendReasoningProcess(turn.process, evt.text);
       break;
     case "tool.started":
@@ -2728,8 +2972,8 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       if (evt.artifact) mergeTurnArtifacts(turn, [evt.artifact]);
       break;
     case "run.completed":
-      stopReasoningTypewriter(turn);
-      if (evt.output && !turn.answer && !turn.answerQueue) enqueueAnswerText(turn, evt.output);
+      stopReasoningTypewriter(turn, { flush: true });
+      reconcileAnswerOutput(turn, evt.output, { instant: !turnIsForeground(conversation, task) });
       turn.llmOutput = String(evt.llm_output || "");
       turn.llmOutputRecorded = evt.llm_output_recorded === true;
       if (evt.workflow_candidate) turn.workflowCandidate = evt.workflow_candidate;
@@ -2738,10 +2982,10 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       turn.completedAt = Number(evt.completed_at || evt.timestamp || 0) || null;
       turn.status = "done";
       task.status = "done";
-      conversation.history.push({ role: "user", content: userMessage });
-      conversation.history.push({ role: "assistant", content: evt.output || `${turn.answer || ""}${turn.answerQueue || ""}` });
+      recordCompletedTurnHistory(conversation, turn, evt.output || `${turn.answer || ""}${turn.answerQueue || ""}`);
       clearApprovalsForRun(turn.runId);
       maybeOpenRequestedWorkflowSave(turn, conversation, task);
+      saveUserTasks().catch(() => {});
       break;
     case "run.failed":
       stopAnswerTypewriter(turn, { flush: true });
@@ -2750,6 +2994,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       turn.error = evt.error || turn.error || "运行失败";
       clearApprovalsForRun(turn.runId);
       task.status = "paused";
+      saveUserTasks().catch(() => {});
       break;
     case "run.cancelled":
       stopAnswerTypewriter(turn, { flush: true });
@@ -2757,6 +3002,7 @@ function applyTurnEvent(conversation, task, turn, evt, userMessage) {
       turn.status = "failed";
       turn.error = "已中断";
       task.status = "paused";
+      saveUserTasks().catch(() => {});
       break;
     case "approval.request":
       showPendingApproval(turn, evt);
@@ -2929,9 +3175,18 @@ function pickModel(model) {
   modelSelectOpen.value = false;
 }
 
-function pickKnowledgeBase(knowledgeBase) {
-  selectedKnowledgeBase.value = selectedKnowledgeBase.value?.name === knowledgeBase.name ? null : knowledgeBase;
-  knowledgeSelectOpen.value = false;
+function isKnowledgeBaseSelected(name) {
+  return selectedKnowledgeBases.value.some((knowledgeBase) => knowledgeBase.name === name);
+}
+
+function toggleKnowledgeBase(knowledgeBase) {
+  selectedKnowledgeBases.value = isKnowledgeBaseSelected(knowledgeBase.name)
+    ? selectedKnowledgeBases.value.filter((item) => item.name !== knowledgeBase.name)
+    : [...selectedKnowledgeBases.value, knowledgeBase];
+}
+
+function clearSelectedKnowledgeBases() {
+  selectedKnowledgeBases.value = [];
 }
 
 // 召唤专家:设为当前专家并回到输入框,下一个任务即以该专家身份执行。
@@ -2942,7 +3197,9 @@ function summonExpert(expert) {
     return;
   }
   selectedExpert.value = expert;
-  recordExpertUse(currentUserId.value, expert.name).catch(() => {});
+  recordExpertUse(currentUserId.value, expert.name)
+    .then(() => refreshExpertRanking())
+    .catch(() => {});
   selectedTeam.value = null; // 专家与团互斥
   selectSection("home");
   requestAnimationFrame(() => {
@@ -2956,6 +3213,7 @@ async function setExpertSort(mode) {
   try {
     const ranked = await fetchRankedExperts(mode);
     experts.value = mergeByName([...ranked, ...experts.value]).filter((expert) => expert.enabled !== false);
+    if (mode === "hot") applyHotExpertRanking(ranked);
   } catch {
     // 保留当前顺序；网络恢复后刷新页面会再次从服务端加载。
   }
@@ -2983,13 +3241,97 @@ function clearTeam() {
   selectedTeam.value = null;
 }
 
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+function beijingParts(date = new Date()) {
+  const shifted = new Date(date.getTime() + BEIJING_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes()
+  };
+}
+
+function formatBeijingDateTime(date) {
+  const parts = beijingParts(date);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)} ${pad(parts.hour)}:${pad(parts.minute)}`;
+}
+
+function beijingInputValue(date) {
+  return formatBeijingDateTime(date).replace(" ", "T");
+}
+
+function beijingDateFromInput(value) {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match.map(Number);
+  const result = new Date(Date.UTC(year, month - 1, day, hour - 8, minute));
+  const roundTrip = beijingInputValue(result);
+  return roundTrip === value ? result : null;
+}
+
+function defaultAutomationOnceAt(time = "09:00") {
+  const now = new Date();
+  const current = beijingParts(now);
+  const [hour, minute] = String(time || "09:00").split(":").map(Number);
+  let result = new Date(Date.UTC(current.year, current.month - 1, current.day, hour - 8, minute));
+  if (result <= now) result = new Date(result.getTime() + 24 * 60 * 60 * 1000);
+  return beijingInputValue(result);
+}
+
+function automationScheduleFields(job) {
+  const rawSchedule = job?.schedule;
+  const schedule = rawSchedule && typeof rawSchedule === "object" ? rawSchedule : {};
+  const kind = schedule.kind;
+  if (kind === "interval") {
+    const minutes = Number(schedule.minutes);
+    if (!Number.isInteger(minutes) || minutes < MIN_AUTOMATION_INTERVAL_MINUTES) {
+      throw new Error(t("unsupportedAutomationSchedule"));
+    }
+    return {
+      frequency: "按间隔",
+      intervalValue: minutes % 60 === 0 ? minutes / 60 : minutes,
+      intervalUnit: minutes % 60 === 0 ? "小时" : "分钟"
+    };
+  }
+  if (kind === "once") {
+    const runAt = new Date(schedule.run_at);
+    if (Number.isNaN(runAt.getTime())) throw new Error(t("unsupportedAutomationSchedule"));
+    return { frequency: "单次", onceAt: beijingInputValue(runAt) };
+  }
+
+  const expression = String(schedule.expr || (typeof rawSchedule === "string" ? rawSchedule : job?.schedule_display) || "").trim();
+  const fields = expression.split(/\s+/);
+  if (kind !== "cron" || fields.length !== 5) throw new Error(t("unsupportedAutomationSchedule"));
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields;
+  if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || dayOfMonth !== "*" || month !== "*") {
+    throw new Error(t("unsupportedAutomationSchedule"));
+  }
+  const cronDays = dayOfWeek === "*" ? [0, 1, 2, 3, 4, 5, 6] : dayOfWeek.split(",").map(Number);
+  if (cronDays.some((day) => !Number.isInteger(day) || day < 0 || day > 7)) {
+    throw new Error(t("unsupportedAutomationSchedule"));
+  }
+  const dayLabels = { 0: "周日", 1: "周一", 2: "周二", 3: "周三", 4: "周四", 5: "周五", 6: "周六", 7: "周日" };
+  return {
+    frequency: "每天",
+    time: `${String(Number(hour)).padStart(2, "0")}:${String(Number(minute)).padStart(2, "0")}`,
+    days: [...new Set(cronDays.map((day) => dayLabels[day]))]
+  };
+}
+
 function openAutomationForm(template = automationTemplates[0]) {
+  const time = template.title === "在线监测复核" ? "08:30" : "09:00";
+  editingAutomationJob.value = null;
   automationForm.value = {
     name: localizedField(template, "title"),
     workspace: "",
     prompt: localizedField(template, "prompt"),
     frequency: "每天",
-    time: template.title === "在线监测复核" ? "08:30" : "09:00",
+    time,
+    onceAt: defaultAutomationOnceAt(time),
     days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
     intervalValue: 1,
     intervalUnit: "小时",
@@ -2997,11 +3339,41 @@ function openAutomationForm(template = automationTemplates[0]) {
     pushMiniProgram: false
   };
   automationError.value = "";
+  automationPageError.value = "";
   automationFormOpen.value = true;
 }
 
+function openAutomationEdit(job) {
+  try {
+    const scheduleFields = automationScheduleFields(job);
+    editingAutomationJob.value = job;
+    automationForm.value = {
+      name: String(job.name || ""),
+      workspace: "",
+      prompt: String(job.prompt || ""),
+      frequency: "每天",
+      time: "09:00",
+      onceAt: defaultAutomationOnceAt(),
+      days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+      intervalValue: 1,
+      intervalUnit: "小时",
+      dateRange: [job.active_from, job.active_until].filter(Boolean).join(" 至 "),
+      pushMiniProgram: false,
+      ...scheduleFields
+    };
+    automationError.value = "";
+    automationPageError.value = "";
+    automationFormOpen.value = true;
+  } catch (error) {
+    automationPageError.value = String((error && error.message) || error);
+  }
+}
+
 function closeAutomationForm() {
+  if (automationSaving.value) return;
   automationFormOpen.value = false;
+  editingAutomationJob.value = null;
+  automationError.value = "";
 }
 
 function toggleAutomationDay(day) {
@@ -3071,13 +3443,9 @@ function buildSchedule(f) {
     return f.intervalUnit === "分钟" ? `every ${n}m` : `every ${n}h`;
   }
   if (f.frequency === "单次") {
-    // 下一个该时刻(今天若已过则明天)执行一次
-    const now = new Date();
-    const t = new Date();
-    t.setHours(parseInt(hh, 10) || 0, parseInt(mm, 10) || 0, 0, 0);
-    if (t <= now) t.setDate(t.getDate() + 1);
-    const p = (x) => String(x).padStart(2, "0");
-    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:${p(t.getMinutes())}`;
+    const runAt = beijingDateFromInput(f.onceAt);
+    if (!runAt || runAt <= new Date()) throw new Error(t("onceTimeMustBeFuture"));
+    return `${f.onceAt}:00+08:00`;
   }
   // 每天:全选/空 = 每天;否则按所选周几
   const days = f.days || [];
@@ -3089,6 +3457,45 @@ function buildSchedule(f) {
     .join(",");
   return `${M} ${H} * * ${dow}`;
 }
+
+function automationNextRunDate(f) {
+  const now = new Date();
+  if (f.frequency === "单次") {
+    const runAt = beijingDateFromInput(f.onceAt);
+    return runAt && runAt > now ? runAt : null;
+  }
+  if (f.frequency === "按间隔") {
+    const value = parseInt(f.intervalValue, 10);
+    const minutes = f.intervalUnit === "分钟" ? value : value * 60;
+    if (!Number.isInteger(minutes) || minutes < MIN_AUTOMATION_INTERVAL_MINUTES) return null;
+    return new Date(now.getTime() + minutes * 60 * 1000);
+  }
+
+  const [hour, minute] = String(f.time || "").split(":").map(Number);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
+  const selectedDays = f.days?.length ? f.days : ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  const cronDayByLabel = { 周日: 0, 周一: 1, 周二: 2, 周三: 3, 周四: 4, 周五: 5, 周六: 6 };
+  const allowedDays = new Set(selectedDays.map((day) => cronDayByLabel[day]));
+  const current = beijingParts(now);
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const wallDay = new Date(Date.UTC(current.year, current.month - 1, current.day + offset));
+    if (!allowedDays.has(wallDay.getUTCDay())) continue;
+    const candidate = new Date(Date.UTC(
+      wallDay.getUTCFullYear(),
+      wallDay.getUTCMonth(),
+      wallDay.getUTCDate(),
+      hour - 8,
+      minute
+    ));
+    if (candidate > now) return candidate;
+  }
+  return null;
+}
+
+const automationNextRunPreview = computed(() => {
+  const date = automationNextRunDate(automationForm.value);
+  return date ? t("nextRunPreview", { time: formatBeijingDateTime(date) }) : "";
+});
 
 async function submitAutomationForm() {
   const f = automationForm.value;
@@ -3107,25 +3514,40 @@ async function submitAutomationForm() {
     return;
   }
   const payload = { name: f.name.trim(), prompt: f.prompt, schedule, ...activeRange };
-  if (f.frequency === "单次") payload.repeat = 1;
+  if (editingAutomationJob.value) {
+    payload.active_from = activeRange.active_from || null;
+    payload.active_until = activeRange.active_until || null;
+  } else if (f.frequency === "单次") {
+    payload.repeat = 1;
+  }
+  automationSaving.value = true;
   try {
-    await createJob(currentUserId.value, payload);
+    if (editingAutomationJob.value) {
+      await updateJob(currentUserId.value, editingAutomationJob.value.id, payload);
+    } else {
+      await createJob(currentUserId.value, payload);
+    }
     automationFormOpen.value = false;
+    editingAutomationJob.value = null;
     await loadJobs();
   } catch (e) {
     automationError.value = String((e && e.message) || e);
+  } finally {
+    automationSaving.value = false;
   }
 }
 
 async function loadJobs() {
   if (!currentUserId.value) {
     jobs.value = [];
+    automationPageError.value = "";
     return;
   }
   try {
     jobs.value = await listJobs(currentUserId.value);
-  } catch {
-    jobs.value = [];
+    automationPageError.value = "";
+  } catch (error) {
+    automationPageError.value = String((error && error.message) || error);
   }
 }
 
@@ -3576,7 +3998,8 @@ function iconPath(name) {
               />
               <span v-else>{{ task.title }}</span>
             </button>
-            <time>{{ task.time }}</time>
+            <span v-if="taskPendingApproval(task)" class="history-pending-approval">待审批</span>
+            <time v-else>{{ task.time }}</time>
             <button
               class="history-more"
               type="button"
@@ -3716,7 +4139,7 @@ function iconPath(name) {
             :placeholder="t('promptPlaceholder')"
             @keydown="onPromptKeydown"
           ></textarea>
-          <div v-if="selectedSkillObjects.length || selectedKnowledgeBase" class="composer-selected-skills" :aria-label="t('selectedSkills')">
+          <div v-if="selectedSkillObjects.length || selectedKnowledgeBases.length" class="composer-selected-skills" :aria-label="t('selectedSkills')">
             <span
               v-for="skill in selectedSkillObjects"
               :key="skill.name"
@@ -3737,19 +4160,20 @@ function iconPath(name) {
               </button>
             </span>
             <span
-              v-if="selectedKnowledgeBase"
+              v-for="knowledgeBase in selectedKnowledgeBases"
+              :key="knowledgeBase.name"
               class="composer-skill-chip composer-knowledge-chip"
-              :title="selectedKnowledgeBase.description || selectedKnowledgeBase.name"
+              :title="knowledgeBase.description || knowledgeBase.name"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('database')" :key="path" :d="path" />
               </svg>
-              <span>{{ selectedKnowledgeBase.name }}</span>
+              <span>{{ knowledgeBase.name }}</span>
               <button
                 class="composer-chip-remove"
                 type="button"
-                :aria-label="`取消选择 ${selectedKnowledgeBase.name}`"
-                @click="selectedKnowledgeBase = null"
+                :aria-label="`取消选择 ${knowledgeBase.name}`"
+                @click="toggleKnowledgeBase(knowledgeBase)"
               >
                 ×
               </button>
@@ -3857,6 +4281,10 @@ function iconPath(name) {
                     <input v-model="skillSelectSearch" type="search" :placeholder="t('searchInstalledSkills')" />
                   </label>
                   <div class="skill-select-list">
+                    <div v-if="skillStatusError" class="skill-select-load-error" role="alert">
+                      <span>已安装技能加载失败</span>
+                      <button type="button" @click="retrySkillData">重试</button>
+                    </div>
                     <button
                       v-for="skill in skillSelectItems"
                       :key="skill.name"
@@ -3872,7 +4300,7 @@ function iconPath(name) {
                       </span>
                       <span v-if="selectedSkillNames.includes(skill.name)" class="skill-select-tick">✓</span>
                     </button>
-                    <p v-if="!skillSelectItems.length" class="skill-select-empty">
+                    <p v-if="!skillSelectItems.length && !skillStatusError" class="skill-select-empty">
                       {{ t("noInstalledSkillsShort") }}
                     </p>
                   </div>
@@ -3892,13 +4320,14 @@ function iconPath(name) {
                 <button
                   class="knowledge-select-trigger"
                   type="button"
+                  :class="{ 'has-selection': selectedKnowledgeBases.length }"
                   :aria-expanded="knowledgeSelectOpen"
                   @click="knowledgeSelectOpen = !knowledgeSelectOpen; modelSelectOpen = false; skillSelectOpen = false"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('database')" :key="path" :d="path" />
                   </svg>
-                  <span>{{ selectedKnowledgeBase ? selectedKnowledgeBase.name : t("knowledgeBase") }}</span>
+                  <span>{{ selectedKnowledgeBases.length ? t("selectedKnowledgeBaseCount", { count: selectedKnowledgeBases.length }) : t("knowledgeBase") }}</span>
                   <svg class="knowledge-select-caret" viewBox="0 0 24 24" aria-hidden="true">
                     <path v-for="path in iconPath('chevronDown')" :key="path" :d="path" />
                   </svg>
@@ -3910,14 +4339,19 @@ function iconPath(name) {
                     </svg>
                     <input v-model="knowledgeSelectSearch" type="search" :placeholder="t('searchKnowledgeBase')" />
                   </label>
+                  <div v-if="selectedKnowledgeBases.length" class="knowledge-select-summary">
+                    <span>{{ t("selectedKnowledgeBaseCount", { count: selectedKnowledgeBases.length }) }}</span>
+                    <button type="button" @click="clearSelectedKnowledgeBases">{{ t("clear") }}</button>
+                  </div>
                   <div class="knowledge-select-list">
                     <button
                       v-for="knowledgeBase in knowledgeSelectItems"
                       :key="knowledgeBase.name"
                       type="button"
                       class="knowledge-select-item"
-                      :class="{ active: selectedKnowledgeBase && selectedKnowledgeBase.name === knowledgeBase.name }"
-                      @click="pickKnowledgeBase(knowledgeBase)"
+                      :class="{ active: isKnowledgeBaseSelected(knowledgeBase.name) }"
+                      :aria-pressed="isKnowledgeBaseSelected(knowledgeBase.name)"
+                      @click="toggleKnowledgeBase(knowledgeBase)"
                     >
                       <span class="skill-logo" :class="knowledgeBase.color">{{ knowledgeBase.initials }}</span>
                       <span class="knowledge-select-meta">
@@ -3925,6 +4359,7 @@ function iconPath(name) {
                         <span>{{ knowledgeBase.category }} · {{ t("sourceCount", { count: knowledgeBase.documentCount }) }} · {{ knowledgeBase.owner }}</span>
                         <em>{{ knowledgeBase.description }}</em>
                       </span>
+                      <span v-if="isKnowledgeBaseSelected(knowledgeBase.name)" class="knowledge-select-tick">✓</span>
                     </button>
                     <p v-if="!knowledgeSelectItems.length" class="knowledge-select-empty">{{ t("noKnowledgeBase") }}</p>
                   </div>
@@ -3944,7 +4379,7 @@ function iconPath(name) {
                 <span>{{ currentLocale === "en-US" ? "Attach" : "附件" }}</span>
               </label>
             </div>
-            <button class="send-button" type="button" :aria-label="t('send')" :disabled="attachmentUploading" @click="submitPrompt">
+            <button class="send-button" type="button" :aria-label="t('send')" :disabled="attachmentUploading || hasRunningRun" @click="submitPrompt">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('send')" :key="path" :d="path" />
               </svg>
@@ -4089,7 +4524,7 @@ function iconPath(name) {
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(turn.workflowSavedSkill ? 'checkmark' : 'skills')" :key="path" :d="path" /></svg>
                       <span>{{ turn.workflowSavedSkill ? '已保存' : '保存为 Skill' }}</span>
                     </button>
-                    <button type="button" :disabled="liveConversation.turns.some((item) => item.status === 'running')" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
+                    <button type="button" :disabled="hasRunningRun" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
                     </button>
                     <div class="answer-detail-control">
@@ -4286,7 +4721,7 @@ function iconPath(name) {
               type="button"
               :aria-label="activeStoppableTurn || stoppingRunId ? t('stopGenerating') : t('send')"
               :title="activeStoppableTurn || stoppingRunId ? t('stopGenerating') : t('send')"
-              :disabled="Boolean(stoppingRunId)"
+              :disabled="Boolean(stoppingRunId) || (hasRunningRun && !activeStoppableTurn)"
               @click="activeStoppableTurn ? stopActiveRun() : sendFollowup()"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(activeStoppableTurn || stoppingRunId ? 'stop' : 'send')" :key="path" :d="path" /></svg>
@@ -4434,16 +4869,16 @@ function iconPath(name) {
 
             <div class="ranking-list">
               <article
-                v-for="([name, role, initials, color], index) in expertRanking"
-                :key="name"
+                v-for="(expert, index) in expertRanking"
+                :key="expert.name"
                 class="ranking-item"
                 :class="{ podium: index < 3 }"
               >
                 <strong>No.{{ index + 1 }}</strong>
-                <span class="ranking-avatar" :class="color">{{ initials }}</span>
+                <span class="ranking-avatar" :class="expert.color">{{ expert.initials }}</span>
                 <div>
-                  <h3>{{ name }}</h3>
-                  <p>{{ role }}</p>
+                  <h3>{{ expert.name }}</h3>
+                  <p>{{ expert.role }}</p>
                 </div>
               </article>
             </div>
@@ -4469,6 +4904,10 @@ function iconPath(name) {
         </header>
 
         <section class="skill-installed-block" :aria-label="t('installed')">
+          <div v-if="skillPageError" class="skill-data-error" role="alert">
+            <span>{{ skillPageError }}</span>
+            <button type="button" @click="retrySkillData">重试</button>
+          </div>
           <div class="skill-section-title">
             <h2>{{ t("installed") }} <span>{{ installedCount }}</span></h2>
           </div>
@@ -4477,11 +4916,11 @@ function iconPath(name) {
             <article
               v-for="skill in visibleInstalledSkills"
               :key="skill.name"
-              class="installed-skill-card"
-              :class="{ 'workflow-card-clickable': skill.source === 'business_workflow' }"
-              :tabindex="skill.source === 'business_workflow' ? 0 : undefined"
-              @click="skill.source === 'business_workflow' && chooseSkill(skill, null, 'catalog')"
-              @keydown.enter="skill.source === 'business_workflow' && chooseSkill(skill, null, 'catalog')"
+              class="installed-skill-card workflow-card-clickable"
+              tabindex="0"
+              @click="openSkillDetail(skill)"
+              @keydown.enter.self.prevent="openSkillDetail(skill)"
+              @keydown.space.self.prevent="openSkillDetail(skill)"
             >
               <span class="skill-logo" :class="skill.color">{{ skill.initials }}</span>
               <div>
@@ -4492,12 +4931,12 @@ function iconPath(name) {
                 </h3>
                 <p>{{ skill.displayDescription }}</p>
               </div>
-              <button class="skill-uninstall-btn" type="button" @click.stop="toggleInstallSkill(skill.name)">
+              <button class="skill-uninstall-btn" type="button" :disabled="!!skillStatusError" @click.stop="toggleInstallSkill(skill.name)">
                 {{ t("uninstall") }}
               </button>
             </article>
           </div>
-          <p v-else class="skill-empty-hint">
+          <p v-else-if="!skillCatalogError && !skillStatusError" class="skill-empty-hint">
             {{ t("noInstalledSkills") }}
           </p>
 
@@ -4557,11 +4996,11 @@ function iconPath(name) {
             <article
               v-for="skill in currentSkillItems"
               :key="skill.name"
-              class="skill-directory-item"
-              :class="{ 'workflow-card-clickable': skill.source === 'business_workflow' }"
-              :tabindex="skill.source === 'business_workflow' ? 0 : undefined"
-              @click="skill.source === 'business_workflow' && chooseSkill(skill, null, 'catalog')"
-              @keydown.enter="skill.source === 'business_workflow' && chooseSkill(skill, null, 'catalog')"
+              class="skill-directory-item workflow-card-clickable"
+              tabindex="0"
+              @click="openSkillDetail(skill)"
+              @keydown.enter.self.prevent="openSkillDetail(skill)"
+              @keydown.space.self.prevent="openSkillDetail(skill)"
             >
               <span class="skill-logo" :class="skill.color">{{ skill.initials }}</span>
               <div>
@@ -4584,13 +5023,14 @@ function iconPath(name) {
                   class="skill-install-btn"
                   type="button"
                   :class="{ installed: isSkillInstalled(skill.name) }"
+                  :disabled="!!skillStatusError"
                   @click.stop="toggleInstallSkill(skill.name)"
                 >
                   {{ activeSkillView === 'mine' && isSkillInstalled(skill.name) ? t("uninstall") : isSkillInstalled(skill.name) ? t("installed") : t("install") }}
                 </button>
               </div>
             </article>
-            <p v-if="!currentSkillItems.length" class="skill-empty-hint">
+            <p v-if="!currentSkillItems.length && !skillCatalogError" class="skill-empty-hint">
               {{ activeSkillView === "mine" ? t("noMySkills") : t("noSkillMatch") }}
             </p>
           </div>
@@ -4611,6 +5051,8 @@ function iconPath(name) {
           </button>
         </header>
 
+        <p v-if="automationPageError" class="automation-error automation-page-error">{{ automationPageError }}</p>
+
         <section v-if="jobs.length" class="automation-jobs-section" :aria-label="t('myScheduledTasks')">
           <h2>{{ t("myScheduledTasks") }}</h2>
           <div class="automation-jobs-list">
@@ -4627,6 +5069,7 @@ function iconPath(name) {
               </div>
               <div class="automation-job-actions">
                 <button type="button" @click="openJobOutput(job)">{{ t("viewRecords") }}</button>
+                <button type="button" @click="openAutomationEdit(job)">{{ t("edit") }}</button>
                 <button type="button" :disabled="jobRunningId === job.id" @click="triggerJob(job)">
                   {{ jobRunningId === job.id ? t("running") : t("runNow") }}
                 </button>
@@ -4753,14 +5196,14 @@ function iconPath(name) {
         <section class="workflow-skill-modal" role="dialog" aria-modal="true" aria-labelledby="workflowSkillTitle">
           <header>
             <div>
-              <span>个人业务 Skill</span>
+              <span>{{ workflowSkillDialog.source === "business_workflow" ? "个人业务 Skill" : "Skill 详情" }}</span>
               <h2 id="workflowSkillTitle">{{ workflowSkillDialog.displayName }}</h2>
             </div>
             <button type="button" title="关闭" aria-label="关闭" @click="closeWorkflowSkillDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
             </button>
           </header>
-          <form @submit.prevent="confirmWorkflowSkill">
+          <form v-if="workflowSkillDialog.source === 'business_workflow'" @submit.prevent="confirmWorkflowSkill">
             <div
               v-if="workflowSkillDialog.instructionsMarkdown"
               class="workflow-skill-instructions answer-md"
@@ -4804,6 +5247,33 @@ function iconPath(name) {
               <button type="submit" class="solid-button">确认使用</button>
             </footer>
           </form>
+          <div v-else class="skill-detail-content">
+            <p class="skill-detail-lead">{{ workflowSkillDialog.displayDescription || workflowSkillDialog.description }}</p>
+            <section v-if="workflowSkillDialog.summary" class="skill-detail-summary" aria-labelledby="skillDetailSummaryTitle">
+              <h3 id="skillDetailSummaryTitle">技能说明</h3>
+              <p>{{ workflowSkillDialog.summary }}</p>
+            </section>
+            <p v-if="workflowSkillDialogError" class="workflow-dialog-error">{{ workflowSkillDialogError }}</p>
+            <footer>
+              <button type="button" class="app-confirm-cancel" @click="closeWorkflowSkillDialog">关闭</button>
+              <button
+                type="button"
+                class="app-confirm-cancel"
+                :class="{ 'skill-detail-uninstall': isSkillInstalled(workflowSkillDialog.name) }"
+                :disabled="!!skillStatusError"
+                @click="toggleSkillInstallationFromDetail"
+              >
+                {{ isSkillInstalled(workflowSkillDialog.name) ? t("uninstall") : t("install") }}
+              </button>
+              <button
+                v-if="isSkillInstalled(workflowSkillDialog.name)"
+                type="button"
+                class="solid-button"
+                :disabled="!!skillStatusError"
+                @click="useSkillFromDetail"
+              >使用</button>
+            </footer>
+          </div>
         </section>
       </div>
 
@@ -4980,18 +5450,18 @@ function iconPath(name) {
     <Teleport to="body">
       <div v-if="automationFormOpen" class="automation-form-overlay" @click.self="closeAutomationForm">
         <section class="automation-form-modal" role="dialog" aria-modal="true" aria-labelledby="automationFormTitle">
-          <h2 id="automationFormTitle">{{ t("addAutomation") }}</h2>
+          <h2 id="automationFormTitle">{{ editingAutomationJob ? t("editAutomation") : t("addAutomation") }}</h2>
 
           <div class="automation-form-body">
             <label class="automation-field">
               <span>{{ t("name") }}</span>
-              <input v-model="automationForm.name" type="text" :placeholder="t('automationNamePlaceholder')" />
+              <input v-model="automationForm.name" type="text" maxlength="200" :placeholder="t('automationNamePlaceholder')" />
             </label>
 
             <label class="automation-field">
               <span>{{ t("prompt") }}</span>
               <div class="automation-prompt-box">
-                <textarea v-model="automationForm.prompt" rows="6" :placeholder="t('automationPromptPlaceholder')"></textarea>
+                <textarea v-model="automationForm.prompt" rows="6" maxlength="5000" :placeholder="t('automationPromptPlaceholder')"></textarea>
               </div>
             </label>
 
@@ -5011,8 +5481,14 @@ function iconPath(name) {
             </div>
 
             <div class="automation-schedule-row">
-              <label v-if="automationForm.frequency !== '按间隔'" class="automation-time-input" :aria-label="t('executionTime')">
+              <label v-if="automationForm.frequency === '每天'" class="automation-time-input" :aria-label="t('executionTime')">
                 <input v-model="automationForm.time" type="time" />
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
+                </svg>
+              </label>
+              <label v-else-if="automationForm.frequency === '单次'" class="automation-time-input automation-once-input" :aria-label="t('executionTime')">
+                <input v-model="automationForm.onceAt" type="datetime-local" />
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
                 </svg>
@@ -5047,6 +5523,8 @@ function iconPath(name) {
               <span v-else-if="automationForm.frequency === '单次'" class="automation-once-hint">{{ t("nextTimeOnce") }}</span>
             </div>
 
+            <p v-if="automationNextRunPreview" class="automation-next-run">{{ automationNextRunPreview }}</p>
+
             <label class="automation-field">
               <span>{{ t("activeDateRange") }} <em>{{ t("optionalAlwaysActive") }}</em></span>
               <input v-model="automationForm.dateRange" type="text" :placeholder="t('dateRangePlaceholder')" />
@@ -5056,14 +5534,14 @@ function iconPath(name) {
           <p v-if="automationError" class="automation-error">{{ automationError }}</p>
 
           <footer class="automation-form-footer">
-            <button class="automation-cancel-button" type="button" @click="closeAutomationForm">{{ t("cancel") }}</button>
+            <button class="automation-cancel-button" type="button" :disabled="automationSaving" @click="closeAutomationForm">{{ t("cancel") }}</button>
             <button
               class="automation-submit-button"
               type="button"
-              :disabled="!automationForm.name.trim() || !automationForm.prompt.trim()"
+              :disabled="automationSaving || !automationForm.name.trim() || !automationForm.prompt.trim() || !automationNextRunPreview"
               @click="submitAutomationForm"
             >
-              {{ t("add") }}
+              {{ automationSaving ? t("saving") : (editingAutomationJob ? t("save") : t("add")) }}
             </button>
           </footer>
         </section>

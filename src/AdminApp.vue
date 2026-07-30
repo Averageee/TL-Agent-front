@@ -731,8 +731,17 @@ async function confirmRemoveWebUser() {
 
 // 刷新技能两份数据:全部真实技能(/v1/skills,只读展示) + 网页建技能(/api/skills,可编辑)。
 async function refreshSkillLists() {
-  availableSkills.value = await fetchSkills();
-  managedSkills.value = adminId.value ? await fetchManagedSkills(adminId.value) : [];
+  try {
+    const [available, managed] = await Promise.all([
+      fetchSkills(),
+      adminId.value ? fetchManagedSkills(adminId.value) : Promise.resolve([])
+    ]);
+    availableSkills.value = available;
+    managedSkills.value = managed;
+    if (catalogError.value.startsWith("技能列表加载失败：")) catalogError.value = "";
+  } catch (error) {
+    catalogError.value = `技能列表加载失败：${String(error?.message || error)}`;
+  }
 }
 
 async function refreshToolLists() {
