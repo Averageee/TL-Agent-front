@@ -28,6 +28,7 @@ import {
   deleteSkill,
   deleteWebUser,
   fetchAgentCallTrend,
+  fetchAdminBusinessWorkflows,
   fetchAdminUserConversation,
   fetchAdminUserConversations,
   fetchDashboardSummary,
@@ -140,6 +141,10 @@ const catalogLoading = ref(true);
 const availableToolsets = ref([]); // 后端可用工具集(给专家工具链选择器)
 const availableSkills = ref([]); // 后端真实技能(给专家技能选择器 + 技能管理只读列表)
 const managedSkills = ref([]); // 网页建技能(web_managed,含正文),可编辑/删除
+const skillListLoading = ref(true);
+const skillListError = computed(() =>
+  catalogError.value.startsWith("技能列表加载失败：") ? catalogError.value : ""
+);
 const webSkillSaving = ref(false); // 新建/编辑技能保存中
 const webSkillError = ref(""); // 技能表单错误提示
 const skillVersions = ref([]); // 当前网页技能的不可变历史快照
@@ -148,6 +153,19 @@ const skillVersionsLoading = ref(false);
 const skillRollbackBusy = ref("");
 const skillRollbackConfirmItem = ref(null);
 const selectedSkillVersionPreview = ref(null);
+const ADMIN_WORKFLOW_PAGE_SIZE = 24;
+const adminUserWorkflows = ref([]);
+const adminUserWorkflowTotal = ref(0);
+const adminUserWorkflowTotalAll = ref(0);
+const adminUserWorkflowPage = ref(1);
+const adminUserWorkflowPageCount = ref(1);
+const adminUserWorkflowCategories = ref([]);
+const adminUserWorkflowLoading = ref(false);
+const adminUserWorkflowError = ref("");
+const adminUserWorkflowName = ref("");
+const adminUserWorkflowEmployee = ref("");
+let adminUserWorkflowRequestId = 0;
+let adminUserWorkflowFilterTimer = null;
 const availableMcpServers = ref([]); // 已接入的 MCP(并进工具链选择器)
 const availablePlugins = ref([]); // 服务器已发现插件(插件管理展示)
 const {
@@ -341,8 +359,10 @@ onMounted(async () => {
   await refreshAdminSession();
   brandForm.value = { ...adminCatalog.value.brand };
   catalogLoading.value = false;
-  availableToolsets.value = await fetchToolsets();
-  await refreshSkillLists();
+  await Promise.all([
+    fetchToolsets().then((toolsets) => { availableToolsets.value = toolsets; }),
+    refreshSkillLists()
+  ]);
   await refreshModelList();
   await refreshDbProfiles();
   availableMcpServers.value = await fetchMcpServers();
@@ -361,6 +381,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", refreshVisibleAdminConversation);
   stopConversationAutoSync();
   releaseKnowledgePreview();
+  if (adminUserWorkflowFilterTimer) window.clearTimeout(adminUserWorkflowFilterTimer);
 });
 
 function createEmptyWebUser() {
@@ -731,17 +752,80 @@ async function confirmRemoveWebUser() {
 
 // 刷新技能两份数据:全部真实技能(/v1/skills,只读展示) + 网页建技能(/api/skills,可编辑)。
 async function refreshSkillLists() {
+  skillListLoading.value = true;
   try {
     const [available, managed] = await Promise.all([
       fetchSkills(),
       adminId.value ? fetchManagedSkills(adminId.value) : Promise.resolve([])
     ]);
-    availableSkills.value = available;
+    availableSkills.value = available.filter((skill) => skill?.source !== "business_workflow");
     managedSkills.value = managed;
     if (catalogError.value.startsWith("技能列表加载失败：")) catalogError.value = "";
   } catch (error) {
     catalogError.value = `技能列表加载失败：${String(error?.message || error)}`;
+  } finally {
+    skillListLoading.value = false;
   }
+  await refreshAdminUserWorkflows();
+}
+
+async function refreshAdminUserWorkflows({ resetPage = false } = {}) {
+  if (!adminId.value) {
+    adminUserWorkflows.value = [];
+    adminUserWorkflowTotal.value = 0;
+    adminUserWorkflowTotalAll.value = 0;
+    adminUserWorkflowPage.value = 1;
+    adminUserWorkflowPageCount.value = 1;
+    adminUserWorkflowCategories.value = [];
+    adminUserWorkflowError.value = "";
+    return;
+  }
+  if (resetPage) adminUserWorkflowPage.value = 1;
+  const requestId = ++adminUserWorkflowRequestId;
+  adminUserWorkflowLoading.value = true;
+  try {
+    const result = await fetchAdminBusinessWorkflows(adminId.value, {
+      page: adminUserWorkflowPage.value,
+      page_size: ADMIN_WORKFLOW_PAGE_SIZE,
+      name: adminUserWorkflowName.value,
+      employee: adminUserWorkflowEmployee.value,
+      category: adminSkillDomainFilter.value === SKILL_DOMAIN_USER
+        && adminSkillCategory.value !== "全部"
+        ? adminSkillCategory.value
+        : ""
+    });
+    if (requestId !== adminUserWorkflowRequestId) return;
+    adminUserWorkflows.value = result.data;
+    adminUserWorkflowTotal.value = result.total;
+    adminUserWorkflowTotalAll.value = result.totalAll;
+    adminUserWorkflowPage.value = result.page;
+    adminUserWorkflowPageCount.value = Math.max(1, result.pageCount);
+    adminUserWorkflowCategories.value = result.categories;
+    adminUserWorkflowError.value = "";
+  } catch (error) {
+    if (requestId !== adminUserWorkflowRequestId) return;
+    adminUserWorkflowError.value = String(error?.message || error);
+  } finally {
+    if (requestId === adminUserWorkflowRequestId) adminUserWorkflowLoading.value = false;
+  }
+}
+
+function applyAdminUserWorkflowFilters() {
+  if (adminUserWorkflowFilterTimer) window.clearTimeout(adminUserWorkflowFilterTimer);
+  adminUserWorkflowFilterTimer = null;
+  refreshAdminUserWorkflows({ resetPage: true });
+}
+
+function resetAdminUserWorkflowFilters() {
+  adminUserWorkflowName.value = "";
+  adminUserWorkflowEmployee.value = "";
+}
+
+function setAdminUserWorkflowPage(page) {
+  const next = Math.min(Math.max(1, page), adminUserWorkflowPageCount.value);
+  if (next === adminUserWorkflowPage.value) return;
+  adminUserWorkflowPage.value = next;
+  refreshAdminUserWorkflows();
 }
 
 async function refreshToolLists() {
@@ -1689,6 +1773,7 @@ const SKILL_DOMAIN_ALL = "全部领域";
 const SKILL_DOMAIN_WATER = "水务业务";
 const SKILL_DOMAIN_GENERAL = "通用能力";
 const SKILL_DOMAIN_PLATFORM = "平台工具";
+const SKILL_DOMAIN_USER = "用户自建";
 const SKILL_DOMAIN_UNCLASSIFIED = "待分类";
 const SKILL_MANAGEABLE_DOMAINS = [SKILL_DOMAIN_WATER, SKILL_DOMAIN_GENERAL, SKILL_DOMAIN_PLATFORM];
 const SKILL_CATEGORY_ORDER = [
@@ -1755,6 +1840,9 @@ function skillCategoriesForDomain(domain) {
 function adminSkillClassification(skill) {
   const name = String(skill.name || "").trim();
   const category = String(skill.category || "").trim();
+  if (skill?.source === "business_workflow") {
+    return [SKILL_DOMAIN_USER, category || "业务工作流"];
+  }
   const override = skillClassificationOverrides.value[name];
   if (override) return [override.domain, override.category];
   if (WATER_SKILL_CLASSIFICATION[name]) {
@@ -1777,7 +1865,13 @@ function adminSkillDisplayCat(skill) {
 const adminSkillDomainFilter = ref(SKILL_DOMAIN_ALL);
 const adminSkillCategory = ref("全部");
 const adminSkillDomainTabs = computed(() => {
-  const tabs = [SKILL_DOMAIN_ALL, SKILL_DOMAIN_WATER, SKILL_DOMAIN_GENERAL, SKILL_DOMAIN_PLATFORM];
+  const tabs = [
+    SKILL_DOMAIN_ALL,
+    SKILL_DOMAIN_WATER,
+    SKILL_DOMAIN_GENERAL,
+    SKILL_DOMAIN_PLATFORM,
+    SKILL_DOMAIN_USER
+  ];
   if (availableSkills.value.some((skill) => adminSkillDomain(skill) === SKILL_DOMAIN_UNCLASSIFIED)) {
     tabs.push(SKILL_DOMAIN_UNCLASSIFIED);
   }
@@ -1785,6 +1879,13 @@ const adminSkillDomainTabs = computed(() => {
 });
 const adminSkillCategoryTabs = computed(() => {
   if (adminSkillDomainFilter.value === SKILL_DOMAIN_ALL) return ["全部"];
+  if (adminSkillDomainFilter.value === SKILL_DOMAIN_USER) {
+    const categories = adminUserWorkflowCategories.value.map((item) => item.name);
+    if (adminSkillCategory.value !== "全部" && !categories.includes(adminSkillCategory.value)) {
+      categories.push(adminSkillCategory.value);
+    }
+    return ["全部", ...categories];
+  }
   const categories = availableSkills.value
     .filter((skill) => adminSkillDomainFilter.value === SKILL_DOMAIN_ALL || adminSkillDomain(skill) === adminSkillDomainFilter.value)
     .map(adminSkillDisplayCat);
@@ -1802,19 +1903,42 @@ const adminSkillCategoryTabs = computed(() => {
 });
 
 function countSkillsInDomain(domain) {
+  if (domain === SKILL_DOMAIN_USER) return adminUserWorkflowTotalAll.value;
   if (domain === SKILL_DOMAIN_ALL) return availableSkills.value.length;
   return availableSkills.value.filter((skill) => adminSkillDomain(skill) === domain).length;
 }
 
 function countSkillsInDisplayCategory(category) {
+  if (adminSkillDomainFilter.value === SKILL_DOMAIN_USER) {
+    return adminUserWorkflowCategories.value.find((item) => item.name === category)?.count || 0;
+  }
   return availableSkills.value.filter((skill) => {
     const inDomain = adminSkillDomainFilter.value === SKILL_DOMAIN_ALL || adminSkillDomain(skill) === adminSkillDomainFilter.value;
     return inDomain && adminSkillDisplayCat(skill) === category;
   }).length;
 }
 
-watch(adminSkillDomainFilter, () => {
+watch(adminSkillDomainFilter, (domain) => {
+  const categoryChanged = adminSkillCategory.value !== "全部";
   adminSkillCategory.value = "全部";
+  if (domain === SKILL_DOMAIN_USER && !categoryChanged) {
+    refreshAdminUserWorkflows({ resetPage: true });
+  }
+});
+
+watch(adminSkillCategory, () => {
+  if (adminSkillDomainFilter.value === SKILL_DOMAIN_USER) {
+    refreshAdminUserWorkflows({ resetPage: true });
+  }
+});
+
+watch([adminUserWorkflowName, adminUserWorkflowEmployee], () => {
+  if (adminSkillDomainFilter.value !== SKILL_DOMAIN_USER) return;
+  if (adminUserWorkflowFilterTimer) window.clearTimeout(adminUserWorkflowFilterTimer);
+  adminUserWorkflowFilterTimer = window.setTimeout(() => {
+    adminUserWorkflowFilterTimer = null;
+    refreshAdminUserWorkflows({ resetPage: true });
+  }, 300);
 });
 
 const ADMIN_SKILL_CN_DESCRIPTIONS = {
@@ -1960,6 +2084,9 @@ const ADMIN_SKILL_CN_NAMES = {
 };
 
 function adminSkillName(skill) {
+  if (skill?.source === "business_workflow") {
+    return String(skill.display_name || skill.name || "用户自建技能");
+  }
   return localizedSkillName(skill, ADMIN_SKILL_CN_NAMES);
 }
 
@@ -1975,7 +2102,14 @@ function adminSkillColor(skill) {
 }
 
 function adminSkillTags(skill) {
-  return [adminSkillDomain(skill)];
+  const excluded = new Set([
+    adminSkillDomain(skill),
+    adminSkillDisplayCat(skill),
+    String(skill?.category || "").trim()
+  ]);
+  return [...new Set((Array.isArray(skill?.tags) ? skill.tags : [])
+    .map((tag) => String(tag || "").trim())
+    .filter((tag) => tag && !excluded.has(tag)))];
 }
 
 function adminSkillSearchText(skill) {
@@ -1992,6 +2126,9 @@ function adminSkillSearchText(skill) {
 
 // 技能管理页:展示后端真实技能(/v1/skills),按分类 + 关键词筛选,不再一大坨。
 const filteredSkills = computed(() => {
+  if (adminSkillDomainFilter.value === SKILL_DOMAIN_USER) {
+    return adminUserWorkflows.value;
+  }
   const keyword = skillSearch.value.trim().toLowerCase();
   return availableSkills.value.filter((skill) => {
     const inDomain = adminSkillDomainFilter.value === SKILL_DOMAIN_ALL || adminSkillDomain(skill) === adminSkillDomainFilter.value;
@@ -2005,6 +2142,19 @@ const filteredSkills = computed(() => {
     return inDomain && inCat && inStatus && inKw;
   });
 });
+
+const adminSkillResultCount = computed(() =>
+  adminSkillDomainFilter.value === SKILL_DOMAIN_USER
+    ? adminUserWorkflowTotal.value
+    : filteredSkills.value.length
+);
+
+function resetSkillFilters() {
+  adminSkillDomainFilter.value = SKILL_DOMAIN_ALL;
+  adminSkillCategory.value = "全部";
+  skillStatusFilter.value = "all";
+  skillSearch.value = "";
+}
 const activeTeam = computed(() =>
   teams.value.find((team) => sameName(team.name, activeTeamName.value)) || filteredTeams.value[0] || teams.value[0] || null
 );
@@ -3393,6 +3543,7 @@ function iconPath(name) {
     refresh: ["M21 12a9 9 0 0 1-15.5 6.2L3 16", "M3 16v5h5", "M3 12A9 9 0 0 1 18.5 5.8L21 8", "M21 8V3h-5"],
     arrowRight: ["M5 12h14", "m13 6 6 6-6 6"],
     spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
+    alert: ["M12 3 2.8 20h18.4L12 3Z", "M12 9v5", "M12 18h.01"],
     check: ["M5 12l4 4 10-10"],
     message: ["M4 5h16v12H8l-4 4V5Z", "M8 9h8M8 13h5"]
   };
@@ -3465,7 +3616,7 @@ function iconPath(name) {
           <i v-if="item.key !== 'overview'" role="button" aria-label="关闭页面" @click.stop="closeAdminPage(item)">×</i>
         </button>
       </nav>
-      <p v-if="catalogError" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
+      <p v-if="catalogError && !(activeTab === 'skills' && skillListError)" class="admin-catalog-error" role="alert">{{ catalogError }}</p>
 
       <section v-if="activeTab === 'overview'" class="admin-overview-page">
         <section class="admin-overview-metrics" aria-label="发布概览">
@@ -3774,65 +3925,131 @@ function iconPath(name) {
 
       <section v-else-if="activeTab === 'skills'" class="admin-page admin-skills-page" :class="{ 'admin-editor-active': activeEditorDialog === 'skill' }">
         <section v-if="activeEditorDialog !== 'skill'" class="admin-skill-classification">
-          <nav class="admin-tab-strip admin-skill-category-tabs" aria-label="技能场景分类">
+          <nav class="admin-tab-strip admin-skill-domain-tabs" aria-label="技能领域">
+            <button v-for="domain in adminSkillDomainTabs" :key="domain" type="button" :class="{ active: adminSkillDomainFilter === domain }" @click="adminSkillDomainFilter = domain">
+              {{ domain === '全部领域' ? '平台全部' : domain }}
+              <span>{{ countSkillsInDomain(domain) }}</span>
+            </button>
+          </nav>
+          <nav v-if="adminSkillCategoryTabs.length > 1" class="admin-tab-strip admin-skill-category-tabs" aria-label="技能场景分类">
             <button v-for="category in adminSkillCategoryTabs" :key="category" type="button" :class="{ active: adminSkillCategory === category }" @click="adminSkillCategory = category">
               {{ category === '全部' ? '全部分类' : category }}
               <span v-if="category !== '全部'">{{ countSkillsInDisplayCategory(category) }}</span>
             </button>
           </nav>
-          <select v-model="adminSkillDomainFilter" class="admin-skill-domain-select" aria-label="技能一级分类">
-            <option v-for="domain in adminSkillDomainTabs" :key="domain" :value="domain">{{ domain }}（{{ countSkillsInDomain(domain) }}）</option>
-          </select>
         </section>
 
         <section v-if="activeEditorDialog !== 'skill'" class="admin-filter-bar">
-          <label class="admin-search-field">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
-            <input v-model="skillSearch" type="search" placeholder="搜索技能名称、ID、标签或描述..." />
-          </label>
-          <select v-model="skillStatusFilter">
-            <option value="all">全部来源</option>
-            <option value="managed">后台自建</option>
-            <option value="system">平台预置</option>
-          </select>
-          <div class="admin-inline-filter-actions">
+          <div
+            v-if="adminSkillDomainFilter === SKILL_DOMAIN_USER"
+            class="admin-user-workflow-filters"
+            @keyup.enter="applyAdminUserWorkflowFilters"
+          >
+            <label>
+              <span>用户名称</span>
+              <input v-model="adminUserWorkflowName" type="search" placeholder="请输入用户名称" autocomplete="off" />
+            </label>
+            <label>
+              <span>登录工号</span>
+              <input v-model="adminUserWorkflowEmployee" type="search" placeholder="请输入登录工号" autocomplete="off" />
+            </label>
+            <button class="admin-secondary-button" type="button" @click="resetAdminUserWorkflowFilters">重置</button>
+          </div>
+          <template v-else>
+            <label class="admin-search-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+              <input v-model="skillSearch" type="search" placeholder="搜索技能名称、ID、标签或描述..." />
+            </label>
+            <select v-model="skillStatusFilter" aria-label="技能来源">
+              <option value="all">全部来源</option>
+              <option value="managed">后台自建</option>
+              <option value="system">平台预置</option>
+            </select>
+          </template>
+          <span class="admin-skill-result-count" aria-live="polite">{{ adminSkillResultCount }} 个结果</span>
+          <div v-if="adminSkillDomainFilter !== SKILL_DOMAIN_USER" class="admin-inline-filter-actions">
             <button
               class="admin-secondary-button"
               type="button"
               :title="SKILL_MANAGEABLE_DOMAINS.includes(adminSkillDomainFilter) ? `管理${adminSkillDomainFilter}的二级分类` : '管理通用能力的二级分类'"
               @click="openSkillCatManager(false)"
-            >分类</button>
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('tag')" :key="path" :d="path" /></svg>分类</button>
             <button class="admin-primary-button" type="button" @click="openSkillCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
           </div>
         </section>
 
         <p v-if="webSkillError" class="admin-catalog-error">{{ webSkillError }}</p>
         <div v-if="activeEditorDialog === 'skill'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
-        <section v-else class="admin-skill-card-grid">
-          <article v-for="skill in filteredSkills" :key="skill.name" class="admin-skill-modern-card" :class="{ managed: isWebManagedSkill(skill.name) }">
+        <section v-else-if="adminSkillDomainFilter === SKILL_DOMAIN_USER && adminUserWorkflowLoading && !adminUserWorkflows.length" class="admin-skill-state" aria-live="polite">
+          <span class="admin-skill-state-spinner" aria-hidden="true"></span>
+          <strong>正在加载用户自建技能</strong>
+          <p>正在按用户和个人分类读取业务工作流。</p>
+        </section>
+        <section v-else-if="adminSkillDomainFilter === SKILL_DOMAIN_USER && adminUserWorkflowError && !adminUserWorkflows.length" class="admin-skill-state admin-skill-state--error" role="alert">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('alert')" :key="path" :d="path" /></svg>
+          <strong>用户自建技能加载失败</strong>
+          <p>{{ adminUserWorkflowError }}</p>
+          <button class="admin-secondary-button" type="button" :disabled="adminUserWorkflowLoading" @click="refreshAdminUserWorkflows">重试</button>
+        </section>
+        <section v-else-if="adminSkillDomainFilter !== SKILL_DOMAIN_USER && skillListLoading && !availableSkills.length" class="admin-skill-state" aria-live="polite">
+          <span class="admin-skill-state-spinner" aria-hidden="true"></span>
+          <strong>正在加载技能目录</strong>
+          <p>正在同步平台预置与后台自建技能。</p>
+        </section>
+        <section v-else-if="adminSkillDomainFilter !== SKILL_DOMAIN_USER && skillListError && !availableSkills.length" class="admin-skill-state admin-skill-state--error" role="alert">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('alert')" :key="path" :d="path" /></svg>
+          <strong>技能目录加载失败</strong>
+          <p>{{ skillListError.replace('技能列表加载失败：', '') }}</p>
+          <button class="admin-secondary-button" type="button" :disabled="skillListLoading" @click="refreshSkillLists">重新加载</button>
+        </section>
+        <section v-else class="admin-skill-list-region">
+          <div v-if="adminSkillDomainFilter === SKILL_DOMAIN_USER && adminUserWorkflowError" class="admin-skill-list-alert" role="alert">
+            <span>刷新失败，当前展示上次成功加载的数据。</span>
+            <button type="button" :disabled="adminUserWorkflowLoading" @click="refreshAdminUserWorkflows">重试</button>
+          </div>
+          <div v-else-if="adminSkillDomainFilter !== SKILL_DOMAIN_USER && skillListError" class="admin-skill-list-alert" role="alert">
+            <span>刷新失败，当前展示上次成功加载的数据。</span>
+            <button type="button" :disabled="skillListLoading" @click="refreshSkillLists">重试</button>
+          </div>
+          <div v-if="filteredSkills.length" class="admin-skill-card-grid">
+          <article v-for="skill in filteredSkills" :key="`${skill.owner_employee_id || 'platform'}:${skill.name}`" class="admin-skill-modern-card" :class="{ managed: isWebManagedSkill(skill.name), 'user-owned': skill.source === 'business_workflow' }">
             <header>
               <span class="admin-skill-modern-icon" :class="adminSkillColor(skill)">{{ adminSkillName(skill).slice(0, 1) }}</span>
               <div class="admin-skill-modern-title">
                 <h2>{{ adminSkillName(skill) }}</h2>
                 <code>{{ skill.name }}</code>
               </div>
-              <span class="admin-skill-source" :class="{ managed: isWebManagedSkill(skill.name) }">{{ isWebManagedSkill(skill.name) ? '自建' : '预置' }}</span>
+              <span class="admin-skill-source" :class="{ managed: isWebManagedSkill(skill.name), 'user-owned': skill.source === 'business_workflow' }">{{ skill.source === 'business_workflow' ? '用户自建' : (isWebManagedSkill(skill.name) ? '后台自建' : '平台预置') }}</span>
             </header>
             <p>{{ adminSkillDescription(skill) }}</p>
             <div class="admin-skill-modern-tags">
+              <span class="admin-skill-domain-chip">{{ adminSkillDomain(skill) }}</span>
               <span>{{ adminSkillDisplayCat(skill) }}</span>
-              <span v-for="tag in adminSkillTags(skill).slice(0, 3)" :key="`${skill.name}-${tag}`">{{ tag }}</span>
+              <span v-for="tag in adminSkillTags(skill).slice(0, 2)" :key="`${skill.name}-${tag}`">{{ tag }}</span>
+              <span v-if="adminSkillTags(skill).length > 2" :title="adminSkillTags(skill).slice(2).join('、')">+{{ adminSkillTags(skill).length - 2 }}</span>
             </div>
             <footer>
-              <span>{{ skill.version ? `v${skill.version}` : '可用于专家 / 对话' }}</span>
+              <span v-if="skill.source === 'business_workflow'" class="admin-skill-version" :title="`${skill.owner_name} · ${skill.owner_employee_id}`">{{ skill.owner_name }} · {{ skill.owner_employee_id }} · {{ String(skill.updated_at || skill.created_at || '').slice(0, 10) || '时间未记录' }}</span>
+              <span v-else class="admin-skill-version">{{ skill.version ? `版本 v${skill.version}` : '版本未标注' }}</span>
               <div v-if="isWebManagedSkill(skill.name)" class="admin-skill-card-actions">
-                <button type="button" title="编辑技能" @click="openSkillEditor(skill)">✎</button>
-                <button type="button" title="删除技能" @click="removeSkill(skill)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
+                <button type="button" title="编辑技能" :aria-label="`编辑技能：${adminSkillName(skill)}`" @click="openSkillEditor(skill)"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg></button>
+                <button type="button" title="删除技能" :aria-label="`删除技能：${adminSkillName(skill)}`" @click="removeSkill(skill)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
               </div>
-              <span v-else class="admin-skill-readonly">只读</span>
+              <span v-else class="admin-skill-readonly">{{ skill.source === 'business_workflow' ? '用户只读' : '平台只读' }}</span>
             </footer>
           </article>
-          <p v-if="!filteredSkills.length" class="admin-skill-empty">没有匹配的技能。</p>
+          </div>
+          <nav v-if="adminSkillDomainFilter === SKILL_DOMAIN_USER && filteredSkills.length" class="admin-user-workflow-pagination" aria-label="用户自建技能分页">
+            <button type="button" :disabled="adminUserWorkflowPage <= 1 || adminUserWorkflowLoading" @click="setAdminUserWorkflowPage(adminUserWorkflowPage - 1)">上一页</button>
+            <span>第 {{ adminUserWorkflowPage }} / {{ adminUserWorkflowPageCount }} 页</span>
+            <button type="button" :disabled="adminUserWorkflowPage >= adminUserWorkflowPageCount || adminUserWorkflowLoading" @click="setAdminUserWorkflowPage(adminUserWorkflowPage + 1)">下一页</button>
+          </nav>
+          <div v-if="!filteredSkills.length" class="admin-skill-state admin-skill-state--empty">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
+            <strong>没有匹配的技能</strong>
+            <p>调整搜索词、领域、分类或来源后再试。</p>
+            <button class="admin-secondary-button" type="button" @click="adminSkillDomainFilter === SKILL_DOMAIN_USER ? resetAdminUserWorkflowFilters() : resetSkillFilters()">清除筛选</button>
+          </div>
         </section>
       </section>
 
@@ -4422,7 +4639,7 @@ function iconPath(name) {
       </section>
 
       <div v-if="skillCatModalOpen" class="admin-modal-backdrop" style="z-index: 40;" @click.self="closeSkillCatManager">
-        <div class="admin-editor-panel admin-modal-panel" role="dialog" aria-modal="true" aria-label="分类管理">
+        <div class="admin-editor-panel admin-modal-panel admin-skill-category-dialog" role="dialog" aria-modal="true" aria-label="分类管理">
           <header>
             <h2>{{ adminSkillDomainFilter }} · 二级分类</h2>
             <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeSkillCatManager">
@@ -4436,9 +4653,9 @@ function iconPath(name) {
           </p>
           <label class="admin-field">
             <span>在“{{ adminSkillDomainFilter }}”下新建二级分类</span>
-            <div style="display: flex; gap: 8px;">
+            <div class="admin-skill-category-create-row">
               <input v-model="skillCatNewName" type="text" maxlength="32" placeholder="输入二级分类名称" @keyup.enter="addSkillCategory" />
-              <button class="admin-save-button" type="button" style="flex: 0 0 auto;" @click="addSkillCategory">添加</button>
+              <button class="admin-save-button" type="button" @click="addSkillCategory">添加</button>
             </div>
           </label>
           <p v-if="skillCatError" class="admin-catalog-error">{{ skillCatError }}</p>
@@ -4456,7 +4673,7 @@ function iconPath(name) {
                 <button type="button" class="admin-cat-op danger" @click="removeSkillCategory(cat)">删除</button>
               </template>
             </li>
-            <li v-if="!skillCatDomainCategories.length" class="admin-field-hint" style="padding: 8px 0;">当前一级领域还没有二级分类，可在上方新建。</li>
+            <li v-if="!skillCatDomainCategories.length" class="admin-field-hint admin-skill-category-empty">当前一级领域还没有二级分类，可在上方新建。</li>
           </ul>
         </div>
       </div>

@@ -363,6 +363,32 @@ export async function fetchWebUsers(adminId, params = {}) {
   };
 }
 
+/** 管理员分页查看全部用户沉淀的个人业务工作流 Skill。 */
+export async function fetchAdminBusinessWorkflows(adminId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const text = String(value ?? "").trim();
+    if (text) query.set(key, text);
+  });
+  const res = await fetch(
+    `/api/admin/business-workflows${query.toString() ? `?${query.toString()}` : ""}`,
+    {
+      cache: "no-store",
+      headers: { Accept: "application/json", "X-Hermes-Session-Key": adminId }
+    }
+  );
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `加载用户自建技能失败 ${res.status}`);
+  return {
+    data: Array.isArray(json.data) ? json.data : [],
+    page: Number(json.page || params.page || 1),
+    total: Number(json.total ?? 0),
+    totalAll: Number(json.total_all ?? 0),
+    pageCount: Number(json.page_count || 1),
+    categories: Array.isArray(json.categories) ? json.categories : []
+  };
+}
+
 export async function fetchAdminUserConversations(adminId, employeeId) {
   const res = await fetch(`/api/admin/users/${encodeURIComponent(employeeId)}/conversations`, {
     cache: "no-store",
