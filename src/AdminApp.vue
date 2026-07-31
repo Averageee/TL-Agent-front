@@ -4330,11 +4330,19 @@ function iconPath(name) {
             </div>
             <footer>
               <span>更新于 {{ kb.updatedAt || "—" }}</span>
-              <div class="admin-skill-card-actions">
-                <button type="button" title="编辑" @click.stop="openKnowledgeEditor(kb)">✎</button>
-                <button type="button" title="管理文档" @click.stop="openKnowledgeFiles(kb)"><img class="admin-raster-icon admin-raster-icon--detail" :src="detailIcon" alt="" aria-hidden="true" /></button>
-                <button type="button" title="重建索引" @click.stop="selectedKnowledgeName = kb.name; reindexKnowledge()">↻</button>
-                <button type="button" title="删除" @click.stop="removeKnowledgeBase(kb)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
+              <div class="admin-card-actions admin-knowledge-card-actions">
+                <button type="button" :aria-label="`编辑 ${kb.name}`" title="编辑" @click.stop="openKnowledgeEditor(kb)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('edit')" :key="path" :d="path" /></svg>
+                </button>
+                <button type="button" :aria-label="`管理 ${kb.name} 的文档`" title="管理文档" @click.stop="openKnowledgeFiles(kb)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('folder')" :key="path" :d="path" /></svg>
+                </button>
+                <button type="button" :aria-label="`重建 ${kb.name} 的索引`" title="重建索引" @click.stop="selectedKnowledgeName = kb.name; reindexKnowledge()">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
+                </button>
+                <button class="is-danger" type="button" :aria-label="`删除 ${kb.name}`" title="删除" @click.stop="removeKnowledgeBase(kb)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+                </button>
               </div>
             </footer>
           </article>
@@ -5684,50 +5692,126 @@ function iconPath(name) {
           aria-labelledby="knowledge-settings-title"
           @submit.prevent="saveKnowledgeBase"
         >
-          <header>
-            <h2 id="knowledge-settings-title">知识库设置</h2>
-            <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeEditorDialog">
+          <header class="admin-knowledge-settings-header">
+            <div class="admin-knowledge-settings-heading">
+              <span class="admin-knowledge-settings-avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path v-for="path in iconPath('database')" :key="path" :d="path" />
+                </svg>
+              </span>
+              <div>
+                <span>知识库配置</span>
+                <h2 id="knowledge-settings-title">编辑知识库</h2>
+                <p>{{ selectedKnowledgeName || knowledgeForm.name || "新知识库" }}</p>
+              </div>
+            </div>
+            <button
+              class="admin-icon-button"
+              type="button"
+              :aria-label="`关闭${selectedKnowledgeName || knowledgeForm.name || '知识库'}编辑弹窗`"
+              @click="closeEditorDialog"
+            >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
               </svg>
             </button>
           </header>
 
-          <label id="knowledge-basic-section" class="admin-field admin-editor-anchor">
-            <span>知识库名称</span>
-            <div class="admin-knowledge-name-field">
-              <span class="admin-knowledge-settings-avatar" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path v-for="path in iconPath('database')" :key="path" :d="path" />
+          <div class="admin-knowledge-settings-body">
+            <section id="knowledge-basic-section" class="admin-knowledge-settings-section admin-editor-anchor">
+              <header class="admin-knowledge-settings-section-heading">
+                <div><span>01</span><h3>基础信息</h3></div>
+              </header>
+              <label class="admin-field">
+                <span>知识库名称</span>
+                <div class="admin-knowledge-name-field">
+                  <span aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <path v-for="path in iconPath('database')" :key="path" :d="path" />
+                    </svg>
+                  </span>
+                  <input v-model="knowledgeForm.name" type="text" maxlength="32" autocomplete="off" required autofocus />
+                </div>
+              </label>
+              <label class="admin-field">
+                <span>描述</span>
+                <textarea v-model="knowledgeForm.description" rows="4" maxlength="180" required></textarea>
+                <small class="admin-knowledge-field-count">{{ knowledgeForm.description.length }} / 180</small>
+              </label>
+            </section>
+
+            <section id="knowledge-index-section" class="admin-knowledge-settings-section admin-editor-anchor">
+              <header class="admin-knowledge-settings-section-heading">
+                <div><span>02</span><h3>索引与检索</h3></div>
+              </header>
+
+              <div class="admin-kb-setting-grid">
+                <label class="admin-field">
+                  <span>分段最大长度</span>
+                  <div class="admin-kb-number-field">
+                    <input v-model.number="knowledgeForm.chunkSize" type="number" min="100" max="4000" step="50" />
+                    <em>字符</em>
+                  </div>
+                </label>
+                <label class="admin-field">
+                  <span>分段重叠长度</span>
+                  <div class="admin-kb-number-field">
+                    <input v-model.number="knowledgeForm.chunkOverlap" type="number" min="0" :max="Math.floor(knowledgeForm.chunkSize / 2)" step="10" />
+                    <em>字符</em>
+                  </div>
+                </label>
+              </div>
+              <div class="admin-kb-setting-grid">
+                <label class="admin-field">
+                  <span>Embedding 模型</span>
+                  <select v-model="knowledgeForm.embeddingModel">
+                    <option v-for="model in embeddingModels" :key="model.id" :value="model.id">{{ model.name }}<template v-if="model.model"> · {{ model.model }}</template></option>
+                  </select>
+                </label>
+                <label class="admin-field">
+                  <span>Rerank 模型</span>
+                  <select v-model="knowledgeForm.rerankModel">
+                    <option v-for="model in rerankModels" :key="model.id" :value="model.id">{{ model.name }}<template v-if="model.model"> · {{ model.model }}</template></option>
+                  </select>
+                </label>
+              </div>
+              <div class="admin-kb-setting-grid">
+                <label class="admin-field">
+                  <span>Top K</span>
+                  <div class="admin-kb-number-field">
+                    <input v-model.number="knowledgeForm.topK" type="number" min="1" max="50" />
+                    <em>条</em>
+                  </div>
+                </label>
+                <label class="admin-field">
+                  <span>Score 阈值</span>
+                  <input v-model.number="knowledgeForm.scoreThreshold" type="number" min="0" max="1" step="0.05" />
+                </label>
+              </div>
+
+              <div class="admin-knowledge-index-note" role="note">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('alert')" :key="path" :d="path" />
                 </svg>
-              </span>
-              <input v-model="knowledgeForm.name" type="text" maxlength="32" required />
-            </div>
-          </label>
-
-          <label class="admin-field">
-            <span>描述</span>
-            <textarea v-model="knowledgeForm.description" rows="4" maxlength="180" required></textarea>
-          </label>
-
-          <div id="knowledge-index-section" class="admin-kb-settings-divider admin-editor-anchor"><strong>索引与检索</strong><span>修改 Embedding 后请到文件明细执行“重建索引”</span></div>
-          <div class="admin-kb-setting-grid">
-            <label class="admin-field"><span>分段最大长度</span><input v-model.number="knowledgeForm.chunkSize" type="number" min="100" max="4000" step="50" /></label>
-            <label class="admin-field"><span>分段重叠长度</span><input v-model.number="knowledgeForm.chunkOverlap" type="number" min="0" :max="Math.floor(knowledgeForm.chunkSize / 2)" step="10" /></label>
+                <span>Embedding 模型变更后，需要在文件明细中重建索引。</span>
+                <button class="admin-kb-config-model" type="button" @click="configureKnowledgeModel('embedding')">
+                  模型管理
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath('arrowRight')" :key="path" :d="path" />
+                  </svg>
+                </button>
+              </div>
+            </section>
           </div>
-          <div class="admin-kb-setting-grid">
-            <label class="admin-field"><span>Embedding 模型</span><select v-model="knowledgeForm.embeddingModel"><option v-for="model in embeddingModels" :key="model.id" :value="model.id">{{ model.name }}</option></select></label>
-            <label class="admin-field"><span>Rerank 模型</span><select v-model="knowledgeForm.rerankModel"><option v-for="model in rerankModels" :key="model.id" :value="model.id">{{ model.name }}</option></select></label>
-          </div>
-          <div class="admin-kb-setting-grid">
-            <label class="admin-field"><span>Top K</span><input v-model.number="knowledgeForm.topK" type="number" min="1" max="50" /></label>
-            <label class="admin-field"><span>Score 阈值</span><input v-model.number="knowledgeForm.scoreThreshold" type="number" min="0" max="1" step="0.05" /></label>
-          </div>
-          <button class="admin-kb-config-model" type="button" @click="configureKnowledgeModel('embedding')">前往模型管理配置模型 →</button>
 
           <footer>
             <button class="admin-cancel-button" type="button" @click="closeEditorDialog">取消</button>
-            <button class="admin-save-button" type="submit">保存</button>
+            <button class="admin-save-button" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('check')" :key="path" :d="path" />
+              </svg>
+              保存设置
+            </button>
           </footer>
         </form>
 

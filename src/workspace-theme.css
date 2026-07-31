@@ -448,6 +448,28 @@
   background: transparent;
   box-shadow: none;
 }
+.app-shell[data-theme="light"] .message.user.share-item-selecting {
+  width: 100%;
+  max-width: none;
+  margin-left: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  text-align: right;
+}
+.app-shell[data-theme="light"] .message.assistant.share-item-selecting {
+  padding: 16px;
+  border-radius: 10px;
+}
+.app-shell[data-theme="light"] .message.user.share-item-selected {
+  border-radius: 10px;
+  background: #f1f0eb;
+  box-shadow: none;
+}
+.app-shell[data-theme="light"] .message.assistant.share-item-selected {
+  border-radius: 10px;
+  background: #f1f0eb;
+  box-shadow: none;
+}
 .app-shell[data-theme="light"] .message-head img {
   width: 32px;
   height: 32px;

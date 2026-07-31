@@ -1185,11 +1185,11 @@ async function conversationShareJson(res, fallback) {
 }
 
 /** 创建或更新当前会话唯一的七天分享链接。 */
-export async function upsertConversationShare(sessionKey, sessionId, turnIndexes) {
+export async function upsertConversationShare(sessionKey, sessionId, turnSelections) {
   const res = await fetch("/api/conversation-shares", {
     method: "POST",
     headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ session_id: sessionId, turn_indexes: turnIndexes }),
+    body: JSON.stringify({ session_id: sessionId, turn_selections: turnSelections }),
   });
   return conversationShareJson(res, "创建分享失败");
 }

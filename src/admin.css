@@ -1675,39 +1675,204 @@
 }
 
 .admin-knowledge-settings-modal {
-  width: min(650px, calc(100vw - 48px));
-  gap: 34px;
-  padding: 36px 40px 28px;
-  border-radius: 14px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-content: stretch;
+  gap: 0;
+  width: min(760px, calc(100vw - 32px));
+  height: min(720px, calc(100vh - 32px));
+  padding: 0;
+  overflow: hidden;
+  border-radius: 7px;
 }
 
 .admin-knowledge-settings-modal h2 {
-  font-size: 22px;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.admin-knowledge-settings-modal > .admin-knowledge-settings-header {
+  align-items: center;
+  gap: 20px;
+  min-height: 78px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #dce5ee;
+  background: #fff;
+}
+
+.admin-knowledge-settings-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-knowledge-settings-heading > div {
+  min-width: 0;
+}
+
+.admin-knowledge-settings-heading > div > span {
+  display: block;
+  margin-bottom: 3px;
+  color: #0b688f;
+  font-size: 10px;
   font-weight: 800;
 }
 
-.admin-knowledge-settings-modal > header {
-  align-items: center;
-  gap: 16px;
+.admin-knowledge-settings-heading h2,
+.admin-knowledge-settings-heading p {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.admin-knowledge-settings-modal > header h2 {
-  flex: 0 0 auto;
+.admin-knowledge-settings-heading p {
+  margin-top: 3px;
+  color: #6b7d90;
+  font-size: 11px;
 }
 
-.admin-knowledge-settings-directory {
-  position: static;
+.admin-knowledge-settings-header > .admin-icon-button {
   flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+}
+
+.admin-knowledge-settings-header > .admin-icon-button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.admin-knowledge-settings-body {
+  min-height: 0;
+  padding: 0 22px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.admin-knowledge-settings-section {
+  display: grid;
+  gap: 14px;
+  padding: 20px 0 22px;
+}
+
+.admin-knowledge-settings-section + .admin-knowledge-settings-section {
+  border-top: 1px solid #e3e9ef;
+}
+
+.admin-knowledge-settings-section-heading,
+.admin-knowledge-settings-section-heading > div {
+  display: flex;
   align-items: center;
-  margin: 0 14px 0 0;
-  padding: 0;
-  border: 0;
-  background: #fff !important;
-  box-shadow: none !important;
+}
+
+.admin-knowledge-settings-section-heading {
+  min-height: 28px;
+}
+
+.admin-knowledge-settings-section-heading > div {
+  gap: 9px;
+}
+
+.admin-knowledge-settings-section-heading span {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  color: #0b688f;
+  border: 1px solid #b8cedd;
+  border-radius: 4px;
+  background: #edf6fb;
+  font-size: 9px;
+  font-weight: 900;
+  place-items: center;
+}
+
+.admin-knowledge-settings-section-heading h3 {
+  margin: 0;
+  color: #173a56;
+  font-size: 13px;
+  font-weight: 850;
+}
+
+.admin-knowledge-settings-modal .admin-field {
+  gap: 7px;
+}
+
+.admin-knowledge-settings-modal .admin-field > span {
+  color: #344e64;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.admin-knowledge-settings-modal .admin-field input,
+.admin-knowledge-settings-modal .admin-field select {
+  height: 42px;
+  color: #173a56;
+  border-color: #c8d6e2;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.admin-knowledge-settings-modal .admin-field textarea {
+  min-height: 94px;
+  padding: 10px 12px;
+  color: #173a56;
+  border-color: #c8d6e2;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.admin-knowledge-settings-modal .admin-field input:focus,
+.admin-knowledge-settings-modal .admin-field select:focus,
+.admin-knowledge-settings-modal .admin-field textarea:focus,
+.admin-knowledge-settings-modal .admin-kb-number-field:focus-within {
+  border-color: #0b688f;
+  outline: 3px solid rgba(11, 104, 143, .14);
+  outline-offset: 1px;
+}
+
+.admin-knowledge-field-count {
+  justify-self: end;
+  color: #7a8da0;
+  font-size: 10px;
 }
 
 .admin-knowledge-settings-modal footer {
   justify-content: flex-end;
+  min-height: 66px;
+  padding: 12px 20px;
+  border-top: 1px solid #dce5ee;
+  background: #f7f9fb;
+}
+
+.admin-knowledge-settings-modal footer .admin-cancel-button,
+.admin-knowledge-settings-modal footer .admin-save-button {
+  min-width: 92px;
+  min-height: 38px;
+  border-radius: 4px;
+}
+
+.admin-knowledge-settings-modal footer .admin-save-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.admin-knowledge-settings-modal footer .admin-save-button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
 }
 
 .admin-knowledge-name-field {
@@ -1715,6 +1880,39 @@
   grid-template-columns: 44px minmax(0, 1fr);
   gap: 12px;
   align-items: center;
+}
+
+.admin-knowledge-settings-modal .admin-knowledge-name-field {
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid #c8d6e2;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.admin-knowledge-settings-modal .admin-knowledge-name-field:focus-within {
+  border-color: #0b688f;
+  outline: 3px solid rgba(11, 104, 143, .14);
+  outline-offset: 1px;
+}
+
+.admin-knowledge-settings-modal .admin-knowledge-name-field > span {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  color: #4b6b83;
+  border-right: 1px solid #dce5ee;
+  background: #f3f6f9;
+  place-items: center;
+}
+
+.admin-knowledge-settings-modal .admin-knowledge-name-field > span svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
 }
 
 .admin-knowledge-name-field input {
@@ -1725,19 +1923,172 @@
   background: #f1f3f6;
 }
 
+.admin-knowledge-settings-modal .admin-knowledge-name-field input {
+  height: 40px !important;
+  padding: 0 12px;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #fff;
+  outline: 0 !important;
+}
+
 .admin-knowledge-settings-avatar {
-  width: 44px;
-  height: 44px;
+  display: grid;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
   color: #fff;
-  background: #409eff !important;
+  border-radius: 6px;
+  background: #345f82 !important;
+  place-items: center;
 }
 
 .admin-knowledge-settings-avatar svg {
-  width: 23px;
-  height: 23px;
+  width: 21px;
+  height: 21px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
+}
+
+.admin-knowledge-settings-modal .admin-kb-setting-grid {
+  gap: 12px;
+}
+
+.admin-knowledge-settings-modal .admin-kb-number-field {
+  min-height: 42px;
+  overflow: hidden;
+  border-color: #c8d6e2;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.admin-knowledge-settings-modal .admin-kb-number-field input {
+  height: 40px;
+  border: 0;
+  outline: 0;
+}
+
+.admin-knowledge-settings-modal .admin-kb-number-field em {
+  color: #6b7d90;
+  font-size: 10px;
+}
+
+.admin-knowledge-index-note {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 10px;
+  color: #49647d;
+  border: 1px solid #d5e3ed;
+  border-radius: 4px;
+  background: #f3f8fb;
+  font-size: 11px;
+}
+
+.admin-knowledge-index-note > svg,
+.admin-knowledge-index-note .admin-kb-config-model svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.admin-knowledge-index-note > svg {
+  color: #0b688f;
+}
+
+.admin-knowledge-index-note .admin-kb-config-model {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  color: #0b5b91;
+  border: 1px solid #b8cedd;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 10px;
+}
+
+.admin-knowledge-index-note .admin-kb-config-model:hover {
+  border-color: #0b688f;
+  background: #eaf4f9;
+}
+
+.admin-knowledge-index-note .admin-kb-config-model:focus-visible {
+  outline: 3px solid rgba(11, 104, 143, .18);
+  outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+  .admin-knowledge-settings-modal {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    max-height: calc(100vh - 16px);
+    padding: 0;
+  }
+
+  .admin-knowledge-settings-modal > .admin-knowledge-settings-header {
+    min-height: 72px;
+    align-items: center;
+    flex-direction: row;
+    padding: 12px 14px;
+  }
+
+  .admin-knowledge-settings-header > .admin-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .admin-knowledge-settings-body {
+    padding: 0 14px;
+  }
+
+  .admin-knowledge-settings-section {
+    gap: 13px;
+    padding: 18px 0 20px;
+  }
+
+  .admin-knowledge-settings-modal .admin-kb-setting-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-knowledge-settings-modal .admin-field input,
+  .admin-knowledge-settings-modal .admin-field select,
+  .admin-knowledge-settings-modal .admin-kb-number-field,
+  .admin-knowledge-settings-modal .admin-kb-number-field input,
+  .admin-knowledge-settings-modal .admin-knowledge-name-field,
+  .admin-knowledge-settings-modal .admin-knowledge-name-field input,
+  .admin-knowledge-settings-modal .admin-knowledge-name-field > span {
+    min-height: 44px;
+  }
+
+  .admin-knowledge-index-note {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+
+  .admin-knowledge-index-note .admin-kb-config-model {
+    grid-column: 1 / -1;
+    min-height: 44px;
+  }
+
+  .admin-knowledge-settings-modal footer {
+    min-height: 72px;
+    align-items: center;
+    flex-direction: row;
+    padding: 10px 14px;
+  }
+
+  .admin-knowledge-settings-modal footer .admin-cancel-button,
+  .admin-knowledge-settings-modal footer .admin-save-button {
+    flex: 1 1 0;
+    min-height: 44px;
+  }
 }
 
 .admin-knowledge-create-modal {
@@ -5658,8 +6009,13 @@
 .admin-knowledge-modern-meta { display: flex; flex-wrap: wrap; gap: 5px; }
 .admin-knowledge-modern-meta span { overflow: hidden; max-width: 100%; padding: 3px 6px; color: #285678; border: 1px solid #cfe0ee; border-radius: 3px; background: #edf5fb; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .admin-knowledge-modern-card > footer { display: flex; min-height: 30px; align-items: center; justify-content: space-between; gap: 8px; padding-top: 7px; color: #7b8797; border-top: 1px solid #e0e7ef; font-size: 9px; }
-.admin-knowledge-modern-card .admin-skill-card-actions button { width: 27px; height: 27px; }
-.admin-knowledge-modern-card .admin-skill-card-actions button:last-child { color: #a33d38; }
+.admin-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+.admin-card-actions button { display: grid; width: 32px; height: 32px; padding: 0; color: #52697a; border: 1px solid #c7d3de; border-radius: 4px; background: #fff; place-items: center; cursor: pointer; transition: border-color .18s ease, background-color .18s ease, color .18s ease; }
+.admin-card-actions button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.admin-card-actions button:hover { color: #175f9b; border-color: #78a8cc; background: #edf5fb; }
+.admin-card-actions button:focus-visible { outline: 2px solid #2f80c0; outline-offset: 2px; }
+.admin-card-actions button.is-danger { color: #a33d38; }
+.admin-card-actions button.is-danger:hover { color: #8f2f2a; border-color: #e1b5b1; background: #fff1f0; }
 
 @media (max-width: 1100px) {
   .admin-knowledge-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -5670,6 +6026,9 @@
   .admin-knowledge-page .admin-filter-bar { flex-wrap: wrap; }
   .admin-knowledge-stats { grid-template-columns: 1fr; }
   .admin-knowledge-card-grid { grid-template-columns: 1fr; overflow: visible; }
+  .admin-knowledge-modern-card > footer { flex-wrap: wrap; }
+  .admin-knowledge-card-actions { margin-left: auto; }
+  .admin-knowledge-card-actions button { width: 44px; height: 44px; }
 }
 
 /* 2026-07-05 用户管理 / 意见反馈数据库式平铺 */
@@ -6490,4 +6849,20 @@
   .admin-conversation-detail-pane { min-height: 520px; }
   .admin-conversation-turn > section.is-user,
   .admin-conversation-turn > section.is-assistant { margin-inline: 0; }
+}
+
+/* 知识库编辑弹窗放在历史通用移动端规则之后，保持固定头尾与 44px 触控面积。 */
+@media (max-width: 760px) {
+  form.admin-knowledge-settings-modal {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    max-height: calc(100vh - 16px);
+    padding: 0;
+  }
+
+  form.admin-knowledge-settings-modal > .admin-knowledge-settings-header,
+  form.admin-knowledge-settings-modal > footer {
+    align-items: center;
+    flex-direction: row;
+  }
 }

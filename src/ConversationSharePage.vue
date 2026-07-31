@@ -107,17 +107,18 @@ onBeforeUnmount(() => {
         :key="turn.index"
         class="public-share-turn"
       >
-        <div class="public-share-question">{{ turn.user }}</div>
-        <div class="public-share-answer-head">
+        <div v-if="turn.include_question !== false" class="public-share-question">{{ turn.user }}</div>
+        <div v-if="turn.include_answer !== false" class="public-share-answer-head">
           <img :src="workbuddyMark" alt="" />
           <strong>TL-Agent</strong>
         </div>
         <div
+          v-if="turn.include_answer !== false"
           v-answer-charts
           class="answer-md public-share-answer"
           v-html="renderAnswerMarkdown(turn.answer)"
         ></div>
-        <div v-if="turn.files?.length" class="public-share-files" aria-label="可下载文件">
+        <div v-if="turn.include_answer !== false && turn.files?.length" class="public-share-files" aria-label="可下载文件">
           <a
             v-for="file in turn.files"
             :key="file.id"

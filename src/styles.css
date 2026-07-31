@@ -2248,29 +2248,64 @@ h1 {
   padding-left: 32px;
 }
 
-.share-turn-checkbox {
+.message.share-item-selecting {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+  border-radius: 10px;
+  transition: box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.message.user.share-item-selecting {
+  padding: 14px 16px;
+}
+
+.message.assistant.share-item-selecting {
+  padding: 16px;
+}
+
+.share-item-checkbox {
   position: absolute;
-  top: 8px;
-  left: 0;
+  top: 14px;
+  left: -32px;
   z-index: 2;
   display: grid;
   width: 20px;
   height: 20px;
   padding: 0;
   color: #ffffff;
-  border: 1px solid #98a2b3;
+  border: 1px solid #a3a3a3;
   border-radius: 4px;
   background: var(--surface);
   place-items: center;
   cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
 }
 
-.share-turn-checkbox.checked {
-  border-color: #175cd3;
-  background: #175cd3;
+.share-item-checkbox::before {
+  position: absolute;
+  inset: -11px;
+  content: "";
 }
 
-.share-turn-checkbox svg,
+.share-item-checkbox:hover:not(.checked) {
+  border-color: #262626;
+  background: var(--surface-soft);
+}
+
+.share-item-checkbox:focus-visible {
+  outline: 3px solid rgba(38, 38, 38, 0.24);
+  outline-offset: 2px;
+}
+
+.share-item-checkbox.checked {
+  border-color: #202020;
+  background: #202020;
+  box-shadow: none;
+}
+
+.share-item-checkbox svg,
 .share-checkbox-box svg {
   width: 14px;
   height: 14px;
@@ -2281,8 +2316,25 @@ h1 {
   stroke-width: 2.2;
 }
 
-.conversation-turn.share-selected .message.user {
-  box-shadow: 0 0 0 2px rgba(23, 92, 211, 0.3);
+.message.share-item-selected {
+  background: var(--surface-soft);
+  box-shadow: none;
+}
+
+.message.user.share-item-selected {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+.message.assistant.share-item-selected {
+  background: var(--surface-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message.share-item-selecting,
+  .share-item-checkbox {
+    transition: none;
+  }
 }
 
 .message {
@@ -6066,7 +6118,7 @@ pre {
   }
 
   .conversation-turn.share-selecting {
-    padding-left: 28px;
+    padding-left: 32px;
   }
 
   .conversation-share-bar {

@@ -32,7 +32,7 @@ export function useConversationShare({
   const state = reactive({
     open: false,
     sessionId: "",
-    selectedIndexes: [],
+    selectedItems: [],
     active: false,
     sharePath: "",
     expiresAt: "",
@@ -40,6 +40,9 @@ export function useConversationShare({
     copied: false,
     error: ""
   });
+  let selectionRevision = 0;
+
+  const selectionKey = (index, part) => `${index}:${part}`;
 
   const completedIndexes = computed(() => (
     (liveConversation.value?.turns || [])
@@ -47,10 +50,14 @@ export function useConversationShare({
       .filter(({ turn }) => turn?.status === "done" && Boolean(turn.answer) && !turn.answerQueue)
       .map(({ index }) => index)
   ));
-  const selectedCount = computed(() => state.selectedIndexes.length);
+  const completedItems = computed(() => completedIndexes.value.flatMap((index) => [
+    selectionKey(index, "question"),
+    selectionKey(index, "answer")
+  ]));
+  const selectedCount = computed(() => state.selectedItems.length);
   const allSelected = computed(() => (
-    completedIndexes.value.length > 0
-      && completedIndexes.value.every((index) => state.selectedIndexes.includes(index))
+    completedItems.value.length > 0
+      && completedItems.value.every((item) => state.selectedItems.includes(item))
   ));
 
   function resetLinkState() {
@@ -61,9 +68,10 @@ export function useConversationShare({
   }
 
   function close() {
+    selectionRevision += 1;
     state.open = false;
     state.sessionId = "";
-    state.selectedIndexes = [];
+    state.selectedItems = [];
     state.busy = false;
     state.error = "";
     state.copied = false;
@@ -73,9 +81,14 @@ export function useConversationShare({
     const conversation = liveConversation.value;
     const lastCompleted = completedIndexes.value.at(-1);
     if (!conversation?.sessionId || lastCompleted === undefined) return;
+    selectionRevision += 1;
+    const openedRevision = selectionRevision;
     state.open = true;
     state.sessionId = conversation.sessionId;
-    state.selectedIndexes = [lastCompleted];
+    state.selectedItems = [
+      selectionKey(lastCompleted, "question"),
+      selectionKey(lastCompleted, "answer")
+    ];
     state.error = "";
     state.copied = false;
     resetLinkState();
@@ -87,43 +100,70 @@ export function useConversationShare({
       state.active = status.active === true;
       state.sharePath = String(status.share_path || "");
       state.expiresAt = String(status.expires_at || "");
+      if (state.active && selectionRevision === openedRevision) {
+        const selections = Array.isArray(status.turn_selections)
+          ? status.turn_selections
+          : (status.turn_indexes || []).map((index) => ({
+            index,
+            include_question: true,
+            include_answer: true
+          }));
+        const restored = selections.flatMap((selection) => {
+          const index = Number(selection?.index);
+          if (!completedIndexes.value.includes(index)) return [];
+          return [
+            ...(selection.include_question === true ? [selectionKey(index, "question")] : []),
+            ...(selection.include_answer === true ? [selectionKey(index, "answer")] : [])
+          ];
+        });
+        if (restored.length) state.selectedItems = [...new Set(restored)];
+      }
     } catch (error) {
       if (state.open) state.error = String(error?.message || error);
     }
   }
 
-  function isSelected(index) {
-    return state.selectedIndexes.includes(index);
+  function isSelected(index, part) {
+    return state.selectedItems.includes(selectionKey(index, part));
   }
 
-  function toggle(index) {
+  function toggle(index, part) {
     if (!completedIndexes.value.includes(index) || state.busy) return;
-    state.selectedIndexes = isSelected(index)
-      ? state.selectedIndexes.filter((item) => item !== index)
-      : [...state.selectedIndexes, index].sort((a, b) => a - b);
+    if (part !== "question" && part !== "answer") return;
+    selectionRevision += 1;
+    const key = selectionKey(index, part);
+    state.selectedItems = isSelected(index, part)
+      ? state.selectedItems.filter((item) => item !== key)
+      : [...state.selectedItems, key];
     state.copied = false;
     state.error = "";
   }
 
   function toggleAll() {
     if (state.busy) return;
-    state.selectedIndexes = allSelected.value ? [] : [...completedIndexes.value];
+    selectionRevision += 1;
+    state.selectedItems = allSelected.value ? [] : [...completedItems.value];
     state.copied = false;
     state.error = "";
   }
 
   async function copyLink() {
-    if (!state.sessionId || !state.selectedIndexes.length || state.busy) return;
+    if (!state.sessionId || !state.selectedItems.length || state.busy) return;
     state.busy = true;
     state.error = "";
     state.copied = false;
     try {
       clearPendingTaskSave();
       await saveUserTasks();
+      const turnSelections = completedIndexes.value.map((index) => ({
+        index,
+        include_question: isSelected(index, "question"),
+        include_answer: isSelected(index, "answer")
+      })).filter((selection) => selection.include_question || selection.include_answer);
       const result = await upsertConversationShare(
         currentUserId.value,
         state.sessionId,
-        state.selectedIndexes
+        turnSelections
       );
       const absoluteUrl = new URL(result.share_path, window.location.origin).href;
       await writeClipboard(absoluteUrl);
@@ -164,6 +204,7 @@ export function useConversationShare({
   return {
     state,
     completedIndexes,
+    completedItems,
     selectedCount,
     allSelected,
     open,

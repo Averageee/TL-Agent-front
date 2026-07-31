@@ -4408,25 +4408,30 @@ function iconPath(name) {
                 :key="`${liveConversation.sessionId}:${ti}`"
                 class="conversation-turn"
                 :class="{
-                  'share-selecting': conversationShare.open,
-                  'share-selected': conversationShare.open && conversationShareTurnSelected(ti)
+                  'share-selecting': conversationShare.open
                 }"
               >
-                <button
-                  v-if="conversationShare.open && turn.status === 'done' && turn.answer && !turn.answerQueue"
-                  class="share-turn-checkbox"
-                  type="button"
-                  :class="{ checked: conversationShareTurnSelected(ti) }"
-                  :aria-label="conversationShareTurnSelected(ti) ? `取消选择第 ${ti + 1} 轮` : `选择第 ${ti + 1} 轮`"
-                  :aria-pressed="conversationShareTurnSelected(ti)"
-                  @click="toggleConversationShareTurn(ti)"
-                >
-                  <svg v-if="conversationShareTurnSelected(ti)" viewBox="0 0 24 24" aria-hidden="true">
-                    <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
-                  </svg>
-                </button>
                 <div class="conversation-turn-content">
-                  <article class="message user">
+                  <article
+                    class="message user"
+                    :class="{
+                      'share-item-selecting': conversationShare.open,
+                      'share-item-selected': conversationShare.open && conversationShareTurnSelected(ti, 'question')
+                    }"
+                  >
+                  <button
+                    v-if="conversationShare.open && turn.status === 'done' && turn.answer && !turn.answerQueue"
+                    class="share-item-checkbox"
+                    type="button"
+                    :class="{ checked: conversationShareTurnSelected(ti, 'question') }"
+                    :aria-label="conversationShareTurnSelected(ti, 'question') ? `取消选择第 ${ti + 1} 轮问题` : `选择第 ${ti + 1} 轮问题`"
+                    :aria-pressed="conversationShareTurnSelected(ti, 'question')"
+                    @click.stop="toggleConversationShareTurn(ti, 'question')"
+                  >
+                    <svg v-if="conversationShareTurnSelected(ti, 'question')" viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
+                    </svg>
+                  </button>
                   <div v-if="liveConversation.skillObjects && liveConversation.skillObjects.length" class="message-skill-strip">
                     <span v-for="skill in liveConversation.skillObjects" :key="skill.name">
                       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -4437,7 +4442,26 @@ function iconPath(name) {
                   </div>
                   <p>{{ turn.user }}</p>
                   </article>
-                  <article class="message assistant">
+                  <article
+                    class="message assistant"
+                    :class="{
+                      'share-item-selecting': conversationShare.open,
+                      'share-item-selected': conversationShare.open && conversationShareTurnSelected(ti, 'answer')
+                    }"
+                  >
+                  <button
+                    v-if="conversationShare.open && turn.status === 'done' && turn.answer && !turn.answerQueue"
+                    class="share-item-checkbox"
+                    type="button"
+                    :class="{ checked: conversationShareTurnSelected(ti, 'answer') }"
+                    :aria-label="conversationShareTurnSelected(ti, 'answer') ? `取消选择第 ${ti + 1} 轮回答` : `选择第 ${ti + 1} 轮回答`"
+                    :aria-pressed="conversationShareTurnSelected(ti, 'answer')"
+                    @click.stop="toggleConversationShareTurn(ti, 'answer')"
+                  >
+                    <svg v-if="conversationShareTurnSelected(ti, 'answer')" viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('checkmark')" :key="path" :d="path" />
+                    </svg>
+                  </button>
                   <div class="message-head">
                     <img :src="brandSettings.logoDataUrl || workbuddyMark" alt="" />
                     <span class="message-name">{{ brandSettings.companyName }}</span>
@@ -4632,7 +4656,7 @@ function iconPath(name) {
             全选
           </button>
           <p v-if="conversationShare.error" class="conversation-share-error">{{ conversationShare.error }}</p>
-          <span v-else class="conversation-share-count">已选择 {{ conversationShareSelectedCount }} 轮</span>
+          <span v-else class="conversation-share-count">已选择 {{ conversationShareSelectedCount }} 项</span>
           <button
             v-if="conversationShare.active"
             class="conversation-share-revoke"
@@ -5173,7 +5197,7 @@ function iconPath(name) {
       </section>
 
       <section class="inspector-card inspector-generated-files">
-        <h2>生成文件</h2>
+        <h2>产物</h2>
         <div v-if="workspacePanelGeneratedFiles.length" class="inspector-generated-file-list">
           <a
             v-for="file in workspacePanelGeneratedFiles"
@@ -5187,7 +5211,7 @@ function iconPath(name) {
             <svg class="inspector-generated-download" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
           </a>
         </div>
-        <p v-else class="inspector-empty">本次对话尚无生成文件</p>
+        <p v-else class="inspector-empty">本次对话暂无产物</p>
       </section>
     </aside>
 
