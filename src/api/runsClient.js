@@ -1372,10 +1372,13 @@ export async function updateJob(sessionKey, jobId, payload) {
 
 /** 删除定时任务。 */
 export async function deleteJob(sessionKey, jobId) {
-  await fetch(`/api/jobs/${jobId}`, {
+  const res = await fetch(`/api/jobs/${jobId}`, {
     method: "DELETE",
     headers: { "X-Hermes-Session-Key": sessionKey },
   });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `删除定时任务失败 ${res.status}`);
+  return json;
 }
 
 /** 暂停 / 恢复定时任务。 */
@@ -1404,4 +1407,19 @@ export async function fetchJobOutput(sessionKey, jobId) {
   if (!res.ok) throw new Error(`加载运行记录失败 ${res.status}`);
   const json = await res.json();
   return Array.isArray(json.runs) ? json.runs : [];
+}
+
+/** 物化定时任务的稳定会话，供前台继续追问。 */
+export async function fetchJobConversation(sessionKey, jobId) {
+  const res = await fetch(`/api/jobs/${jobId}/conversation`, {
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(json?.error?.message || `加载任务对话失败 ${res.status}`);
+    error.status = res.status;
+    error.code = String(json?.error?.code || "");
+    throw error;
+  }
+  return json.task;
 }

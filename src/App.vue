@@ -26,6 +26,7 @@ import {
   setJobPaused,
   runJobNowSync,
   fetchJobOutput,
+  fetchJobConversation,
   loginWebUser,
   fetchCurrentWebUser,
   logoutWebUser,
@@ -1324,11 +1325,14 @@ const automationError = ref("");
 const automationPageError = ref("");
 const editingAutomationJob = ref(null);
 const automationSaving = ref(false);
+const automationFormStep = ref(1);
 const jobs = ref([]); // 当前工号的定时任务(按工号隔离)
 const jobOutputOpen = ref(false);
 const jobOutputJob = ref(null);
 const jobOutputRuns = ref([]);
 const jobOutputLoading = ref(false);
+const jobConversationLoading = ref(false);
+const jobConversationError = ref("");
 const jobRunningId = ref(null); // 正在"立即运行"的任务 id
 const deleteConfirm = ref(null);
 const deleteConfirmBusy = ref(false);
@@ -3083,6 +3087,10 @@ async function confirmDelete() {
       performDeleteTask(current.target);
     } else if (current.type === "job" && currentUserId.value) {
       await deleteJob(currentUserId.value, current.target.id);
+      const sessionId = `cron_${current.target.id}`;
+      const linkedTask = tasks.value.find((task) => task?.conversation?.sessionId === sessionId);
+      if (linkedTask) performDeleteTask(linkedTask);
+      if (jobOutputJob.value?.id === current.target.id) closeJobOutput();
       await loadJobs();
     } else if (current.type === "workflow_skill" && currentUserId.value) {
       const skill = current.target;
@@ -3322,13 +3330,12 @@ function automationScheduleFields(job) {
   };
 }
 
-function openAutomationForm(template = automationTemplates[0]) {
-  const time = template.title === "在线监测复核" ? "08:30" : "09:00";
-  editingAutomationJob.value = null;
-  automationForm.value = {
-    name: localizedField(template, "title"),
+function automationFormFromTemplate(template = null) {
+  const time = template?.title === "在线监测复核" ? "08:30" : "09:00";
+  return {
+    name: template ? localizedField(template, "title") : "",
     workspace: "",
-    prompt: localizedField(template, "prompt"),
+    prompt: template ? localizedField(template, "prompt") : "",
     frequency: "每天",
     time,
     onceAt: defaultAutomationOnceAt(time),
@@ -3338,9 +3345,22 @@ function openAutomationForm(template = automationTemplates[0]) {
     dateRange: "",
     pushMiniProgram: false
   };
+}
+
+function openAutomationForm() {
+  editingAutomationJob.value = null;
+  automationForm.value = automationFormFromTemplate();
+  automationFormStep.value = 1;
   automationError.value = "";
   automationPageError.value = "";
   automationFormOpen.value = true;
+}
+
+function selectAutomationTemplate(template = null) {
+  automationForm.value = automationFormFromTemplate(template);
+  automationError.value = "";
+  automationFormStep.value = 2;
+  nextTick(() => document.querySelector("#automationNameInput")?.focus());
 }
 
 function openAutomationEdit(job) {
@@ -3363,6 +3383,8 @@ function openAutomationEdit(job) {
     };
     automationError.value = "";
     automationPageError.value = "";
+    automationFormStep.value = 2;
+    if (jobOutputOpen.value) closeJobOutput();
     automationFormOpen.value = true;
   } catch (error) {
     automationPageError.value = String((error && error.message) || error);
@@ -3373,6 +3395,7 @@ function closeAutomationForm() {
   if (automationSaving.value) return;
   automationFormOpen.value = false;
   editingAutomationJob.value = null;
+  automationFormStep.value = 1;
   automationError.value = "";
 }
 
@@ -3555,6 +3578,19 @@ function jobIsPaused(job) {
   return job.enabled === false || !!job.paused_at || job.state === "paused";
 }
 
+function formatJobNextRun(job) {
+  if (jobIsPaused(job)) return t("paused");
+  const date = new Date(job?.next_run_at || "");
+  return Number.isNaN(date.getTime()) ? "—" : formatBeijingDateTime(date);
+}
+
+function jobActiveScope(job) {
+  const from = String(job?.active_from || "").trim();
+  const until = String(job?.active_until || "").trim();
+  if (!from && !until) return t("alwaysActive");
+  return [from || "…", until || "…"].join(" 至 ");
+}
+
 async function removeJob(job) {
   if (!currentUserId.value) return;
   deleteConfirm.value = {
@@ -3637,6 +3673,7 @@ function applyJobLiveEvent(evt) {
         ...(Array.isArray(evt.artifacts) ? evt.artifacts : [])
       ]);
       jobLiveStatus.value = "done";
+      if (jobOutputJob.value) jobOutputJob.value.conversation_ready = true;
       break;
     case "run.failed":
       stopJobLiveAnswerTypewriter({ flush: true });
@@ -3682,7 +3719,7 @@ function resetJobLive() {
 async function triggerJob(job) {
   if (!currentUserId.value || jobRunningId.value) return;
   jobRunningId.value = job.id;
-  // 打开"运行记录"弹窗并进入实时模式
+  // 打开任务详情并进入实时模式
   resetJobLive();
   jobOutputJob.value = job;
   jobOutputRuns.value = [];
@@ -3716,6 +3753,7 @@ async function triggerJob(job) {
       },
       onDone: () => {
         if (jobLiveStatus.value === "running") jobLiveStatus.value = "done";
+        if (jobLiveStatus.value === "done") job.conversation_ready = true;
         finish();
       }
     });
@@ -3729,6 +3767,8 @@ async function triggerJob(job) {
 async function openJobOutput(job) {
   resetJobLive(); // 纯查看历史,清掉实时区
   jobOutputJob.value = job;
+  jobConversationError.value = "";
+  jobConversationLoading.value = false;
   jobOutputRuns.value = [];
   jobOutputOpen.value = true;
   jobOutputLoading.value = true;
@@ -3745,6 +3785,31 @@ function closeJobOutput() {
   jobOutputOpen.value = false;
   jobOutputJob.value = null;
   jobOutputRuns.value = [];
+  jobConversationLoading.value = false;
+  jobConversationError.value = "";
+}
+
+async function continueJobConversation(job) {
+  if (!currentUserId.value || !job?.conversation_ready || jobConversationLoading.value) return;
+  jobConversationLoading.value = true;
+  jobConversationError.value = "";
+  try {
+    const loadedTask = await fetchJobConversation(currentUserId.value, job.id);
+    if (!loadedTask?.conversation?.sessionId) throw new Error("任务对话数据不完整");
+    const task = _normalizeLoadedTasks([loadedTask])[0];
+    const index = tasks.value.findIndex(
+      (item) => item?.conversation?.sessionId === task.conversation.sessionId
+    );
+    if (index >= 0) tasks.value.splice(index, 1, task);
+    else tasks.value.unshift(task);
+    await saveUserTasks().catch(() => {});
+    closeJobOutput();
+    await selectTask(task);
+  } catch (error) {
+    jobConversationError.value = String(error?.message || error);
+  } finally {
+    jobConversationLoading.value = false;
+  }
 }
 
 // 运行记录文件名(如 20260618_173120)格式化成可读时间
@@ -3826,6 +3891,9 @@ function iconPath(name) {
     arrowLeft: ["m15 18-6-6 6-6", "M9 12h12"],
     paperclip: ["M21.4 11.6 12 21a6 6 0 1 1-8.5-8.5l10-10a4 4 0 1 1 5.7 5.7L9.7 17.7a2 2 0 0 1-2.8-2.8L15 6.8"],
     send: ["m22 2-7 20-4-9-9-4 20-7Z", "M22 2 11 13"],
+    play: ["M8 5v14l11-7-11-7Z"],
+    pause: ["M8 5v14M16 5v14"],
+    trash: ["M4 7h16", "M9 7V4h6v3", "m7 7 1 13h8l1-13", "M10 11v5M14 11v5"],
     stop: ["M7 7h10v10H7z"],
     historyCheck: ["m6 12 4 4 8-8"],
     check: ["M9 11l2 2 4-4M5 7h.01M5 12h.01M5 17h.01M9 7h10M9 17h10"],
@@ -5071,58 +5139,55 @@ function iconPath(name) {
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path v-for="path in iconPath('plus')" :key="path" :d="path" />
             </svg>
-            {{ t("add") }}
+            {{ t("newScheduledTask") }}
           </button>
         </header>
 
         <p v-if="automationPageError" class="automation-error automation-page-error">{{ automationPageError }}</p>
 
-        <section v-if="jobs.length" class="automation-jobs-section" :aria-label="t('myScheduledTasks')">
-          <h2>{{ t("myScheduledTasks") }}</h2>
-          <div class="automation-jobs-list">
-            <div
+        <section class="automation-jobs-section" :aria-label="t('myScheduledTasks')">
+          <div class="automation-section-heading">
+            <h2>{{ t("myScheduledTasks") }}</h2>
+            <span>{{ jobs.length }}</span>
+          </div>
+          <div v-if="jobs.length" class="automation-jobs-list">
+            <article
               v-for="job in jobs"
               :key="job.id"
               class="automation-job-card"
               :class="{ paused: jobIsPaused(job) }"
+              role="button"
+              tabindex="0"
+              :aria-label="`${job.name}，${t('automationDetails')}`"
+              @click="openJobOutput(job)"
+              @keydown.enter.prevent="openJobOutput(job)"
+              @keydown.space.prevent="openJobOutput(job)"
             >
               <div class="automation-job-main">
-                <strong>{{ job.name }}</strong>
-                <span class="automation-job-sched">{{ job.schedule_display || job.schedule }}</span>
-                <em v-if="jobIsPaused(job)" class="automation-job-paused">{{ t("paused") }}</em>
+                <span class="automation-job-status-dot" :class="{ paused: jobIsPaused(job) }" aria-hidden="true"></span>
+                <span class="automation-job-copy">
+                  <strong>{{ job.name }}</strong>
+                  <small>{{ job.schedule_display || job.schedule }}</small>
+                </span>
               </div>
-              <div class="automation-job-actions">
-                <button type="button" @click="openJobOutput(job)">{{ t("viewRecords") }}</button>
-                <button type="button" @click="openAutomationEdit(job)">{{ t("edit") }}</button>
-                <button type="button" :disabled="jobRunningId === job.id" @click="triggerJob(job)">
-                  {{ jobRunningId === job.id ? t("running") : t("runNow") }}
-                </button>
-                <button type="button" @click="toggleJobPaused(job)">{{ jobIsPaused(job) ? t("resume") : t("pause") }}</button>
-                <button type="button" class="danger" @click="removeJob(job)">{{ t("delete") }}</button>
+              <div class="automation-job-meta">
+                <span :class="{ paused: jobIsPaused(job) }">{{ jobIsPaused(job) ? t("paused") : t("enabled") }}</span>
+                <small>{{ t("nextRun") }}：{{ formatJobNextRun(job) }}</small>
               </div>
-            </div>
+              <svg class="automation-job-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="path in iconPath('chevronRight')" :key="path" :d="path" />
+              </svg>
+            </article>
           </div>
-        </section>
-
-        <section class="automation-template-section" :aria-label="t('automation')">
-          <h2>{{ t("startFromTemplate") }}</h2>
-          <div class="automation-template-grid">
-            <button
-              v-for="template in automationTemplates"
-              :key="template.title"
-              class="automation-template-card"
-              type="button"
-              @click="openAutomationForm(template)"
-            >
-              <span class="automation-template-icon">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath(template.icon)" :key="path" :d="path" />
-                </svg>
-              </span>
-              <span>
-                <strong>{{ localizedField(template, "title") }}</strong>
-                <em>{{ localizedField(template, "description") }}</em>
-              </span>
+          <div v-else class="automation-empty-state">
+            <span class="automation-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path v-for="path in iconPath('automation')" :key="path" :d="path" /></svg>
+            </span>
+            <h2>{{ t("noScheduledTasks") }}</h2>
+            <p>{{ t("noScheduledTasksHint") }}</p>
+            <button class="automation-submit-button" type="button" @click="openAutomationForm()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+              {{ t("newScheduledTask") }}
             </button>
           </div>
         </section>
@@ -5474,12 +5539,57 @@ function iconPath(name) {
     <Teleport to="body">
       <div v-if="automationFormOpen" class="automation-form-overlay" @click.self="closeAutomationForm">
         <section class="automation-form-modal" role="dialog" aria-modal="true" aria-labelledby="automationFormTitle">
-          <h2 id="automationFormTitle">{{ editingAutomationJob ? t("editAutomation") : t("addAutomation") }}</h2>
+          <header class="automation-form-header">
+            <div>
+              <span>{{ editingAutomationJob ? t("editAutomation") : t("newScheduledTask") }}</span>
+              <h2 id="automationFormTitle">
+                {{ editingAutomationJob || automationFormStep === 2 ? t("automationStepConfigure") : t("chooseAutomationStart") }}
+              </h2>
+            </div>
+            <button type="button" :aria-label="t('close')" :disabled="automationSaving" @click="closeAutomationForm">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
+          </header>
 
-          <div class="automation-form-body">
+          <ol v-if="!editingAutomationJob" class="automation-form-steps" aria-label="创建步骤">
+            <li :class="{ active: automationFormStep === 1, done: automationFormStep > 1 }">
+              <span>1</span>{{ t("automationStepStart") }}
+            </li>
+            <li :class="{ active: automationFormStep === 2 }">
+              <span>2</span>{{ t("automationStepConfigure") }}
+            </li>
+          </ol>
+
+          <div v-if="automationFormStep === 1 && !editingAutomationJob" class="automation-template-picker">
+            <p>{{ t("chooseAutomationStartHint") }}</p>
+            <div class="automation-template-grid">
+              <button class="automation-template-card automation-template-blank" type="button" @click="selectAutomationTemplate()">
+                <span class="automation-template-icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
+                </span>
+                <span><strong>{{ t("blankAutomation") }}</strong><em>{{ t("blankAutomationHint") }}</em></span>
+              </button>
+              <button
+                v-for="template in automationTemplates"
+                :key="template.title"
+                class="automation-template-card"
+                type="button"
+                @click="selectAutomationTemplate(template)"
+              >
+                <span class="automation-template-icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="path in iconPath(template.icon)" :key="path" :d="path" />
+                  </svg>
+                </span>
+                <span><strong>{{ localizedField(template, "title") }}</strong><em>{{ localizedField(template, "description") }}</em></span>
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="automation-form-body">
             <label class="automation-field">
               <span>{{ t("name") }}</span>
-              <input v-model="automationForm.name" type="text" maxlength="200" :placeholder="t('automationNamePlaceholder')" />
+              <input id="automationNameInput" v-model="automationForm.name" type="text" maxlength="200" :placeholder="t('automationNamePlaceholder')" />
             </label>
 
             <label class="automation-field">
@@ -5491,63 +5601,89 @@ function iconPath(name) {
 
             <div class="automation-field">
               <span>{{ t("executionFrequency") }}</span>
-              <div class="automation-frequency-tabs">
+              <div class="automation-frequency-tabs" role="group" :aria-label="t('executionFrequency')">
                 <button
                   v-for="frequency in automationFrequencyOptions"
                   :key="frequency.value"
                   type="button"
                   :class="{ active: automationForm.frequency === frequency.value }"
+                  :aria-pressed="automationForm.frequency === frequency.value"
                   @click="automationForm.frequency = frequency.value"
                 >
+                  <span class="automation-selection-check" aria-hidden="true"></span>
                   {{ frequency.label }}
                 </button>
               </div>
             </div>
 
-            <div class="automation-schedule-row">
-              <label v-if="automationForm.frequency === '每天'" class="automation-time-input" :aria-label="t('executionTime')">
-                <input v-model="automationForm.time" type="time" />
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
-                </svg>
-              </label>
-              <label v-else-if="automationForm.frequency === '单次'" class="automation-time-input automation-once-input" :aria-label="t('executionTime')">
-                <input v-model="automationForm.onceAt" type="datetime-local" />
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
-                </svg>
-              </label>
-              <div v-if="automationForm.frequency === '每天'" class="automation-day-buttons" :aria-label="t('executionDays')">
-                <button
-                  v-for="day in automationDayOptions"
-                  :key="day.value"
-                  type="button"
-                  :class="{ active: automationForm.days.includes(day.value) }"
-                  @click="toggleAutomationDay(day.value)"
-                >
-                  {{ day.label }}
-                </button>
-              </div>
-              <div v-else-if="automationForm.frequency === '按间隔'" class="automation-interval-input">
-                <span>{{ t("every") }}</span>
-                <input
-                  v-model.number="automationForm.intervalValue"
-                  type="number"
-                  :min="automationForm.intervalUnit === '分钟' ? MIN_AUTOMATION_INTERVAL_MINUTES : 1"
-                  step="1"
-                  @blur="normalizeAutomationInterval"
-                />
-                <select v-model="automationForm.intervalUnit" @change="normalizeAutomationInterval">
-                  <option value="分钟">{{ t("minute") }}</option>
-                  <option value="小时">{{ t("hour") }}</option>
-                </select>
-                <span>{{ t("runOnce") }}</span>
-                <small>{{ t("minimum30Minutes") }}</small>
-              </div>
-              <span v-else-if="automationForm.frequency === '单次'" class="automation-once-hint">{{ t("nextTimeOnce") }}</span>
-            </div>
+            <div class="automation-schedule-panel">
+              <div class="automation-schedule-row">
+                <div v-if="automationForm.frequency === '每天'" class="automation-schedule-control">
+                  <span>{{ t("executionTime") }}</span>
+                  <label class="automation-time-input" :aria-label="t('executionTime')">
+                    <input v-model="automationForm.time" type="time" />
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
+                    </svg>
+                  </label>
+                </div>
 
-            <p v-if="automationNextRunPreview" class="automation-next-run">{{ automationNextRunPreview }}</p>
+                <div v-if="automationForm.frequency === '每天'" class="automation-schedule-control">
+                  <span>{{ t("executionDays") }}</span>
+                  <div class="automation-day-buttons" role="group" :aria-label="t('executionDays')">
+                    <button
+                      v-for="day in automationDayOptions"
+                      :key="day.value"
+                      type="button"
+                      :class="{ active: automationForm.days.includes(day.value) }"
+                      :aria-pressed="automationForm.days.includes(day.value)"
+                      @click="toggleAutomationDay(day.value)"
+                    >
+                      <span class="automation-selection-check" aria-hidden="true"></span>
+                      {{ day.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-else-if="automationForm.frequency === '按间隔'" class="automation-schedule-control">
+                  <span>{{ t("executionInterval") }}</span>
+                  <div class="automation-interval-input">
+                    <span>{{ t("every") }}</span>
+                    <input
+                      v-model.number="automationForm.intervalValue"
+                      type="number"
+                      :min="automationForm.intervalUnit === '分钟' ? MIN_AUTOMATION_INTERVAL_MINUTES : 1"
+                      step="1"
+                      @blur="normalizeAutomationInterval"
+                    />
+                    <select v-model="automationForm.intervalUnit" @change="normalizeAutomationInterval">
+                      <option value="分钟">{{ t("minute") }}</option>
+                      <option value="小时">{{ t("hour") }}</option>
+                    </select>
+                    <span>{{ t("runOnce") }}</span>
+                    <small>{{ t("minimum30Minutes") }}</small>
+                  </div>
+                </div>
+
+                <div v-else class="automation-schedule-control">
+                  <span>{{ t("executionTime") }}</span>
+                  <label class="automation-time-input automation-once-input" :aria-label="t('executionTime')">
+                    <input v-model="automationForm.onceAt" type="datetime-local" />
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
+                    </svg>
+                  </label>
+                  <small class="automation-once-hint">{{ t("nextTimeOnce") }}</small>
+                </div>
+              </div>
+
+              <p v-if="automationNextRunPreview" class="automation-next-run">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="path in iconPath('alarm')" :key="path" :d="path" />
+                </svg>
+                {{ automationNextRunPreview }}
+              </p>
+            </div>
 
             <label class="automation-field">
               <span>{{ t("activeDateRange") }} <em>{{ t("optionalAlwaysActive") }}</em></span>
@@ -5555,11 +5691,22 @@ function iconPath(name) {
             </label>
           </div>
 
-          <p v-if="automationError" class="automation-error">{{ automationError }}</p>
+          <p v-if="automationError && automationFormStep === 2" class="automation-error" role="alert">{{ automationError }}</p>
 
           <footer class="automation-form-footer">
             <button class="automation-cancel-button" type="button" :disabled="automationSaving" @click="closeAutomationForm">{{ t("cancel") }}</button>
             <button
+              v-if="!editingAutomationJob && automationFormStep === 2"
+              class="automation-back-button"
+              type="button"
+              :disabled="automationSaving"
+              @click="automationFormStep = 1"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('arrowLeft')" :key="path" :d="path" /></svg>
+              {{ t("backToTemplates") }}
+            </button>
+            <button
+              v-if="automationFormStep === 2"
               class="automation-submit-button"
               type="button"
               :disabled="automationSaving || !automationForm.name.trim() || !automationForm.prompt.trim() || !automationNextRunPreview"
@@ -5573,13 +5720,55 @@ function iconPath(name) {
     </Teleport>
 
     <Teleport to="body">
-      <div v-if="jobOutputOpen" class="automation-form-overlay" @click.self="closeJobOutput">
-        <section class="job-output-modal" role="dialog" aria-modal="true">
-          <header class="job-output-header">
-            <h2>{{ t("runRecords", { name: jobOutputJob ? jobOutputJob.name : "" }) }}</h2>
-            <button class="job-output-close" type="button" :aria-label="t('close')" @click="closeJobOutput">✕</button>
+      <div v-if="jobOutputOpen" class="job-detail-overlay" @click.self="closeJobOutput">
+        <section class="job-detail-drawer" role="dialog" aria-modal="true" aria-labelledby="jobDetailTitle">
+          <header class="job-detail-header">
+            <div>
+              <span>{{ t("automationDetails") }}</span>
+              <h2 id="jobDetailTitle">{{ jobOutputJob?.name }}</h2>
+            </div>
+            <button class="job-output-close" type="button" :aria-label="t('close')" @click="closeJobOutput">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
+            </button>
           </header>
-          <div class="job-output-body">
+
+          <div v-if="jobOutputJob" class="job-detail-body">
+            <div class="job-detail-actions">
+              <button
+                class="job-detail-primary"
+                type="button"
+                :disabled="!jobOutputJob.conversation_ready || jobConversationLoading"
+                @click="continueJobConversation(jobOutputJob)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('message')" :key="path" :d="path" /></svg>
+                {{ jobConversationLoading ? t("conversationLoading") : t("continueFollowup") }}
+              </button>
+              <button type="button" :disabled="jobRunningId === jobOutputJob.id" @click="triggerJob(jobOutputJob)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('play')" :key="path" :d="path" /></svg>
+                {{ jobRunningId === jobOutputJob.id ? t("running") : t("runNow") }}
+              </button>
+              <button type="button" @click="openAutomationEdit(jobOutputJob)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('pen')" :key="path" :d="path" /></svg>
+                {{ t("edit") }}
+              </button>
+              <button type="button" @click="toggleJobPaused(jobOutputJob)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(jobIsPaused(jobOutputJob) ? 'play' : 'pause')" :key="path" :d="path" /></svg>
+                {{ jobIsPaused(jobOutputJob) ? t("resume") : t("pause") }}
+              </button>
+            </div>
+
+            <p v-if="!jobOutputJob.conversation_ready" class="job-conversation-note">{{ t("conversationNotReady") }}</p>
+            <p v-if="jobConversationError" class="automation-error" role="alert">{{ jobConversationError }}</p>
+
+            <dl class="job-detail-meta">
+              <div><dt>{{ t("schedule") }}</dt><dd>{{ jobOutputJob.schedule_display || jobOutputJob.schedule }}</dd></div>
+              <div><dt>{{ t("nextRun") }}</dt><dd>{{ formatJobNextRun(jobOutputJob) }}</dd></div>
+              <div><dt>{{ t("activeScope") }}</dt><dd>{{ jobActiveScope(jobOutputJob) }}</dd></div>
+              <div><dt>{{ t("prompt") }}</dt><dd>{{ jobOutputJob.prompt }}</dd></div>
+            </dl>
+
+            <section class="job-detail-history" :aria-label="t('viewRecords')">
+              <h3>{{ t("viewRecords") }}</h3>
             <!-- 实时执行区(点「立即运行」后,经 /v1/runs/{run_id}/events 流式渲染) -->
             <div v-if="jobLiveStatus !== 'idle'" class="job-live" :class="jobLiveStatus">
               <div class="job-live-status">
@@ -5617,6 +5806,12 @@ function iconPath(name) {
                 <ArtifactCards v-if="run.artifacts?.length" :artifacts="run.artifacts" />
               </div>
             </template>
+            </section>
+
+            <button class="job-detail-delete" type="button" @click="removeJob(jobOutputJob)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+              {{ t("delete") }}
+            </button>
           </div>
         </section>
       </div>

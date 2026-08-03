@@ -628,6 +628,13 @@
 .app-shell[data-theme="light"] .automation-job-card:hover,
 .app-shell[data-theme="light"] .automation-template-card:hover { border-color: #d1d5db; background: #f9fafb; transform: none; }
 
+.app-shell[data-theme="light"] .automation-job-card {
+  border: 0;
+  border-bottom: 1px solid #e5e7eb;
+  border-radius: 0;
+  background: transparent;
+}
+
 @keyframes inspector-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 .inspector-progress i.running,
 .inspector-model-status > i.running { animation: inspector-pulse 1.4s ease-in-out infinite; }
