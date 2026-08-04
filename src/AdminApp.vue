@@ -179,6 +179,7 @@ const {
   modelEditingId,
   modelEndpoint,
   modelError,
+  modelDefaultSavingId,
   modelForm,
   modelFormOpen,
   modelPage,
@@ -197,6 +198,7 @@ const {
   paginatedModels,
   refreshModelList,
   removeModel,
+  setDefaultModel,
   setModelPage,
   submitModelForm,
   toggleModelEnabled,
@@ -3811,7 +3813,10 @@ function iconPath(name) {
             <tbody>
               <tr v-for="model in paginatedModels" :key="model.id">
                 <td>
-                  <strong>{{ model.name || model.id }}</strong>
+                  <div class="admin-model-title-row">
+                    <strong>{{ model.name || model.id }}</strong>
+                    <span v-if="model.is_default" class="admin-model-default-badge">默认</span>
+                  </div>
                   <small>{{ model.model || model.id }}</small>
                 </td>
                 <td>{{ model.provider || "Gateway" }}</td>
@@ -3826,14 +3831,27 @@ function iconPath(name) {
                     role="switch"
                     :aria-checked="model.enabled !== false"
                     :aria-label="`${model.name || model.id}状态`"
-                    :disabled="model.id === 'auto'"
+                    :disabled="model.id === 'auto' || model.is_default"
+                    :title="model.is_default ? '请先指定新的默认模型' : ''"
                     @click="toggleModelEnabled(model)"
                   ><i></i><span>{{ model.enabled === false ? '已停用' : '已启用' }}</span></button>
                 </td>
                 <td>
                   <div class="admin-action-group">
+                    <button
+                      v-if="model.id !== 'auto' && (model.type || 'chat') === 'chat'"
+                      class="admin-model-default-action"
+                      type="button"
+                      :class="{ active: model.is_default }"
+                      :disabled="model.is_default || model.enabled === false || Boolean(modelDefaultSavingId)"
+                      :title="model.is_default ? '当前默认模型' : (model.enabled === false ? '请先启用模型' : '设为默认模型')"
+                      :aria-label="model.is_default ? `${model.name || model.id} 是当前默认模型` : `将 ${model.name || model.id} 设为默认模型`"
+                      @click="setDefaultModel(model)"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('check')" :key="path" :d="path" /></svg>
+                    </button>
                     <button v-if="model.id !== 'auto'" type="button" title="编辑" @click="openModelEditor(model)">✎</button>
-                    <button v-if="model.id !== 'auto'" type="button" title="删除" @click="removeModel(model)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
+                    <button v-if="model.id !== 'auto'" type="button" :disabled="model.is_default" :title="model.is_default ? '请先指定新的默认模型' : '删除'" @click="removeModel(model)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                   </div>
                 </td>
               </tr>

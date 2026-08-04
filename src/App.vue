@@ -488,9 +488,8 @@ async function refreshModelOptions() {
     .filter((model) => model.enabled);
   const nextModels = enabledModels.length ? enabledModels : defaultModelOptions.map(normalizeModelOption);
   modelOptions.value = nextModels;
-  if (!nextModels.some((model) => model.id === selectedModel.value.id)) {
-    selectedModel.value = nextModels[0];
-  }
+  if (activeSection.value === "task" && activeTaskItem.value) syncSelectedModelForTask(activeTaskItem.value);
+  else if (!nextModels.some((model) => model.id === selectedModel.value.id)) selectedModel.value = autoModelOption();
 }
 
 function refreshManagedCatalogOnFocus() {
@@ -505,7 +504,7 @@ refreshModelOptions(); // 模型源来自后台模型管理;失败时用内置�
 
 function onGlobalClick(event) {
   if (taskMenuFor.value) taskMenuFor.value = null;
-  answerDetailTurn.value = null;
+  closeAnswerDetail();
   const target = event.target;
   const inModelSelect = modelSelectRoot.value?.contains(target) || followupModelSelectRoot.value?.contains(target);
   if (!inModelSelect) modelSelectOpen.value = false;
@@ -515,7 +514,7 @@ function onGlobalClick(event) {
 
 function onGlobalKeydown(event) {
   if (event.key !== "Escape") return;
-  answerDetailTurn.value = null;
+  closeAnswerDetail({ restoreFocus: true });
   if (workflowSkillDialog.value) closeWorkflowSkillDialog();
 }
 
@@ -638,6 +637,7 @@ function resizeSidebar(event) {
   if (!resizingSidebar) return;
   if (sidebarCollapsed.value) setSidebarCollapsed(false);
   sidebarWidth.value = Math.min(360, Math.max(180, event.clientX));
+  scheduleAnswerDetailPosition();
 }
 
 function stopSidebarResize() {
@@ -654,6 +654,7 @@ function resizeSidebarByKeyboard(event) {
   const delta = event.key === "ArrowRight" ? 10 : -10;
   sidebarWidth.value = Math.min(360, Math.max(180, sidebarWidth.value + delta));
   localStorage.setItem(sidebarWidthStorageKey, String(sidebarWidth.value));
+  scheduleAnswerDetailPosition();
 }
 
 onMounted(() => {
@@ -661,6 +662,8 @@ onMounted(() => {
   document.addEventListener("visibilitychange", handleDocumentVisibilityChange);
   document.addEventListener("click", onGlobalClick);
   document.addEventListener("keydown", onGlobalKeydown);
+  window.addEventListener("resize", scheduleAnswerDetailPosition);
+  window.addEventListener("scroll", scheduleAnswerDetailPosition, true);
   window.addEventListener("pointermove", resizeSidebar);
   window.addEventListener("pointerup", stopSidebarResize);
   window.addEventListener("mousemove", resizeSidebar);
@@ -672,10 +675,13 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", handleDocumentVisibilityChange);
   document.removeEventListener("click", onGlobalClick);
   document.removeEventListener("keydown", onGlobalKeydown);
+  window.removeEventListener("resize", scheduleAnswerDetailPosition);
+  window.removeEventListener("scroll", scheduleAnswerDetailPosition, true);
   window.removeEventListener("pointermove", resizeSidebar);
   window.removeEventListener("pointerup", stopSidebarResize);
   window.removeEventListener("mousemove", resizeSidebar);
   window.removeEventListener("mouseup", stopSidebarResize);
+  if (answerDetailPositionFrame) cancelAnimationFrame(answerDetailPositionFrame);
   flushInactiveRunOutput({ all: true });
   saveUserTasks().catch(() => {});
   runStatusPollers.forEach((timer) => {
@@ -938,10 +944,39 @@ const knowledgeSelectOpen = ref(false);
 const modelSelectRoot = ref(null);
 const followupModelSelectRoot = ref(null);
 const answerDetailTurn = ref(null);
+const answerDetailAnchor = ref(null);
+const answerDetailPopover = ref(null);
+const answerDetailPosition = ref({ visibility: "hidden" });
+let answerDetailPositionFrame = 0;
 const skillSelectRoot = ref(null);
 const knowledgeSelectRoot = ref(null);
 const knowledgeSelectSearch = ref("");
 const selectedModel = ref(modelOptions.value[0]);
+
+function autoModelOption() {
+  return modelOptions.value.find((model) => model.id === "auto") || normalizeModelOption(defaultModelOptions[0]);
+}
+
+function conversationModelOption(conversation) {
+  const modelId = String(conversation?.model || "").trim();
+  if (!modelId) return autoModelOption();
+  const available = modelOptions.value.find((model) => model.id === modelId);
+  if (available) return available;
+  const label = String(conversation?.modelLabel || modelId).trim() || modelId;
+  return {
+    id: modelId,
+    name: `${label}（已不可用）`,
+    model: modelId,
+    icon: "alert",
+    tone: "slate",
+    enabled: false,
+    unavailable: true
+  };
+}
+
+function syncSelectedModelForTask(task) {
+  selectedModel.value = conversationModelOption(task?.conversation);
+}
 const selectedSkillNames = ref([]); // 聊天框手选的技能(多选,技能名);随 run 透传
 const selectedKnowledgeBases = ref([]); // 聊天框手选的知识库(多选);新任务创建后固定到当前对话
 const selectedExpert = ref(null); // 当前召唤的专家(为新任务注入人设/方法论)
@@ -983,6 +1018,8 @@ const activeTaskItem = computed(() => {
 function activateTask(task) {
   activeTaskId.value = taskIdentity(task);
   activeTask.value = task?.title || "";
+  if (!task) selectedModel.value = autoModelOption();
+  else if (activeSection.value === "task") syncSelectedModelForTask(task);
 }
 
 function taskIsActive(task) {
@@ -1378,11 +1415,10 @@ function matchesTaskFilter(task) {
     return task.status === activeTaskFilter.value;
   }
 
-  const time = String(task.time || "");
-  const isRecent = time === "现在" || /^\d{1,2}:\d{2}$/.test(time);
-  if (activeTaskFilter.value === "recent") return isRecent;
-  if (activeTaskFilter.value === "yesterday") return time === "昨天";
-  if (activeTaskFilter.value === "earlier") return !isRecent && time !== "昨天";
+  const timeBucket = taskTimeBucket(task);
+  if (activeTaskFilter.value === "recent") return timeBucket === "recent";
+  if (activeTaskFilter.value === "yesterday") return timeBucket === "yesterday";
+  if (activeTaskFilter.value === "earlier") return timeBucket === "earlier";
   return true;
 }
 
@@ -1933,13 +1969,14 @@ async function stopActiveRun() {
   stoppingRunId.value = runId;
   runEventStreamAborts.get(turn)?.();
   runEventStreamAborts.delete(turn);
-  turn.status = "failed";
+  turn.status = "cancelled";
   turn.backendStatus = {
     ...(turn.backendStatus || {}),
     status: "cancelled",
     error: ""
   };
-  turn.error = "已中断";
+  turn.error = "";
+  turn.cancelledAt = Date.now();
   clearApprovalsForRun(runId);
   const task = activeTaskItem.value;
   if (task) task.status = "paused";
@@ -2016,20 +2053,103 @@ function setTurnReaction(turn, reaction) {
   turn.reaction = turn.reaction === reaction ? "" : reaction;
 }
 
-function toggleAnswerDetail(turn) {
-  answerDetailTurn.value = answerDetailTurn.value === turn ? null : turn;
+function closeAnswerDetail(options = {}) {
+  const trigger = answerDetailAnchor.value;
+  answerDetailTurn.value = null;
+  answerDetailAnchor.value = null;
+  answerDetailPosition.value = { visibility: "hidden" };
+  if (answerDetailPositionFrame) {
+    cancelAnimationFrame(answerDetailPositionFrame);
+    answerDetailPositionFrame = 0;
+  }
+  if (options.restoreFocus && trigger?.isConnected) {
+    nextTick(() => trigger.focus({ preventScroll: true }));
+  }
+}
+
+function setAnswerDetailPopover(element) {
+  answerDetailPopover.value = element;
+  if (element) scheduleAnswerDetailPosition();
+}
+
+function positionAnswerDetail() {
+  answerDetailPositionFrame = 0;
+  const anchor = answerDetailAnchor.value;
+  const popover = answerDetailPopover.value;
+  if (!answerDetailTurn.value || !anchor?.isConnected || !popover) return;
+
+  const viewportPadding = 16;
+  const anchorGap = 8;
+  const anchorRect = anchor.getBoundingClientRect();
+  const workbenchRect = conversationWorkbench.value?.getBoundingClientRect();
+  const contentLeft = Math.max(viewportPadding, Math.ceil((workbenchRect?.left || 0) + viewportPadding));
+  const availableWidth = Math.max(0, window.innerWidth - contentLeft - viewportPadding);
+  const width = Math.min(248, availableWidth);
+  const maxLeft = Math.max(contentLeft, window.innerWidth - viewportPadding - width);
+  const rightOpeningLeft = anchorRect.left;
+  const leftOpeningLeft = anchorRect.right - width;
+  const left = Math.min(
+    maxLeft,
+    Math.max(contentLeft, rightOpeningLeft + width <= window.innerWidth - viewportPadding ? rightOpeningLeft : leftOpeningLeft)
+  );
+
+  const naturalHeight = Math.min(320, Math.max(popover.scrollHeight, popover.offsetHeight));
+  const spaceAbove = Math.max(0, anchorRect.top - anchorGap - viewportPadding);
+  const spaceBelow = Math.max(0, window.innerHeight - anchorRect.bottom - anchorGap - viewportPadding);
+  const openAbove = spaceAbove >= naturalHeight || spaceAbove >= spaceBelow;
+  const maxHeight = Math.max(0, Math.min(320, openAbove ? spaceAbove : spaceBelow));
+  const renderedHeight = Math.min(naturalHeight, maxHeight);
+  const top = openAbove
+    ? Math.max(viewportPadding, anchorRect.top - anchorGap - renderedHeight)
+    : Math.min(window.innerHeight - viewportPadding - renderedHeight, anchorRect.bottom + anchorGap);
+
+  answerDetailPosition.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(top)}px`,
+    width: `${Math.round(width)}px`,
+    maxHeight: `${Math.round(maxHeight)}px`,
+    visibility: "visible"
+  };
+}
+
+function scheduleAnswerDetailPosition() {
+  if (!answerDetailTurn.value || answerDetailPositionFrame) return;
+  answerDetailPositionFrame = requestAnimationFrame(positionAnswerDetail);
+}
+
+async function toggleAnswerDetail(turn, event) {
+  if (answerDetailTurn.value === turn) {
+    closeAnswerDetail({ restoreFocus: true });
+    return;
+  }
+  answerDetailAnchor.value = event?.currentTarget || null;
+  answerDetailPosition.value = { visibility: "hidden" };
+  answerDetailTurn.value = turn;
+  await nextTick();
+  positionAnswerDetail();
+  answerDetailPopover.value?.focus({ preventScroll: true });
 }
 
 function answerModelLabel(turn) {
-  const model = String(turn?.responseModel || "").trim();
+  const model = String(turn?.responseModel || turn?.requestedModel || "").trim();
   if (!model) return "暂无记录";
   return modelOptions.value.find((item) => item.id === model || item.model === model)?.name || model;
 }
 
-function shanghaiDateParts(value) {
+function answerDetailIsLegacy(turn) {
+  return turn?.status === "done" && (!turn?.responseModel || !turn?.completedAt);
+}
+
+function timestampMilliseconds(value) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric) || numeric <= 0) return null;
-  const date = new Date(numeric < 1_000_000_000_000 ? numeric * 1000 : numeric);
+  return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+}
+
+function shanghaiDateParts(value) {
+  const milliseconds = timestampMilliseconds(value);
+  if (!milliseconds) return null;
+  const date = new Date(milliseconds);
   if (Number.isNaN(date.getTime())) return null;
   return Object.fromEntries(new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai",
@@ -2038,8 +2158,69 @@ function shanghaiDateParts(value) {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hour12: false
   }).formatToParts(date).map((part) => [part.type, part.value]));
+}
+
+function latestTerminalTurn(task) {
+  const turns = task?.conversation?.turns;
+  if (!Array.isArray(turns)) return null;
+  return [...turns].reverse().find((turn) => ["done", "failed", "cancelled"].includes(turn?.status)) || null;
+}
+
+function taskTerminalTimestamp(task) {
+  const turn = latestTerminalTurn(task);
+  if (!turn) return null;
+  if (turn.status === "failed") return turn.failedAt;
+  if (turn.status === "cancelled") return turn.cancelledAt;
+  return turn.completedAt;
+}
+
+function shanghaiDayNumber(parts) {
+  if (!parts) return null;
+  return Math.floor(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)) / 86_400_000);
+}
+
+function taskTimeBucket(task) {
+  if (task?.status === "processing" || taskRunningTurn(task)) return "recent";
+  const completedDay = shanghaiDayNumber(shanghaiDateParts(taskTerminalTimestamp(task)));
+  const today = shanghaiDayNumber(shanghaiDateParts(Date.now()));
+  if (completedDay === null || today === null) return "earlier";
+  const daysAgo = today - completedDay;
+  if (daysAgo <= 0) return "recent";
+  if (daysAgo === 1) return "yesterday";
+  return "earlier";
+}
+
+function taskTimeLabel(task) {
+  if (task?.status === "processing" || taskRunningTurn(task)) return "进行中";
+  const completed = shanghaiDateParts(taskTerminalTimestamp(task));
+  if (!completed) return "未记录";
+  const today = shanghaiDateParts(Date.now());
+  const time = `${completed.hour}:${completed.minute}`;
+  const completedDay = shanghaiDayNumber(completed);
+  const todayDay = shanghaiDayNumber(today);
+  if (completedDay !== null && todayDay !== null && completedDay >= todayDay) return time;
+  if (completedDay !== null && todayDay !== null && completedDay === todayDay - 1) return "昨天";
+  const monthDay = `${String(completed.month).padStart(2, "0")}/${String(completed.day).padStart(2, "0")}`;
+  return completed.year === today?.year ? monthDay : `${completed.year}/${monthDay}`;
+}
+
+function taskTimeDatetime(task) {
+  if (task?.status === "processing" || taskRunningTurn(task)) return undefined;
+  const milliseconds = timestampMilliseconds(taskTerminalTimestamp(task));
+  return milliseconds ? new Date(milliseconds).toISOString() : undefined;
+}
+
+function taskTimeTitle(task) {
+  if (task?.status === "processing" || taskRunningTurn(task)) return "任务正在执行";
+  const turn = latestTerminalTurn(task);
+  const completed = shanghaiDateParts(taskTerminalTimestamp(task));
+  if (!turn || !completed) return "未记录真实完成时间";
+  const prefix = turn.status === "done" ? "完成于" : turn.status === "cancelled" ? "中断于" : "失败于";
+  const date = [completed.year, completed.month, completed.day].map((part) => String(part).padStart(2, "0")).join("-");
+  return `${prefix} ${date} ${completed.hour}:${completed.minute}:${completed.second}`;
 }
 
 function answerCompletedTimeLabel(value) {
@@ -2056,8 +2237,35 @@ function answerCompletedTimeLabel(value) {
   return `${completed.year}年${completed.month}月${completed.day}日 ${time}`;
 }
 
+function answerTerminalTimeLabel(turn) {
+  const timestamp = turn?.status === "failed"
+    ? turn?.failedAt
+    : (turn?.status === "cancelled" ? turn?.cancelledAt : turn?.completedAt);
+  return answerCompletedTimeLabel(timestamp);
+}
+
+function answerTerminalTimeTitle(turn) {
+  if (turn?.status === "failed") return "失败时间";
+  if (turn?.status === "cancelled") return "中断时间";
+  return "完成时间";
+}
+
+function applyRunFailure(target, source, fallback = "运行失败") {
+  target.error = String(source?.error_message || source?.error || source?.message || fallback);
+  target.errorCode = String(source?.error_code || source?.code || "unknown");
+  target.errorAction = String(source?.action || "retry");
+  target.retryable = source?.retryable !== false;
+  target.supportId = String(source?.support_id || source?.run_id || target.runId || "");
+}
+
+function turnCanRetry(turn) {
+  if (!turn) return false;
+  if (turn.status === "done" || turn.status === "cancelled") return true;
+  return turn.status === "failed" && turn.retryable !== false;
+}
+
 function retryTurn(conversation, turn) {
-  if (!conversation || !turn?.user || hasRunningRun.value) return;
+  if (!conversation || !turn?.user || hasRunningRun.value || selectedModel.value?.unavailable) return;
   const task = tasks.value.find((item) => item.conversation?.sessionId === conversation.sessionId);
   if (!task) return;
   runTurn(conversation, task, turn.user);
@@ -2286,6 +2494,7 @@ const workspacePanelGeneratedFiles = computed(() => {
 });
 
 function selectSection(section) {
+  closeAnswerDetail();
   taskFilterOpen.value = false;
   activeSection.value = section;
   flushInactiveRunOutput();
@@ -2301,6 +2510,7 @@ async function selectTask(task) {
   const turns = task.conversation?.turns || [];
   visibleTurnStart.value = Math.max(0, turns.length - CONVERSATION_TURN_BATCH_SIZE);
   activateTask(task);
+  syncSelectedModelForTask(task);
   flushInactiveRunOutput();
   processExpanded.value = false;
   selectSection("task");
@@ -2337,6 +2547,7 @@ function startNewTask() {
   selectedFiles.value = [];
   pendingAttachmentSessionId.value = "";
   attachmentPage.value = 1;
+  selectedModel.value = autoModelOption();
   selectSection("home");
   requestAnimationFrame(() => {
     document.querySelector("#promptInput")?.focus();
@@ -2521,7 +2732,6 @@ async function submitPrompt() {
     knowledgeBase: knowledgeBaseForTask,
     knowledgeBases: knowledgeBasesForTask,
     expert: agentLabel,
-    time: "现在",
     status: "processing",
     conversation
   });
@@ -2544,6 +2754,7 @@ async function submitPrompt() {
 // 在当前任务里继续追问(多轮)
 function sendFollowup() {
   if (hasRunningRun.value && !taskRunningTurn(activeTaskItem.value)) return;
+  if (selectedModel.value?.unavailable) return;
   const text = followupPrompt.value.trim();
   if (!text) return;
   const currentTask = activeTaskItem.value;
@@ -2660,11 +2871,23 @@ function applyPolledRunStatus(turn, runId, conversation, task, status, options =
     saveUserTasks().catch(() => {});
     return true;
   }
-  if (["failed", "cancelled"].includes(status.status)) {
+  if (status.status === "failed") {
     stopAnswerTypewriter(turn, { flush: true });
     stopReasoningTypewriter(turn, { flush: true });
     turn.status = "failed";
-    turn.error = turn.backendStatus.error || (status.status === "cancelled" ? "已中断" : turn.error || "运行失败");
+    turn.failedAt = Number(status.failed_at || status.updated_at || 0) || null;
+    applyRunFailure(turn, status);
+    clearApprovalsForRun(runId);
+    task.status = "paused";
+    saveUserTasks().catch(() => {});
+    return true;
+  }
+  if (status.status === "cancelled") {
+    stopAnswerTypewriter(turn, { flush: true });
+    stopReasoningTypewriter(turn, { flush: true });
+    turn.status = "cancelled";
+    turn.cancelledAt = Number(status.cancelled_at || status.updated_at || 0) || null;
+    turn.error = "";
     clearApprovalsForRun(runId);
     task.status = "paused";
     saveUserTasks().catch(() => {});
@@ -2683,6 +2906,7 @@ async function refreshRunStatus(turn, runId, conversation, task, options = {}) {
     stopReasoningTypewriter(turn, { flush: true });
     turn.status = "failed";
     turn.error = "运行记录已过期或服务已重启，无法继续恢复";
+    turn.failedAt = Date.now();
     task.status = "paused";
     clearApprovalsForRun(runId);
     saveUserTasks().catch(() => {});
@@ -2746,8 +2970,12 @@ function runTurn(conversation, task, userMessage, options = {}) {
     answerQueue: "",
     llmOutput: "",
     llmOutputRecorded: false,
-    status: "running", // running | done | failed
+    status: "running", // running | done | failed | cancelled
     error: "",
+    errorCode: "",
+    errorAction: "",
+    retryable: null,
+    supportId: "",
     expanded: false,
     runId: "",
     backendStatus: null,
@@ -2758,7 +2986,10 @@ function runTurn(conversation, task, userMessage, options = {}) {
     workflowSavedSkill: null,
     workflowSaveRequested,
     responseModel: "",
+    requestedModel: String(conversation.model || ""),
     completedAt: null,
+    failedAt: null,
+    cancelledAt: null,
     historyRecorded: false
   });
   conversation.turns.push(turn);
@@ -2805,7 +3036,9 @@ function runTurn(conversation, task, userMessage, options = {}) {
       stopAnswerTypewriter(turn, { flush: true });
       stopReasoningTypewriter(turn, { flush: true });
       turn.status = "failed";
-      turn.error = String((err && err.message) || err);
+      applyRunFailure(turn, err, "运行启动失败");
+      turn.responseModel = turn.responseModel || turn.requestedModel;
+      turn.failedAt = Date.now();
       task.status = "paused";
     }
   })();
@@ -2995,7 +3228,9 @@ function applyTurnEvent(conversation, task, turn, evt) {
       stopAnswerTypewriter(turn, { flush: true });
       stopReasoningTypewriter(turn, { flush: true });
       turn.status = "failed";
-      turn.error = evt.error || turn.error || "运行失败";
+      turn.responseModel = String(evt.model || turn.backendStatus?.model || turn.requestedModel || "");
+      turn.failedAt = Number(evt.failed_at || evt.timestamp || 0) || null;
+      applyRunFailure(turn, evt);
       clearApprovalsForRun(turn.runId);
       task.status = "paused";
       saveUserTasks().catch(() => {});
@@ -3003,8 +3238,11 @@ function applyTurnEvent(conversation, task, turn, evt) {
     case "run.cancelled":
       stopAnswerTypewriter(turn, { flush: true });
       stopReasoningTypewriter(turn, { flush: true });
-      turn.status = "failed";
-      turn.error = "已中断";
+      turn.status = "cancelled";
+      turn.responseModel = String(evt.model || turn.backendStatus?.model || turn.requestedModel || "");
+      turn.cancelledAt = Number(evt.cancelled_at || evt.timestamp || 0) || null;
+      turn.error = "";
+      clearApprovalsForRun(turn.runId);
       task.status = "paused";
       saveUserTasks().catch(() => {});
       break;
@@ -3180,6 +3418,12 @@ function removeSelectedFile(name, size) {
 
 function pickModel(model) {
   selectedModel.value = model;
+  if (activeSection.value === "task" && activeTaskItem.value?.conversation) {
+    const conversation = activeTaskItem.value.conversation;
+    conversation.model = model.id === "auto" ? "" : model.id;
+    conversation.modelLabel = model.name || "Auto";
+    saveUserTasks().catch(() => {});
+  }
   modelSelectOpen.value = false;
 }
 
@@ -3678,12 +3922,12 @@ function applyJobLiveEvent(evt) {
     case "run.failed":
       stopJobLiveAnswerTypewriter({ flush: true });
       jobLiveStatus.value = "failed";
-      jobLiveError.value = evt.error || "运行失败";
+      jobLiveError.value = evt.error_message || evt.error || "运行失败";
       break;
     case "run.cancelled":
       stopJobLiveAnswerTypewriter({ flush: true });
-      jobLiveStatus.value = "failed";
-      jobLiveError.value = "已中断";
+      jobLiveStatus.value = "cancelled";
+      jobLiveError.value = "";
       break;
     case "approval.request":
       jobLiveProcess.value.push({ kind: "msg", text: "需要审批一个操作(联调阶段暂未接入审批 UI)" });
@@ -4067,7 +4311,7 @@ function iconPath(name) {
               <span v-else>{{ task.title }}</span>
             </button>
             <span v-if="taskPendingApproval(task)" class="history-pending-approval">待审批</span>
-            <time v-else>{{ task.time }}</time>
+            <time v-else :datetime="taskTimeDatetime(task)" :title="taskTimeTitle(task)">{{ taskTimeLabel(task) }}</time>
             <button
               class="history-more"
               type="button"
@@ -4570,24 +4814,28 @@ function iconPath(name) {
                   </div>
 
                   <div class="answer">
-                    <p v-if="turn.status === 'failed'" class="answer-intro">{{ t("executionFailed", { error: turn.error || t("unknownError") }) }}</p>
-                    <div
-                      v-else-if="turn.answer"
-                      v-answer-charts="turn.status === 'done' && !turn.answerQueue"
-                      class="answer-md"
-                      v-html="renderMarkdown(answerWithoutArtifactLinks(turn))"
-                    ></div>
-                    <div v-else-if="turn.status === 'running'" class="live-reasoning">
-                      <div class="live-reasoning-title">正在思考</div>
-                      <div class="live-reasoning-text">{{ turn.reasoningText || "等待模型输出思考过程..." }}</div>
-                    </div>
-                    <p v-else class="answer-intro">{{ t("executingWait") }}</p>
+                    <p v-if="turn.status === 'failed'" class="answer-intro" role="alert" aria-live="assertive">{{ t("executionFailed", { error: turn.error || t("unknownError") }) }}</p>
+                    <template v-else>
+                      <p v-if="turn.status === 'cancelled'" class="answer-cancelled" role="status" aria-live="polite">已中断</p>
+                      <div
+                        v-if="turn.answer"
+                        v-answer-charts="turn.status === 'done' && !turn.answerQueue"
+                        class="answer-md"
+                        v-html="renderMarkdown(answerWithoutArtifactLinks(turn))"
+                      ></div>
+                      <div v-else-if="turn.status === 'running'" class="live-reasoning">
+                        <div class="live-reasoning-title">正在思考</div>
+                        <div class="live-reasoning-text">{{ turn.reasoningText || "等待模型输出思考过程..." }}</div>
+                      </div>
+                      <p v-else-if="turn.status !== 'cancelled'" class="answer-intro">{{ t("executingWait") }}</p>
+                    </template>
                   </div>
                   <ArtifactCards
                     v-if="turn.status === 'done' && !turn.answerQueue && turn.artifacts?.length"
                     :artifacts="turn.artifacts"
                   />
-                  <div v-if="turn.status === 'done' && turn.answer && !turn.answerQueue" class="answer-actions" role="toolbar" :aria-label="t('answerActions')">
+                  <div v-if="['failed', 'cancelled'].includes(turn.status) || (turn.status === 'done' && turn.answer && !turn.answerQueue)" class="answer-actions" role="toolbar" :aria-label="t('answerActions')">
+                    <template v-if="turn.status === 'done'">
                     <button type="button" :class="{ active: turn.copyState === 'copied' }" :title="turn.copyState === 'copied' ? t('answerCopied') : t('copyAnswer')" :aria-label="turn.copyState === 'copied' ? t('answerCopied') : t('copyAnswer')" @click="copyTurnAnswer(turn)">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(turn.copyState === 'copied' ? 'checkmark' : 'copy')" :key="path" :d="path" /></svg>
                     </button>
@@ -4616,7 +4864,8 @@ function iconPath(name) {
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(turn.workflowSavedSkill ? 'checkmark' : 'skills')" :key="path" :d="path" /></svg>
                       <span>{{ turn.workflowSavedSkill ? '已保存' : '保存为 Skill' }}</span>
                     </button>
-                    <button type="button" :disabled="hasRunningRun" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
+                    </template>
+                    <button v-if="turnCanRetry(turn)" type="button" :disabled="hasRunningRun || selectedModel.unavailable" :title="t('retryAnswer')" :aria-label="t('retryAnswer')" @click="retryTurn(liveConversation, turn)">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('refresh')" :key="path" :d="path" /></svg>
                     </button>
                     <div class="answer-detail-control">
@@ -4627,22 +4876,32 @@ function iconPath(name) {
                         aria-label="详情"
                         aria-haspopup="dialog"
                         :aria-expanded="answerDetailTurn === turn"
-                        @click.stop="toggleAnswerDetail(turn)"
+                        :aria-controls="answerDetailTurn === turn ? 'answer-detail-popover' : undefined"
+                        @click.stop="toggleAnswerDetail(turn, $event)"
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('more')" :key="path" :d="path" /></svg>
                       </button>
-                      <div
-                        v-if="answerDetailTurn === turn"
-                        class="answer-detail-popover"
-                        role="dialog"
-                        aria-label="回答详情"
-                        @click.stop
-                      >
-                        <dl>
-                          <div><dt>模型</dt><dd>{{ answerModelLabel(turn) }}</dd></div>
-                          <div><dt>完成时间</dt><dd>{{ answerCompletedTimeLabel(turn.completedAt) }}</dd></div>
-                        </dl>
-                      </div>
+                      <Teleport to=".app-shell">
+                        <div
+                          v-if="answerDetailTurn === turn"
+                          id="answer-detail-popover"
+                          :ref="setAnswerDetailPopover"
+                          class="answer-detail-popover"
+                          role="dialog"
+                          aria-label="回答详情"
+                          tabindex="-1"
+                          :style="answerDetailPosition"
+                          @click.stop
+                        >
+                          <p v-if="answerDetailIsLegacy(turn)" class="answer-detail-empty">历史回答未采集详情</p>
+                          <dl v-else>
+                            <div><dt>模型</dt><dd>{{ answerModelLabel(turn) }}</dd></div>
+                            <div><dt>{{ answerTerminalTimeTitle(turn) }}</dt><dd>{{ answerTerminalTimeLabel(turn) }}</dd></div>
+                            <div v-if="turn.status === 'failed'"><dt>错误原因</dt><dd>{{ turn.error || '运行失败' }}</dd></div>
+                            <div v-if="turn.status === 'failed' && turn.supportId"><dt>运行编号</dt><dd>{{ turn.supportId }}</dd></div>
+                          </dl>
+                        </div>
+                      </Teleport>
                     </div>
                   </div>
                   </article>
@@ -4749,6 +5008,7 @@ function iconPath(name) {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg>
           </button>
         </div>
+        <p v-if="liveConversation && !conversationShare.open && selectedModel.unavailable" class="followup-model-error">当前会话模型已停用或删除，请重新选择模型。</p>
         <div v-if="liveConversation && !conversationShare.open" class="followup-composer">
           <textarea
             v-model="followupPrompt"
@@ -4813,7 +5073,7 @@ function iconPath(name) {
               type="button"
               :aria-label="activeStoppableTurn || stoppingRunId ? t('stopGenerating') : t('send')"
               :title="activeStoppableTurn || stoppingRunId ? t('stopGenerating') : t('send')"
-              :disabled="Boolean(stoppingRunId) || (hasRunningRun && !activeStoppableTurn)"
+              :disabled="Boolean(stoppingRunId) || selectedModel.unavailable || (hasRunningRun && !activeStoppableTurn)"
               @click="activeStoppableTurn ? stopActiveRun() : sendFollowup()"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(activeStoppableTurn || stoppingRunId ? 'stop' : 'send')" :key="path" :d="path" /></svg>
@@ -5765,6 +6025,7 @@ function iconPath(name) {
               <div><dt>{{ t("nextRun") }}</dt><dd>{{ formatJobNextRun(jobOutputJob) }}</dd></div>
               <div><dt>{{ t("activeScope") }}</dt><dd>{{ jobActiveScope(jobOutputJob) }}</dd></div>
               <div><dt>{{ t("prompt") }}</dt><dd>{{ jobOutputJob.prompt }}</dd></div>
+              <div v-if="jobOutputJob.last_status === 'error'"><dt>最近异常</dt><dd role="alert">{{ jobOutputJob.last_error_message || jobOutputJob.last_error || '运行失败' }}</dd></div>
             </dl>
 
             <section class="job-detail-history" :aria-label="t('viewRecords')">
@@ -5773,7 +6034,7 @@ function iconPath(name) {
             <div v-if="jobLiveStatus !== 'idle'" class="job-live" :class="jobLiveStatus">
               <div class="job-live-status">
                 <span v-if="jobLiveRunning" class="job-live-dot" aria-hidden="true"></span>
-                <span>{{ jobLiveRunning ? t("currentRunElapsed", { seconds: jobLiveElapsed }) : (jobLiveStatus === "done" ? t("runCompleted") : t("runFailed")) }}</span>
+                <span>{{ jobLiveRunning ? t("currentRunElapsed", { seconds: jobLiveElapsed }) : (jobLiveStatus === "done" ? t("runCompleted") : (jobLiveStatus === "cancelled" ? t("runCancelled") : t("runFailed"))) }}</span>
               </div>
               <div v-if="jobLiveProcess.length" class="job-live-process">
                 <div v-for="(p, i) in jobLiveProcess" :key="i" class="job-live-step" :class="p.kind">{{ p.text }}</div>
@@ -5788,7 +6049,7 @@ function iconPath(name) {
                 v-if="jobLiveStatus === 'done' && !jobLiveAnswerQueue && jobLiveArtifacts.length"
                 :artifacts="jobLiveArtifacts"
               />
-              <p v-if="jobLiveError" class="job-live-error">{{ jobLiveError }}</p>
+              <p v-if="jobLiveError" class="job-live-error" role="alert" aria-live="assertive">{{ jobLiveError }}</p>
               <p v-else-if="jobLiveRunning && !jobLiveProcess.length && !jobLiveAnswer" class="job-output-empty">
                 {{ t("runSubmitted", { seconds: jobLiveElapsed }) }}
               </p>

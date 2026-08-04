@@ -4056,13 +4056,20 @@
   position: relative;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
   gap: 14px;
   width: min(640px, 100%);
+  max-height: calc(100dvh - 40px);
   padding: 22px;
+  overflow-y: auto;
   border: 1px solid #ead6d3;
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 22px 60px rgba(16, 24, 40, 0.2);
+}
+
+.admin-confirm-dialog > div {
+  min-width: 0;
 }
 
 .admin-confirm-icon {
@@ -4099,26 +4106,32 @@
 .admin-confirm-dialog h2 {
   color: #101828;
   font-size: 18px;
+  line-height: 1.4;
 }
 
 .admin-confirm-dialog p {
   margin-top: 8px;
   color: #344054;
+  font-size: 15px;
   line-height: 1.55;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .admin-confirm-dialog small {
   display: block;
   margin-top: 6px;
   color: #667085;
-  line-height: 1.5;
-  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .admin-confirm-dialog .admin-catalog-error {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .admin-confirm-dialog footer {
@@ -4130,7 +4143,7 @@
 }
 
 .admin-danger-button {
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 14px;
   color: #fff;
   border: 1px solid #b42318;
@@ -4142,6 +4155,40 @@
 @media (max-width: 760px) {
   .admin-model-tabs { gap: 18px; }
   .admin-model-editor-section-title { align-items: flex-start; flex-direction: column; }
+
+  .admin-confirm-backdrop {
+    padding: 12px;
+  }
+
+  .admin-confirm-dialog {
+    max-height: calc(100dvh - 24px);
+    padding: 18px;
+  }
+
+  .admin-confirm-dialog footer {
+    margin-top: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-confirm-dialog {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .admin-confirm-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .admin-confirm-dialog footer {
+    gap: 8px;
+  }
+
+  .admin-confirm-dialog footer > button {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }
 
 /* 2026 dashboard shell */
@@ -5632,8 +5679,14 @@
 .admin-model-status-toggle.active i { background: #087c72; }
 .admin-model-status-toggle.active i::after { transform: translateX(16px); }
 .admin-model-status-toggle:disabled { cursor: default; opacity: .7; }
+.admin-model-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.admin-model-default-badge { flex: 0 0 auto; padding: 2px 6px; color: #0a655e; border: 1px solid #9ed4cf; border-radius: 4px; background: #eaf8f6; font-size: 9px; font-weight: 750; line-height: 1.2; }
 .admin-model-management-page .admin-action-group { justify-content: flex-end; }
 .admin-model-management-page .admin-action-group button { color: #173b5b; border: 0; background: transparent; font-size: 17px; }
+.admin-model-management-page .admin-action-group button:disabled { cursor: default; opacity: .35; }
+.admin-model-management-page .admin-action-group .admin-model-default-action { display: inline-grid; place-items: center; }
+.admin-model-management-page .admin-action-group .admin-model-default-action svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
+.admin-model-management-page .admin-action-group .admin-model-default-action.active { color: #087c72; opacity: 1; }
 
 @media (max-width: 1100px) {
   .admin-model-management-page { height: auto; overflow-y: auto; }

@@ -2578,18 +2578,23 @@ h1 {
 }
 
 .answer-detail-popover {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: 30;
+  position: fixed;
+  z-index: 80;
   width: min(248px, calc(100vw - 48px));
   box-sizing: border-box;
+  max-height: min(320px, calc(100vh - 48px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 14px;
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+
+.answer-detail-popover:focus {
+  outline: none;
 }
 
 .answer-detail-popover dl,
@@ -2618,6 +2623,14 @@ h1 {
   font-size: 13px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.answer-detail-empty {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .conversation-share-bar {
@@ -2746,6 +2759,13 @@ h1 {
 .answer-intro {
   margin-bottom: 14px;
   line-height: 1.7;
+}
+
+.answer-cancelled {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .live-reasoning {
@@ -3626,6 +3646,15 @@ pre {
   flex: none;
 }
 
+.followup-model-error {
+  width: 100%;
+  max-width: 860px;
+  margin: 8px auto -4px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .app-shell[data-theme="light"] .task-screen .conversation-turn-content {
   gap: 28px;
 }
@@ -4091,6 +4120,9 @@ pre {
 }
 .job-live.failed .job-live-status {
   color: #d9534f;
+}
+.job-live.cancelled .job-live-status {
+  color: var(--muted);
 }
 .job-live-dot {
   width: 8px;

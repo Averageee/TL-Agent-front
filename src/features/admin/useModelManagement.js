@@ -5,6 +5,7 @@ import {
   deleteModel,
   fetchModel,
   fetchModels,
+  setDefaultModel as setDefaultModelRequest,
   updateModel,
 } from "../../api/runsClient";
 
@@ -46,6 +47,7 @@ export function useModelManagement({
   const modelFormOpen = ref(false);
   const modelEditingId = ref("");
   const modelSaving = ref(false);
+  const modelDefaultSavingId = ref("");
   const modelError = ref("");
   const modelForm = ref(createEmptyModel());
   const modelPage = ref(1);
@@ -224,6 +226,30 @@ export function useModelManagement({
     }
   }
 
+  async function setDefaultModel(model) {
+    if (
+      !model
+      || model.id === "auto"
+      || model.type !== "chat"
+      || model.enabled === false
+      || model.is_default
+      || modelDefaultSavingId.value
+    ) return;
+    modelError.value = "";
+    modelDefaultSavingId.value = model.id;
+    try {
+      const response = await setDefaultModelRequest(adminId.value, model.id);
+      availableModels.value = Array.isArray(response.data)
+        ? response.data
+        : await fetchModels(adminId.value);
+      onLog?.("默认模型已更新", model.name || model.id);
+    } catch (error) {
+      modelError.value = String(error?.message || error);
+    } finally {
+      modelDefaultSavingId.value = "";
+    }
+  }
+
   function removeModel(model) {
     onDeleteConfirm?.({
       title: "删除模型配置",
@@ -265,6 +291,7 @@ export function useModelManagement({
     modelEditingId,
     modelEndpoint,
     modelError,
+    modelDefaultSavingId,
     modelForm,
     modelFormOpen,
     modelPage,
@@ -283,6 +310,7 @@ export function useModelManagement({
     paginatedModels,
     refreshModelList,
     removeModel,
+    setDefaultModel,
     setModelPage,
     submitModelForm,
     toggleModelEnabled,

@@ -19,6 +19,17 @@ function sessionIdentityHeaders(sessionKey, extra = {}) {
   };
 }
 
+async function structuredRunError(response, fallback) {
+  const body = await response.json().catch(() => ({}));
+  const detail = body?.error && typeof body.error === "object" ? body.error : {};
+  const error = new Error(detail.message || fallback);
+  error.status = response.status;
+  error.code = String(detail.code || "unknown");
+  error.retryable = detail.retryable !== false;
+  error.action = String(detail.action || "retry");
+  return error;
+}
+
 /**
  * 启动一次 run,返回 run_id。
  * @param {{input:string, sessionId:string, conversationHistory?:Array, sessionKey:string}} opts
@@ -52,8 +63,7 @@ export async function startRun({ input, sessionId, conversationHistory, sessionK
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`启动失败 ${res.status}: ${text}`);
+    throw await structuredRunError(res, `启动失败 ${res.status}`);
   }
   const data = await res.json();
   return data.run_id;
@@ -890,6 +900,18 @@ export async function updateModel(adminId, id, payload) {
   return json;
 }
 
+/** 把一个已启用的具体对话模型设为 Auto 的后台默认模型。 */
+export async function setDefaultModel(adminId, id) {
+  const res = await fetch(`/api/models/${encodeURIComponent(id)}/default`, {
+    method: "PUT",
+    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) },
+    credentials: "same-origin"
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `设置默认模型失败 ${res.status}`);
+  return json;
+}
+
 /** 删除模型配置(仅管理员)。Auto 兜底模型不可删除。 */
 export async function deleteModel(adminId, id) {
   const res = await fetch(`/api/models/${encodeURIComponent(id)}`, {
@@ -1395,7 +1417,7 @@ export async function runJobNowSync(sessionKey, jobId) {
     method: "POST",
     headers: { "X-Hermes-Session-Key": sessionKey },
   });
-  if (!res.ok) throw new Error(`触发失败 ${res.status}`);
+  if (!res.ok) throw await structuredRunError(res, `触发失败 ${res.status}`);
   return res.json();
 }
 
