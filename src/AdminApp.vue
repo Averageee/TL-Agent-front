@@ -1274,7 +1274,8 @@ async function doReloadPlugins() {
 }
 
 function isMcpDeletable(mcp) {
-  return !!mcp;
+  if (!mcp || mcp.managed_by === "database_profile" || mcp.deletable === false) return false;
+  return mcp.deletable === true || mcp.transport === "url";
 }
 
 function openMcpDeleteConfirm(mcp) {
@@ -2309,15 +2310,81 @@ const filteredMcpServers = computed(() => {
   );
 });
 
+const ADMIN_PLUGIN_SUMMARIES = {
+  "kb-search": {
+    name: "知识库检索",
+    description: "检索当前用户有权访问的公共及个人知识库，个人知识库按工号隔离。"
+  },
+  "business-systems": {
+    name: "业务系统连接",
+    description: "注册业务系统，自动发现并执行已验证的只读操作，支持数据查询与 Excel 导出。"
+  }
+};
+
+function adminPluginSummary(plugin) {
+  return ADMIN_PLUGIN_SUMMARIES[String(plugin?.key || plugin?.name || "").trim()] || null;
+}
+
+function adminPluginName(plugin) {
+  return adminPluginSummary(plugin)?.name || localizedPluginName(plugin);
+}
+
+function adminPluginDescription(plugin) {
+  return adminPluginSummary(plugin)?.description || localizedPluginDescription(plugin);
+}
+
+function adminPluginState(plugin) {
+  if (plugin?.enabled) return { label: "已加载", tone: "success", available: true };
+  const error = String(plugin?.error || "").trim().toLowerCase();
+  const notEnabled = !error || [
+    "disabled via config",
+    "not enabled in config",
+    "exclusive plugin"
+  ].some((reason) => error.startsWith(reason));
+  return notEnabled
+    ? { label: "未启用", tone: "muted", available: false }
+    : { label: "加载失败", tone: "danger", available: false };
+}
+
 const filteredPlugins = computed(() => {
   const keyword = toolSearch.value.trim().toLowerCase();
   const items = availablePlugins.value || [];
   if (!keyword) return items;
   return items.filter((plugin) =>
-    `${plugin.name} ${plugin.key || ""} ${localizedPluginName(plugin)} ${plugin.kind || ""} ${plugin.version || ""} ${plugin.description || ""} ${localizedPluginDescription(plugin)} ${plugin.error || ""}`
+    `${plugin.name} ${plugin.key || ""} ${adminPluginName(plugin)} ${plugin.kind || ""} ${plugin.version || ""} ${plugin.description || ""} ${adminPluginDescription(plugin)} ${plugin.error || ""}`
       .toLowerCase()
       .includes(keyword)
   );
+});
+
+const databaseMcpServers = computed(() =>
+  (availableMcpServers.value || []).filter((mcp) => mcp.managed_by === "database_profile")
+);
+
+const externalMcpServers = computed(() =>
+  (availableMcpServers.value || []).filter((mcp) => mcp.managed_by !== "database_profile")
+);
+
+const databaseMcpRows = computed(() => {
+  const profiles = databaseMcpServers.value;
+  if (!profiles.length) return [];
+  const enabledCount = profiles.filter((profile) => profile.enabled !== false).length;
+  const profileNames = profiles.map((profile) => profile.profile_id || profile.name).join(" ");
+  return [{
+    key: "mcp-database",
+    name: "数据库 MCP",
+    sub: `${profiles.length} 个数据库连接`,
+    type: "MCP",
+    method: "STDIO",
+    endpoint: `统一数据库连接服务，支持 MySQL、PostgreSQL、TimescaleDB、Oracle 和 SQLite；当前 ${enabledCount} 个连接已启用。`,
+    status: enabledCount ? "Active" : "Disabled",
+    tone: enabledCount ? "success" : "muted",
+    raw: { managed_by: "database_profile", deletable: false, profiles },
+    source: "mcp",
+    originLabel: "系统组件",
+    manageLabel: "数据库管理",
+    searchText: profileNames
+  }];
 });
 
 const adminToolRows = computed(() => [
@@ -2333,30 +2400,40 @@ const adminToolRows = computed(() => [
     raw: toolset,
     source: "system"
   })),
-  ...(availableMcpServers.value || []).map((mcp) => ({
+  ...databaseMcpRows.value,
+  ...externalMcpServers.value.map((mcp) => ({
     key: `mcp-${mcp.name}`,
     name: mcp.name,
-    sub: `${mcp.toolCount || 0} tools`,
+    sub: `${mcp.toolCount || 0} 个工具`,
     type: "MCP",
     method: mcp.transport === "stdio" ? "STDIO" : "URL",
     endpoint: mcp.transport === "stdio" ? "服务器本地进程（stdio）" : (mcp.url || "未配置 URL"),
     status: mcp.enabled === false ? "Disabled" : "Active",
     tone: mcp.enabled === false ? "muted" : "success",
     raw: mcp,
-    source: "mcp"
+    source: "mcp",
+    originLabel: mcp.managed_by === "web_url" ? "外部服务" : "运维配置",
+    manageLabel: isMcpDeletable(mcp) ? "可管理" : "只读"
   })),
-  ...(availablePlugins.value || []).map((plugin) => ({
-    key: `plugin-${plugin.key || plugin.name}`,
-    name: localizedPluginName(plugin),
-    sub: plugin.version ? `v${plugin.version}` : (plugin.kind || "plugin"),
-    type: "Plugin",
-    method: "Runtime",
-    endpoint: localizedPluginDescription(plugin),
-    status: plugin.enabled ? "Active" : "Standby",
-    tone: plugin.enabled ? "success" : "info",
-    raw: plugin,
-    source: "plugin"
-  }))
+  ...(availablePlugins.value || []).map((plugin) => {
+    const state = adminPluginState(plugin);
+    return {
+      key: `plugin-${plugin.key || plugin.name}`,
+      name: adminPluginName(plugin),
+      sub: plugin.version ? `v${plugin.version}` : (plugin.kind || "plugin"),
+      type: "插件",
+      method: "运行时",
+      endpoint: adminPluginDescription(plugin),
+      status: state.label,
+      tone: state.tone,
+      available: state.available,
+      raw: plugin,
+      source: "plugin",
+      originLabel: "HERMES_HOME/plugins",
+      manageLabel: "只读",
+      footerLabel: "运维部署"
+    };
+  })
 ]);
 
 const filteredToolRows = computed(() => {
@@ -2364,12 +2441,12 @@ const filteredToolRows = computed(() => {
   return adminToolRows.value.filter((row) => {
     if (toolTypeFilter.value !== "all" && row.source !== toolTypeFilter.value) return false;
     if (toolStatusFilter.value !== "all") {
-      const active = row.status === "Active";
+      const active = row.available ?? row.status === "Active";
       if (toolStatusFilter.value === "active" && !active) return false;
       if (toolStatusFilter.value === "inactive" && active) return false;
     }
     if (!keyword) return true;
-    return `${row.name} ${row.sub} ${row.type} ${row.method} ${row.endpoint} ${row.status}`.toLowerCase().includes(keyword);
+    return `${row.name} ${row.sub} ${row.type} ${row.method} ${row.endpoint} ${row.status} ${row.searchText || ""}`.toLowerCase().includes(keyword);
   });
 });
 const toolTypeTabs = computed(() => [
@@ -3869,7 +3946,14 @@ function iconPath(name) {
         </section>
       </section>
 
-      <section v-else-if="activeTab === 'databases'" class="admin-page admin-database-page" :class="{ 'admin-editor-active': activeEditorDialog === 'database' }">
+      <section
+        v-else-if="activeTab === 'databases'"
+        class="admin-page admin-database-page"
+        :class="{
+          'admin-editor-active': activeEditorDialog === 'database',
+          'admin-database-page-has-error': Boolean(dbError) && activeEditorDialog !== 'database',
+        }"
+      >
         <section v-if="activeEditorDialog !== 'database'" class="admin-filter-bar admin-database-filter-bar">
           <label class="admin-database-select"><span>类型：</span><select v-model="dbTypeFilter">
             <option value="all">全部类型</option>
@@ -3894,7 +3978,7 @@ function iconPath(name) {
           </div>
         </section>
 
-        <p v-if="dbError" class="admin-catalog-error">{{ dbError }}</p>
+        <p v-if="dbError" class="admin-catalog-error" role="alert">{{ dbError }}</p>
         <div v-if="activeEditorDialog === 'database'" id="admin-inline-editor-host" class="admin-inline-editor-host"></div>
         <section v-else class="admin-table-card">
           <table class="admin-data-table">
@@ -4151,13 +4235,13 @@ function iconPath(name) {
             <div class="admin-tool-modern-meta">
               <span>{{ tool.type }}</span>
               <span>{{ tool.method }}</span>
-              <span>{{ tool.source === 'system' ? '系统内置' : tool.source === 'mcp' ? '外部服务' : '运行时插件' }}</span>
+              <span>{{ tool.originLabel || (tool.source === 'system' ? '系统内置' : tool.source === 'mcp' ? '外部服务' : '运行时插件') }}</span>
             </div>
             <footer>
-              <span>{{ tool.source === 'mcp' && isMcpDeletable(tool.raw) ? '可管理' : '只读' }}</span>
+              <span>{{ tool.manageLabel || (tool.source === 'mcp' && isMcpDeletable(tool.raw) ? '可管理' : '只读') }}</span>
               <div class="admin-skill-card-actions">
                 <button v-if="tool.source === 'mcp' && isMcpDeletable(tool.raw)" type="button" title="删除 MCP" @click="openMcpDeleteConfirm(tool.raw)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
-                <span v-else class="admin-skill-readonly">Core</span>
+                <span v-else class="admin-skill-readonly">{{ tool.footerLabel || "Core" }}</span>
               </div>
             </footer>
           </article>

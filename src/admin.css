@@ -6176,6 +6176,13 @@
   padding: 0 8px 8px;
 }
 .admin-database-page { grid-template-rows: auto minmax(0, 1fr); }
+.admin-database-page.admin-database-page-has-error { grid-template-rows: auto auto minmax(0, 1fr); }
+.admin-database-page.admin-database-page-has-error > .admin-catalog-error {
+  align-self: start;
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .admin-skills-page,
 .admin-tools-page,
 .admin-experts-page { grid-template-rows: auto auto minmax(0, 1fr); }
