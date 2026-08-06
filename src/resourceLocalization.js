@@ -143,7 +143,7 @@ export function localizedSkillName(skill, fallbackNames = {}) {
   const key = resourceKey(skill);
   const sourceName = String(skill?.name || "").trim();
   const displayName = String(skill?.display_name || "").trim();
-  return skillEntries[key]?.[0] || displayName || fallbackNames[key] || (hasChinese(sourceName) ? sourceName : "扩展技能");
+  return displayName || skillEntries[key]?.[0] || fallbackNames[key] || (hasChinese(sourceName) ? sourceName : "扩展技能");
 }
 
 export function localizedSkillDescription(skill, fallbackDescriptions = {}) {

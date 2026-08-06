@@ -562,7 +562,14 @@ export async function fetchManagedSkills(adminId) {
   }
 }
 
-/** 新建文本 SOP 技能(仅管理员)。payload: {name, description, category?, version?, content}。失败抛错。 */
+function skillRequestError(json, status, fallback) {
+  const error = new Error((json.error && json.error.message) || fallback);
+  error.status = status;
+  error.code = String((json.error && json.error.code) || "");
+  return error;
+}
+
+/** 新建文本 SOP 技能(仅管理员)。payload: {display_name, description, category?, version?, content}。失败抛错。 */
 export async function createSkill(adminId, payload) {
   const res = await fetch("/api/skills", {
     method: "POST",
@@ -573,11 +580,11 @@ export async function createSkill(adminId, payload) {
     body: JSON.stringify(payload)
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json.error && json.error.message) || `新建失败 ${res.status}`);
+  if (!res.ok) throw skillRequestError(json, res.status, `新建失败 ${res.status}`);
   return json;
 }
 
-/** 编辑网页建技能(仅管理员;只能改 web_managed)。payload: {description, version?, content}。 */
+/** 编辑网页建技能(仅管理员;只能改 web_managed)。display_name 可改，内部 name 不变。 */
 export async function updateSkill(adminId, name, payload) {
   const res = await fetch(`/api/skills/${encodeURIComponent(name)}`, {
     method: "PUT",
@@ -588,7 +595,7 @@ export async function updateSkill(adminId, name, payload) {
     body: JSON.stringify(payload)
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json.error && json.error.message) || `保存失败 ${res.status}`);
+  if (!res.ok) throw skillRequestError(json, res.status, `保存失败 ${res.status}`);
   return json;
 }
 
@@ -744,17 +751,77 @@ export async function addMcpServer(adminId, payload) {
   return json;
 }
 
+async function commandMcpRequest(path, adminId, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      Accept: "application/json",
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error((json.error && json.error.message) || `MCP 操作失败 ${res.status}`);
+    error.code = json.error && json.error.code;
+    error.details = json.error || json;
+    throw error;
+  }
+  return json;
+}
+
+/** 解析并固定命令 MCP 配置；只返回环境变量名称，不返回值。 */
+export function previewCommandMcps(adminId, config) {
+  return commandMcpRequest("/api/mcp-commands/preview", adminId, {
+    method: "POST",
+    body: JSON.stringify({ config })
+  });
+}
+
+/** 经密码、名称、风险和文件权限逐项确认后导入命令 MCP。 */
+export function importCommandMcps(adminId, payload) {
+  return commandMcpRequest("/api/mcp-commands/import", adminId, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchMcpReferences(adminId, name) {
+  return commandMcpRequest(`/api/mcp-servers/${encodeURIComponent(name)}/references`, adminId)
+    .then((json) => Array.isArray(json.data) ? json.data : []);
+}
+
+export function fetchCommandMcpAccessRequests(adminId) {
+  return commandMcpRequest("/api/mcp-commands/access-requests", adminId)
+    .then((json) => Array.isArray(json.data) ? json.data : []);
+}
+
+export function grantCommandMcpAccess(adminId, name, payload) {
+  return commandMcpRequest(`/api/mcp-commands/${encodeURIComponent(name)}/access`, adminId, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
 /** 删除一个 MCP(仅管理员)。 */
-export async function deleteMcpServer(adminId, name) {
+export async function deleteMcpServer(adminId, name, payload = null) {
   const res = await fetch(`/api/mcp-servers/${encodeURIComponent(name)}`, {
     method: "DELETE",
-    headers: { ...(adminId ? { "X-Hermes-Session-Key": adminId } : {}) }
+    headers: {
+      ...(payload ? { "Content-Type": "application/json" } : {}),
+      ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+    },
+    ...(payload ? { body: JSON.stringify(payload) } : {})
   });
+  const json = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const json = await res.json().catch(() => ({}));
-    throw new Error((json.error && json.error.message) || `删除失败 ${res.status}`);
+    const error = new Error((json.error && json.error.message) || `删除失败 ${res.status}`);
+    error.code = json.error && json.error.code;
+    error.details = json.error || json;
+    throw error;
   }
-  return res.json().catch(() => ({}));
+  return json;
 }
 
 /** 重载 ~/.hermes/plugins 下的自写插件(仅管理员)。 */

@@ -31,6 +31,7 @@ import {
   fetchAdminBusinessWorkflows,
   fetchAdminUserConversation,
   fetchAdminUserConversations,
+  fetchCommandMcpAccessRequests,
   fetchDashboardSummary,
   fetchDbProfiles,
   fetchDbProfileSchema,
@@ -40,6 +41,7 @@ import {
   fetchKnowledgeHitRates,
   fetchManagedSkills,
   fetchMcpServers,
+  fetchMcpReferences,
   fetchModelUsageShare,
   fetchPlugins,
   fetchPublishLogs,
@@ -49,9 +51,12 @@ import {
   fetchUserFeedback,
   fetchWebUsers,
   fetchCurrentAdminUser,
+  grantCommandMcpAccess,
+  importCommandMcps,
   loginAdminUser,
   logoutAdminUser,
   purgeKb,
+  previewCommandMcps,
   reindexKb,
   resetWebUserPassword,
   reloadPlugins,
@@ -152,6 +157,8 @@ const activeSkillVersion = ref("");
 const skillVersionsLoading = ref(false);
 const skillRollbackBusy = ref("");
 const skillRollbackConfirmItem = ref(null);
+const skillRenameConfirm = ref(null);
+const skillNameConflict = ref("");
 const selectedSkillVersionPreview = ref(null);
 const ADMIN_WORKFLOW_PAGE_SIZE = 24;
 const adminUserWorkflows = ref([]);
@@ -290,8 +297,23 @@ const toolStatusFilter = ref("all");
 const mcpForm = ref({ name: "", url: "", auth: "" });
 const mcpAddError = ref("");
 const mcpAdding = ref(false);
+const mcpCommandJson = ref("");
+const mcpCommandPreview = ref([]);
+const mcpCommandParseErrors = ref([]);
+const mcpCommandConfirmations = ref({});
+const mcpCommandPassword = ref("");
+const mcpCommandResults = ref([]);
+const mcpCommandPreviewing = ref(false);
+const mcpCommandImporting = ref(false);
+const mcpAccessRequests = ref([]);
+const mcpAccessTarget = ref(null);
+const mcpAccessForm = ref({ password: "", typedName: "", mode: "ro", acceptRisk: false, acceptWriteRisk: false });
+const mcpAccessBusy = ref(false);
 const mcpDeleteTarget = ref(null);
 const mcpDeleteBusy = ref(false);
+const mcpDeleteReferences = ref([]);
+const mcpDeleteReferencesLoading = ref(false);
+const mcpDeleteForm = ref({ password: "", typedName: "", acceptRisk: false });
 const pluginReloadMsg = ref("");
 const pluginReloading = ref(false);
 
@@ -368,6 +390,7 @@ onMounted(async () => {
   await refreshModelList();
   await refreshDbProfiles();
   availableMcpServers.value = await fetchMcpServers();
+  mcpAccessRequests.value = adminId.value ? await fetchCommandMcpAccessRequests(adminId.value).catch(() => []) : [];
   availablePlugins.value = await fetchPlugins();
   publishLogs.value = await fetchPublishLogs();
   kbStats.value = await fetchKbStats();
@@ -834,6 +857,7 @@ async function refreshToolLists() {
   availableToolsets.value = await fetchToolsets();
   availableMcpServers.value = await fetchMcpServers();
   availablePlugins.value = await fetchPlugins();
+  mcpAccessRequests.value = adminId.value ? await fetchCommandMcpAccessRequests(adminId.value).catch(() => []) : [];
 }
 
 // ── 数据库管理 ─────────────────────────────────────────────────
@@ -1218,7 +1242,18 @@ function openMcpCreator() {
   pluginReloadMsg.value = "";
   toolAddMode.value = "mcp";
 }
+function openCommandMcpCreator() {
+  mcpAddError.value = "";
+  mcpCommandJson.value = "";
+  mcpCommandPreview.value = [];
+  mcpCommandParseErrors.value = [];
+  mcpCommandConfirmations.value = {};
+  mcpCommandPassword.value = "";
+  mcpCommandResults.value = [];
+  toolAddMode.value = "mcp-command";
+}
 function closeToolAdd() {
+  if (mcpCommandPreviewing.value || mcpCommandImporting.value) return;
   toolAddMode.value = "";
 }
 
@@ -1257,6 +1292,69 @@ async function submitMcp() {
   }
 }
 
+async function previewMcpCommandJson() {
+  mcpAddError.value = "";
+  mcpCommandResults.value = [];
+  if (!mcpCommandJson.value.trim()) {
+    mcpAddError.value = "请粘贴包含 mcpServers 的 JSON 配置";
+    return;
+  }
+  mcpCommandPreviewing.value = true;
+  try {
+    const response = await previewCommandMcps(adminId.value, mcpCommandJson.value);
+    mcpCommandPreview.value = Array.isArray(response.data) ? response.data : [];
+    mcpCommandParseErrors.value = Array.isArray(response.errors) ? response.errors : [];
+    const confirmations = {};
+    for (const item of mcpCommandPreview.value) {
+      const pathModes = {};
+      for (const path of item.requested_paths || []) pathModes[path] = "deny";
+      confirmations[item.name] = { typedName: "", acceptRisk: false, acceptWriteRisk: false, pathModes };
+    }
+    mcpCommandConfirmations.value = confirmations;
+  } catch (error) {
+    mcpAddError.value = String(error?.message || error);
+  } finally {
+    mcpCommandPreviewing.value = false;
+  }
+}
+
+async function submitCommandMcps() {
+  mcpAddError.value = "";
+  const confirmations = {};
+  for (const item of mcpCommandPreview.value) {
+    const form = mcpCommandConfirmations.value[item.name] || {};
+    const fileGrants = Object.entries(form.pathModes || {})
+      .filter(([, mode]) => mode === "ro" || mode === "rw")
+      .map(([path, mode]) => ({ path, mode }));
+    confirmations[item.name] = {
+      typed_name: form.typedName,
+      fingerprint: item.fingerprint,
+      accept_risk: form.acceptRisk === true,
+      accept_write_risk: form.acceptWriteRisk === true,
+      file_grants: fileGrants
+    };
+  }
+  if (!mcpCommandPassword.value) {
+    mcpAddError.value = "请输入管理员密码重新验证";
+    return;
+  }
+  mcpCommandImporting.value = true;
+  try {
+    const response = await importCommandMcps(adminId.value, {
+      config: mcpCommandJson.value,
+      password: mcpCommandPassword.value,
+      confirmations
+    });
+    mcpCommandResults.value = Array.isArray(response.data) ? response.data : [];
+    await refreshToolLists();
+  } catch (error) {
+    mcpAddError.value = String(error?.message || error);
+  } finally {
+    mcpCommandPassword.value = "";
+    mcpCommandImporting.value = false;
+  }
+}
+
 async function doReloadPlugins() {
   pluginReloadMsg.value = "";
   pluginReloading.value = true;
@@ -1278,10 +1376,20 @@ function isMcpDeletable(mcp) {
   return mcp.deletable === true || mcp.transport === "url";
 }
 
-function openMcpDeleteConfirm(mcp) {
+async function openMcpDeleteConfirm(mcp) {
   if (!isMcpDeletable(mcp)) return;
   mcpAddError.value = "";
+  mcpDeleteReferences.value = [];
+  mcpDeleteForm.value = { password: "", typedName: "", acceptRisk: false };
   mcpDeleteTarget.value = mcp;
+  mcpDeleteReferencesLoading.value = true;
+  try {
+    mcpDeleteReferences.value = await fetchMcpReferences(adminId.value, mcp.name);
+  } catch (error) {
+    mcpAddError.value = String(error?.message || error);
+  } finally {
+    mcpDeleteReferencesLoading.value = false;
+  }
 }
 
 function closeMcpDeleteConfirm() {
@@ -1294,13 +1402,52 @@ async function confirmRemoveMcp() {
   if (!name || mcpDeleteBusy.value) return;
   mcpDeleteBusy.value = true;
   try {
-    await deleteMcpServer(adminId.value, name);
+    const commandPayload = target.managed_by === "web_command" ? {
+      password: mcpDeleteForm.value.password,
+      typed_name: mcpDeleteForm.value.typedName,
+      accept_risk: mcpDeleteForm.value.acceptRisk
+    } : null;
+    await deleteMcpServer(adminId.value, name, commandPayload);
     await refreshToolLists();
     mcpDeleteTarget.value = null;
   } catch (e) {
     mcpAddError.value = String((e && e.message) || e);
   } finally {
     mcpDeleteBusy.value = false;
+  }
+}
+
+function openMcpAccessConfirm(request) {
+  mcpAddError.value = "";
+  mcpAccessTarget.value = request;
+  mcpAccessForm.value = { password: "", typedName: "", mode: "ro", acceptRisk: false, acceptWriteRisk: false };
+}
+
+function closeMcpAccessConfirm() {
+  if (!mcpAccessBusy.value) mcpAccessTarget.value = null;
+}
+
+async function confirmMcpAccess() {
+  const target = mcpAccessTarget.value;
+  if (!target || mcpAccessBusy.value) return;
+  mcpAccessBusy.value = true;
+  mcpAddError.value = "";
+  try {
+    await grantCommandMcpAccess(adminId.value, target.name, {
+      path: target.path,
+      mode: mcpAccessForm.value.mode,
+      password: mcpAccessForm.value.password,
+      typed_name: mcpAccessForm.value.typedName,
+      accept_risk: mcpAccessForm.value.acceptRisk,
+      accept_write_risk: mcpAccessForm.value.acceptWriteRisk
+    });
+    await refreshToolLists();
+    mcpAccessTarget.value = null;
+  } catch (error) {
+    mcpAddError.value = String(error?.message || error);
+  } finally {
+    mcpAccessForm.value.password = "";
+    mcpAccessBusy.value = false;
   }
 }
 
@@ -2090,10 +2237,16 @@ function adminSkillName(skill) {
   if (skill?.source === "business_workflow") {
     return String(skill.display_name || skill.name || "用户自建技能");
   }
+  if (skill?.source === "web_managed" || isWebManagedSkill(skill?.name)) {
+    return String(skill?.display_name || skill?.name || "自定义技能");
+  }
   return localizedSkillName(skill, ADMIN_SKILL_CN_NAMES);
 }
 
 function adminSkillDescription(skill) {
+  if (skill?.source === "web_managed" || isWebManagedSkill(skill?.name)) {
+    return String(skill?.description || "暂无描述");
+  }
   return localizedSkillDescription(skill, ADMIN_SKILL_CN_DESCRIPTIONS);
 }
 
@@ -2377,8 +2530,9 @@ const databaseMcpRows = computed(() => {
     type: "MCP",
     method: "STDIO",
     endpoint: `统一数据库连接服务，支持 MySQL、PostgreSQL、TimescaleDB、Oracle 和 SQLite；当前 ${enabledCount} 个连接已启用。`,
-    status: enabledCount ? "Active" : "Disabled",
+    status: enabledCount ? "已加载" : "未启用",
     tone: enabledCount ? "success" : "muted",
+    available: enabledCount > 0,
     raw: { managed_by: "database_profile", deletable: false, profiles },
     source: "mcp",
     originLabel: "系统组件",
@@ -2395,8 +2549,9 @@ const adminToolRows = computed(() => [
     type: "System",
     method: "Built-in",
     endpoint: adminToolsetDescription(toolset),
-    status: toolset.enabled ? "Active" : "Disabled",
+    status: toolset.enabled ? "已加载" : "未启用",
     tone: toolset.enabled ? "success" : "muted",
+    available: !!toolset.enabled,
     raw: toolset,
     source: "system"
   })),
@@ -2407,12 +2562,13 @@ const adminToolRows = computed(() => [
     sub: `${mcp.toolCount || 0} 个工具`,
     type: "MCP",
     method: mcp.transport === "stdio" ? "STDIO" : "URL",
-    endpoint: mcp.transport === "stdio" ? "服务器本地进程（stdio）" : (mcp.url || "未配置 URL"),
-    status: mcp.enabled === false ? "Disabled" : "Active",
-    tone: mcp.enabled === false ? "muted" : "success",
+    endpoint: mcp.transport === "stdio" ? (mcp.command_summary || "服务器隔离进程（stdio）") : (mcp.url || "未配置 URL"),
+    status: mcp.status || (mcp.enabled === false ? "未启用" : "已加载"),
+    tone: (mcp.status === "加载失败") ? "danger" : (mcp.enabled === false ? "muted" : "success"),
+    available: mcp.enabled !== false && mcp.status !== "加载失败",
     raw: mcp,
     source: "mcp",
-    originLabel: mcp.managed_by === "web_url" ? "外部服务" : "运维配置",
+    originLabel: mcp.managed_by === "web_url" ? "外部服务" : (mcp.managed_by === "web_command" ? "隔离命令" : "运维配置"),
     manageLabel: isMcpDeletable(mcp) ? "可管理" : "只读"
   })),
   ...(availablePlugins.value || []).map((plugin) => {
@@ -2441,7 +2597,7 @@ const filteredToolRows = computed(() => {
   return adminToolRows.value.filter((row) => {
     if (toolTypeFilter.value !== "all" && row.source !== toolTypeFilter.value) return false;
     if (toolStatusFilter.value !== "all") {
-      const active = row.available ?? row.status === "Active";
+      const active = row.available ?? row.status === "已加载";
       if (toolStatusFilter.value === "active" && !active) return false;
       if (toolStatusFilter.value === "inactive" && active) return false;
     }
@@ -2564,6 +2720,7 @@ const collaborationNodes = computed(() => {
 function createEmptySkill() {
   return {
     name: "",
+    displayName: "",
     description: "",
     category: "效率提升",
     version: "1.0.0",
@@ -2671,8 +2828,8 @@ function saveCatalog(nextCatalog) {
   return normalized;
 }
 
-function pushLog(title, detail) {
-  const log = { title, detail, time: todayLabel() };
+function pushLog(title, detail, metadata = {}) {
+  const log = { title, detail, time: todayLabel(), ...metadata };
   publishLogs.value = [log, ...publishLogs.value].slice(0, 100);
   if (!adminId.value) return;
   createPublishLog(adminId.value, log)
@@ -2842,6 +2999,8 @@ function resetSkillForm() {
   activeSkillVersion.value = "";
   skillRollbackBusy.value = "";
   skillRollbackConfirmItem.value = null;
+  skillRenameConfirm.value = null;
+  skillNameConflict.value = "";
   selectedSkillVersionPreview.value = null;
 }
 
@@ -3091,6 +3250,7 @@ async function openSkillEditor(skill) {
   selectedSkillName.value = full.name;
   skillForm.value = {
     name: full.name,
+    displayName: full.display_name || full.name,
     description: full.description || "",
     category: skillCategoryDomains.value[displayCategory] ? displayCategory : (full.category || ""),
     version: full.version || "1.0.0",
@@ -3166,6 +3326,7 @@ async function confirmSkillRollback() {
     if (current) {
       skillForm.value = {
         name: current.name,
+        displayName: current.display_name || current.name,
         description: current.description || "",
         category: current.category || "效率提升",
         version: current.version || version,
@@ -3176,7 +3337,11 @@ async function confirmSkillRollback() {
       };
     }
     await loadSkillVersions(selectedSkillName.value);
-    pushLog("技能版本已回退", `${selectedSkillName.value} → v${version}`);
+    pushLog("技能版本已回退", `${skillForm.value.displayName} → v${version}`, {
+      resource_type: "skill",
+      resource_id: selectedSkillName.value,
+      display_name: skillForm.value.displayName
+    });
     skillRollbackConfirmItem.value = null;
   } catch (e) {
     webSkillError.value = String((e && e.message) || e);
@@ -3185,9 +3350,110 @@ async function confirmSkillRollback() {
   }
 }
 
+function normalizeSkillDisplayName(value) {
+  return String(value || "").normalize("NFKC").replace(/\s+/gu, " ").trim();
+}
+
+function validateSkillDisplayName(value) {
+  const raw = String(value || "");
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(raw)) return "技能名称不能包含换行、制表符或控制字符。";
+  const normalized = normalizeSkillDisplayName(raw);
+  if (Array.from(normalized).length < 1 || Array.from(normalized).length > 40) return "技能名称长度必须为 1–40 个字符。";
+  if (!/^[A-Za-z0-9 \u3400-\u4dbf\u4e00-\u9fff\u{20000}-\u{2ebef}\u{30000}-\u{323af}()（）\-–—]+$/u.test(normalized)) {
+    return "技能名称仅支持中英文、数字、空格、括号和常用连字符。";
+  }
+  return "";
+}
+
+function skillDisplayNameKey(value) {
+  return normalizeSkillDisplayName(value).toLowerCase();
+}
+
+function findSkillDisplayNameConflict(displayName, internalName = "") {
+  const target = skillDisplayNameKey(displayName);
+  const candidates = [...availableSkills.value, ...managedSkills.value];
+  return candidates.find((skill) => {
+    if (String(skill?.name || "") === internalName) return false;
+    return skillDisplayNameKey(adminSkillName(skill)) === target;
+  });
+}
+
+function closeSkillNameConflict() {
+  skillNameConflict.value = "";
+}
+
+function closeSkillRenameConfirm() {
+  if (webSkillSaving.value) return;
+  skillRenameConfirm.value = null;
+}
+
+async function persistSkill(request) {
+  const {
+    editing, display_name, description, category, version, content,
+    toolsets, database_bindings, database_scopes, contentChanged, displayChanged
+  } = request;
+  webSkillSaving.value = true;
+  try {
+    let result;
+    if (editing) {
+      result = await updateSkill(adminId.value, selectedSkillName.value, {
+        display_name, description, version, content, category, toolsets, database_bindings, database_scopes
+      });
+      if (displayChanged) publishLogs.value = await fetchPublishLogs();
+      if (contentChanged) {
+        pushLog("技能已发布新版本", `${display_name} v${version}`, {
+          resource_type: "skill",
+          resource_id: selectedSkillName.value,
+          display_name
+        });
+      }
+    } else {
+      result = await createSkill(adminId.value, {
+        display_name, description, category, version, content, toolsets, database_bindings, database_scopes
+      });
+      pushLog("技能已新建", display_name, {
+        resource_type: "skill",
+        resource_id: result.name,
+        display_name
+      });
+    }
+    const savedName = editing ? selectedSkillName.value : result.name;
+    const selectedDomain = skillCategoryDomains.value[category];
+    if (selectedDomain) {
+      saveCatalog({
+        skillCategories: managedSkillCategories.value.includes(category)
+          ? managedSkillCategories.value
+          : [...managedSkillCategories.value, category],
+        skillClassificationOverrides: {
+          ...skillClassificationOverrides.value,
+          [savedName]: { domain: selectedDomain, category }
+        }
+      });
+    }
+    skillRenameConfirm.value = null;
+    await refreshSkillLists();
+    closeEditorDialog();
+    return true;
+  } catch (e) {
+    if (e?.status === 409 && (e?.code === "display_name_exists" || e?.code === "exists")) {
+      skillNameConflict.value = `技能名称“${display_name}”已存在，请更换。`;
+    } else {
+      webSkillError.value = String((e && e.message) || e);
+    }
+    return false;
+  } finally {
+    webSkillSaving.value = false;
+  }
+}
+
+async function confirmSkillRename() {
+  if (!skillRenameConfirm.value || webSkillSaving.value) return;
+  await persistSkill(skillRenameConfirm.value.request);
+}
+
 async function saveSkill() {
   webSkillError.value = "";
-  const name = String(skillForm.value.name || "").trim();
+  const display_name = normalizeSkillDisplayName(skillForm.value.displayName);
   const description = String(skillForm.value.description || "").trim();
   const category = String(skillForm.value.category || "").trim();
   const version = String(skillForm.value.version || "").trim();
@@ -3196,12 +3462,19 @@ async function saveSkill() {
   const database_bindings = Array.isArray(skillForm.value.databaseBindings) ? skillForm.value.databaseBindings : [];
   const database_scopes = Array.isArray(skillForm.value.databaseScopes) ? skillForm.value.databaseScopes : [];
   const editing = !!selectedSkillName.value;
+  const displayNameError = validateSkillDisplayName(skillForm.value.displayName);
+  if (displayNameError) {
+    webSkillError.value = displayNameError;
+    return;
+  }
+  skillForm.value.displayName = display_name;
   if (!description) {
     webSkillError.value = "请填写技能描述。";
     return;
   }
-  if (!editing && !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
-    webSkillError.value = "技能名仅限字母 / 数字 / 下划线 / 连字符，≤64。";
+  const conflict = findSkillDisplayNameConflict(display_name, editing ? selectedSkillName.value : "");
+  if (conflict) {
+    skillNameConflict.value = `技能名称“${display_name}”已存在，请更换。`;
     return;
   }
   const unscopedConnection = database_bindings.find((profileId) =>
@@ -3215,39 +3488,33 @@ async function saveSkill() {
     webSkillError.value = "请填写技能正文(SOP 指引)。";
     return;
   }
-  webSkillSaving.value = true;
-  try {
-    if (editing) {
-      await updateSkill(adminId.value, selectedSkillName.value, {
-        description, version, content, category, toolsets, database_bindings, database_scopes
-      });
-      pushLog("技能已发布新版本", `${selectedSkillName.value} v${version}`);
-    } else {
-      await createSkill(adminId.value, {
-        name, description, category, version, content, toolsets, database_bindings, database_scopes
-      });
-      pushLog("技能已新建", name);
-    }
-    const savedName = editing ? selectedSkillName.value : name;
-    const selectedDomain = skillCategoryDomains.value[category];
-    if (selectedDomain) {
-      saveCatalog({
-        skillCategories: managedSkillCategories.value.includes(category)
-          ? managedSkillCategories.value
-          : [...managedSkillCategories.value, category],
-        skillClassificationOverrides: {
-          ...skillClassificationOverrides.value,
-          [savedName]: { domain: selectedDomain, category }
-        }
-      });
-    }
-    await refreshSkillLists();
-    closeEditorDialog();
-  } catch (e) {
-    webSkillError.value = String((e && e.message) || e);
-  } finally {
-    webSkillSaving.value = false;
+  const current = editing
+    ? managedSkills.value.find((skill) => sameName(skill.name, selectedSkillName.value))
+    : null;
+  const contentChanged = !editing || !current || [
+    [description, String(current.description || "").trim()],
+    [category, String(current.category || "").trim()],
+    [version, String(current.version || "").trim()],
+    [content, String(current.content || "").trim()],
+    [JSON.stringify(toolsets), JSON.stringify(current.toolsets || [])],
+    [JSON.stringify(database_bindings), JSON.stringify(current.database_bindings || [])],
+    [JSON.stringify(database_scopes), JSON.stringify(current.database_scopes || [])]
+  ].some(([next, previous]) => next !== previous);
+  const request = {
+    editing, display_name, description, category, version, content,
+    toolsets, database_bindings, database_scopes, contentChanged
+  };
+  const previousDisplayName = current ? String(current.display_name || current.name) : "";
+  request.displayChanged = editing && display_name !== previousDisplayName;
+  if (request.displayChanged) {
+    skillRenameConfirm.value = {
+      oldDisplayName: previousDisplayName,
+      newDisplayName: display_name,
+      request
+    };
+    return;
   }
+  await persistSkill(request);
 }
 
 function removeSkill(skill) {
@@ -3258,7 +3525,12 @@ function removeSkill(skill) {
     action: async () => {
       await deleteSkill(adminId.value, skill.name);
       if (sameName(selectedSkillName.value, skill.name)) resetSkillForm();
-      pushLog("技能已删除", skill.name);
+      const displayName = adminSkillName(skill);
+      pushLog("技能已删除", displayName, {
+        resource_type: "skill",
+        resource_id: skill.name,
+        display_name: displayName
+      });
       await refreshSkillLists();
     }
   });
@@ -4166,11 +4438,12 @@ function iconPath(name) {
               <nav class="admin-editor-directory" aria-label="新增工具目录"><button type="button" class="active">选择接入方式</button></nav>
               <div class="admin-tool-add-choices">
                 <button type="button" @click="openMcpCreator"><strong>接入 URL 型 MCP</strong><span>管理员可新增非代码 MCP 服务。</span></button>
+                <button type="button" @click="openCommandMcpCreator"><strong>导入命令型 MCP</strong><span>粘贴标准 mcpServers JSON，在隔离环境中运行。</span></button>
                 <button type="button" @click="doReloadPlugins"><strong>重扫服务器插件</strong><span>插件代码需先由运维放到服务器。</span></button>
               </div>
               <footer><button class="admin-secondary-button" type="button" @click="closeToolAdd">取消</button></footer>
             </section>
-            <form v-else class="admin-modal-panel admin-tool-add-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-mcp-title" @submit.prevent="submitMcp">
+            <form v-else-if="toolAddMode === 'mcp'" class="admin-modal-panel admin-tool-add-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-mcp-title" @submit.prevent="submitMcp">
               <header>
                 <div><h2 id="tool-mcp-title">接入 MCP 服务</h2><p>登记服务地址和可选鉴权信息。</p></div>
                 <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeToolAdd">×</button>
@@ -4188,6 +4461,65 @@ function iconPath(name) {
               <footer>
                 <button class="admin-secondary-button" type="button" @click="closeToolAdd">取消</button>
                 <button class="admin-primary-button" type="submit" :disabled="mcpAdding">{{ mcpAdding ? "接入中…" : "接入 MCP" }}</button>
+              </footer>
+            </form>
+            <form v-else class="admin-modal-panel admin-tool-add-dialog admin-command-mcp-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-command-mcp-title" @submit.prevent="submitCommandMcps">
+              <header>
+                <div><h2 id="tool-command-mcp-title">导入命令型 MCP</h2><p>服务器会固定依赖版本、隔离执行并逐项处理。</p></div>
+                <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeToolAdd">×</button>
+              </header>
+              <nav class="admin-editor-directory" aria-label="命令 MCP 导入步骤">
+                <button type="button" :class="{ active: !mcpCommandPreview.length }">1 粘贴配置</button>
+                <button type="button" :class="{ active: !!mcpCommandPreview.length }" :disabled="!mcpCommandPreview.length">2 确认风险</button>
+              </nav>
+              <label class="admin-field">
+                <span>mcpServers JSON</span>
+                <textarea v-model="mcpCommandJson" rows="9" spellcheck="false" placeholder='{"mcpServers":{"12306-mcp":{"command":"npx","args":["-y","12306-mcp"]}}}'></textarea>
+              </label>
+              <div class="admin-command-mcp-actions">
+                <button class="admin-secondary-button" type="button" :disabled="mcpCommandPreviewing || mcpCommandImporting" @click="previewMcpCommandJson">{{ mcpCommandPreviewing ? "解析中…" : "解析并预览" }}</button>
+                <span>环境变量值不会回显；未指定的 npm 版本会在此步固定。</span>
+              </div>
+              <div v-if="mcpCommandParseErrors.length" class="admin-command-mcp-errors">
+                <p v-for="error in mcpCommandParseErrors" :key="`${error.name}-${error.code}`"><strong>{{ error.name || "未命名条目" }}</strong>{{ error.message }}</p>
+              </div>
+              <section v-for="item in mcpCommandPreview" :key="item.name" class="admin-command-mcp-item">
+                <header>
+                  <div><strong>{{ item.name }}</strong><span>{{ item.operation === "update" ? "更新现有 MCP" : "新建 MCP" }}</span></div>
+                  <code>{{ item.resolved_version ? `${item.package}@${item.resolved_version}` : [item.command, ...(item.args || [])].join(" ") }}</code>
+                </header>
+                <p v-for="warning in item.warnings" :key="warning" class="admin-command-mcp-warning">{{ warning }}</p>
+                <dl>
+                  <dt>环境变量</dt><dd>{{ item.env_keys?.length ? item.env_keys.join("、") : "无" }}</dd>
+                  <dt>工作目录</dt><dd><code>{{ item.cwd || "/" }}</code></dd>
+                </dl>
+                <div v-if="item.requested_paths?.length" class="admin-command-mcp-paths">
+                  <strong>检测到文件路径，逐项决定权限</strong>
+                  <label v-for="path in item.requested_paths" :key="path">
+                    <code>{{ path }}</code>
+                    <select v-model="mcpCommandConfirmations[item.name].pathModes[path]">
+                      <option value="deny">不授权</option>
+                      <option value="ro">只读</option>
+                      <option value="rw">读写</option>
+                    </select>
+                  </label>
+                  <label v-if="Object.values(mcpCommandConfirmations[item.name].pathModes).includes('rw')" class="admin-check-row">
+                    <input v-model="mcpCommandConfirmations[item.name].acceptWriteRisk" type="checkbox" />
+                    <span>确认该路径允许第三方代码写入</span>
+                  </label>
+                </div>
+                <label class="admin-field"><span>输入 MCP 名称确认</span><input v-model="mcpCommandConfirmations[item.name].typedName" type="text" :placeholder="item.name" autocomplete="off" /></label>
+                <label class="admin-check-row"><input v-model="mcpCommandConfirmations[item.name].acceptRisk" type="checkbox" /><span>确认第三方命令将在受限网络与文件权限下执行</span></label>
+                <p v-if="item.blocked_reason" class="admin-catalog-error">{{ item.blocked_reason }}</p>
+              </section>
+              <label v-if="mcpCommandPreview.length" class="admin-field"><span>管理员密码</span><input v-model="mcpCommandPassword" type="password" autocomplete="current-password" /></label>
+              <div v-if="mcpCommandResults.length" class="admin-command-mcp-results">
+                <p v-for="result in mcpCommandResults" :key="`${result.name}-${result.code || 'ok'}`" :class="{ success: result.ok }"><strong>{{ result.name }}</strong>{{ result.ok ? `已${result.operation === 'update' ? '更新' : '导入'}，发现 ${result.tools_total || 0} 个工具` : result.message }}</p>
+              </div>
+              <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
+              <footer>
+                <button class="admin-secondary-button" type="button" @click="closeToolAdd">取消</button>
+                <button class="admin-primary-button" type="submit" :disabled="!mcpCommandPreview.length || mcpCommandImporting">{{ mcpCommandImporting ? "验证并导入中…" : "确认并导入" }}</button>
               </footer>
             </form>
           </div>
@@ -4219,6 +4551,13 @@ function iconPath(name) {
             <button class="admin-secondary-button" type="button" @click="doReloadPlugins">↻ 重载插件</button>
             <button class="admin-primary-button" type="button" @click="openToolAdd"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
           </div>
+        </section>
+
+        <section v-if="mcpAccessRequests.length" class="admin-command-mcp-access-band">
+          <header><strong>待处理文件权限</strong><span>{{ mcpAccessRequests.length }} 项</span></header>
+          <button v-for="request in mcpAccessRequests" :key="`${request.name}-${request.path}`" type="button" @click="openMcpAccessConfirm(request)">
+            <span><strong>{{ request.name }}</strong><code>{{ request.path }}</code></span><em>审核</em>
+          </button>
         </section>
 
         <section class="admin-tool-card-grid">
@@ -4890,14 +5229,92 @@ function iconPath(name) {
             <div>
               <h2 id="mcp-delete-title">删除 MCP 服务</h2>
               <p>确定删除「{{ mcpDeleteTarget.name }}」吗？</p>
-              <small>删除后，绑定该 MCP 的专家、技能或流程将无法继续使用它的工具；该操作不会删除数据库连接，请从数据库管理处理数据库连接。</small>
+              <small v-if="mcpDeleteReferencesLoading">正在检查专家和技能引用…</small>
+              <div v-else-if="mcpDeleteReferences.length" class="admin-command-mcp-reference-list">
+                <strong>请先解除以下绑定</strong>
+                <span v-for="reference in mcpDeleteReferences" :key="`${reference.type}-${reference.name}`">{{ reference.type === "expert" ? "专家" : "技能" }} · {{ reference.name }}</span>
+              </div>
+              <template v-else>
+                <small>删除后配置与独立凭据会一并移除。该操作不影响数据库连接。</small>
+                <template v-if="mcpDeleteTarget.managed_by === 'web_command'">
+                  <label class="admin-field"><span>输入 MCP 名称确认</span><input v-model="mcpDeleteForm.typedName" type="text" :placeholder="mcpDeleteTarget.name" autocomplete="off" /></label>
+                  <label class="admin-field"><span>管理员密码</span><input v-model="mcpDeleteForm.password" type="password" autocomplete="current-password" /></label>
+                  <label class="admin-check-row"><input v-model="mcpDeleteForm.acceptRisk" type="checkbox" /><span>确认删除命令、独立凭据和运行目录</span></label>
+                </template>
+              </template>
               <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
             </div>
             <footer>
               <button type="button" class="admin-upload-button" :disabled="mcpDeleteBusy" @click="closeMcpDeleteConfirm">取消</button>
-              <button type="button" class="admin-danger-button" :disabled="mcpDeleteBusy" @click="confirmRemoveMcp">
+              <button type="button" class="admin-danger-button" :disabled="mcpDeleteBusy || mcpDeleteReferencesLoading || !!mcpDeleteReferences.length" @click="confirmRemoveMcp">
                 {{ mcpDeleteBusy ? "删除中…" : "确认删除" }}
               </button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div v-if="mcpAccessTarget" class="admin-modal-backdrop admin-confirm-backdrop" @click.self="closeMcpAccessConfirm">
+          <section class="admin-confirm-dialog admin-command-mcp-access-dialog" role="dialog" aria-modal="true" aria-labelledby="mcp-access-title">
+            <span class="admin-confirm-icon">权</span>
+            <div>
+              <h2 id="mcp-access-title">授权 MCP 文件访问</h2>
+              <p><strong>{{ mcpAccessTarget.name }}</strong> 请求访问：</p>
+              <code>{{ mcpAccessTarget.path }}</code>
+              <label class="admin-field"><span>权限</span><select v-model="mcpAccessForm.mode"><option value="ro">只读</option><option value="rw">读写</option></select></label>
+              <label class="admin-field"><span>输入 MCP 名称确认</span><input v-model="mcpAccessForm.typedName" type="text" :placeholder="mcpAccessTarget.name" autocomplete="off" /></label>
+              <label class="admin-field"><span>管理员密码</span><input v-model="mcpAccessForm.password" type="password" autocomplete="current-password" /></label>
+              <label class="admin-check-row"><input v-model="mcpAccessForm.acceptRisk" type="checkbox" /><span>确认授权后重启该 MCP，当前调用需由用户重试</span></label>
+              <label v-if="mcpAccessForm.mode === 'rw'" class="admin-check-row"><input v-model="mcpAccessForm.acceptWriteRisk" type="checkbox" /><span>确认第三方代码可修改该路径中的文件</span></label>
+              <p v-if="mcpAddError" class="admin-catalog-error">{{ mcpAddError }}</p>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="mcpAccessBusy" @click="closeMcpAccessConfirm">取消</button>
+              <button type="button" class="admin-danger-button" :disabled="mcpAccessBusy" @click="confirmMcpAccess">{{ mcpAccessBusy ? "授权并重启中…" : "确认授权" }}</button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div
+          v-if="skillRenameConfirm"
+          class="admin-modal-backdrop admin-confirm-backdrop"
+          @click.self="closeSkillRenameConfirm"
+        >
+          <section class="admin-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="skill-rename-title">
+            <span class="admin-confirm-icon info">名</span>
+            <div>
+              <h2 id="skill-rename-title">修改技能名称</h2>
+              <p>确定将“{{ skillRenameConfirm.oldDisplayName }}”改为“{{ skillRenameConfirm.newDisplayName }}”吗？</p>
+              <small>历史 Run 和发布记录会同步显示新名称，内部 ID 保持不变。</small>
+            </div>
+            <footer>
+              <button type="button" class="admin-upload-button" :disabled="webSkillSaving" @click="closeSkillRenameConfirm">取消</button>
+              <button type="button" class="admin-save-button" :disabled="webSkillSaving" @click="confirmSkillRename">
+                {{ webSkillSaving ? "保存中…" : "确认修改" }}
+              </button>
+            </footer>
+          </section>
+        </div>
+      </Teleport>
+
+      <Teleport to="body">
+        <div
+          v-if="skillNameConflict"
+          class="admin-modal-backdrop admin-confirm-backdrop"
+          @click.self="closeSkillNameConflict"
+        >
+          <section class="admin-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="skill-name-conflict-title">
+            <span class="admin-confirm-icon danger">!</span>
+            <div>
+              <h2 id="skill-name-conflict-title">技能名称不可用</h2>
+              <p>{{ skillNameConflict }}</p>
+              <small>当前表单内容已保留。</small>
+            </div>
+            <footer>
+              <button type="button" class="admin-save-button" @click="closeSkillNameConflict">返回修改</button>
             </footer>
           </section>
         </div>
@@ -4913,7 +5330,7 @@ function iconPath(name) {
             <span class="admin-skill-rollback-icon">↶</span>
             <div>
               <h2 id="skill-rollback-title">回退技能版本</h2>
-              <p>确定将「{{ selectedSkillName }}」切换到 <strong>v{{ skillRollbackConfirmItem.version }}</strong> 吗？</p>
+              <p>确定将「{{ skillForm.displayName || selectedSkillName }}」切换到 <strong>v{{ skillRollbackConfirmItem.version }}</strong> 吗？</p>
               <small>当前及更高版本都会继续保留，之后仍可随时切换回来。</small>
             </div>
             <footer>
@@ -5156,13 +5573,11 @@ function iconPath(name) {
 
           <div class="admin-field-grid">
             <label class="admin-field">
-              <span>技能名称（英文 / 数字 / - _，创建后不可改）</span>
+              <span>技能名称</span>
               <input
-                v-model="skillForm.name"
+                v-model="skillForm.displayName"
                 type="text"
-                maxlength="64"
-                placeholder="如 daily-report-sop"
-                :disabled="!!selectedSkillName"
+                placeholder="如 华东区域生产日报"
                 required
               />
             </label>
@@ -5171,6 +5586,10 @@ function iconPath(name) {
               <input v-model="skillForm.version" type="text" maxlength="16" placeholder="1.0.0" />
             </label>
           </div>
+          <label v-if="selectedSkillName" class="admin-field">
+            <span>内部 ID（只读）</span>
+            <input :value="selectedSkillName" type="text" readonly />
+          </label>
           <label class="admin-field">
             <span>分类</span>
             <select v-model="skillForm.category" @change="onSkillCategoryChange">

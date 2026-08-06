@@ -335,6 +335,14 @@ function enrichSkill(skill) {
   };
 }
 
+function skillObjectDisplayName(skill) {
+  const internalName = String(skill?.name || "");
+  const current = allSkills.value.find((item) => item.name === internalName);
+  return current?.displayName
+    || String(skill?.displayName || skill?.display_name || "").trim()
+    || localizedSkillName(skill);
+}
+
 async function refreshSkills(sessionKey = "") {
   try {
     const [list, categoryData] = await Promise.all([
@@ -2689,7 +2697,9 @@ async function submitPrompt() {
   );
   const mergedSkillObjects = mergedSkills.map((name) => {
     const skill = installedSkills.value.find((item) => item.name === name) || allSkills.value.find((item) => item.name === name);
-    return skill ? { name: skill.name, description: skill.description, color: skill.color, initials: skill.initials } : { name, description: "", color: "purple", initials: String(name || "?").slice(0, 1).toUpperCase() };
+    return skill
+      ? { name: skill.name, displayName: skill.displayName, description: skill.description, color: skill.color, initials: skill.initials }
+      : { name, displayName: "", description: "", color: "purple", initials: String(name || "?").slice(0, 1).toUpperCase() };
   });
   const selectedRunModel = selectedModel.value?.id && selectedModel.value.id !== "auto" ? selectedModel.value.id : "";
   // 专家/团绑定的库 + 用户在聊天框手选的库,合并去重透传(后端据此授权 kb_search 检索范围)。
@@ -4749,7 +4759,7 @@ function iconPath(name) {
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <path v-for="path in iconPath('skills')" :key="path" :d="path" />
                       </svg>
-                      {{ skill.displayName || localizedSkillName(skill) }}
+                      {{ skillObjectDisplayName(skill) }}
                     </span>
                   </div>
                   <p>{{ turn.user }}</p>

@@ -2091,6 +2091,68 @@
   }
 }
 
+/* 2026-08-05 命令型 MCP 导入与运行期文件授权 */
+.admin-command-mcp-dialog { width: min(900px, calc(100vw - 32px)); }
+.admin-command-mcp-dialog textarea {
+  width: 100%;
+  min-height: 170px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.admin-command-mcp-actions,
+.admin-command-mcp-access-band > header,
+.admin-command-mcp-access-band > button,
+.admin-command-mcp-item > header,
+.admin-command-mcp-paths > label,
+.admin-check-row { display: flex; align-items: center; gap: 10px; }
+.admin-command-mcp-actions { justify-content: space-between; color: #6b7d90; font-size: 10px; }
+.admin-command-mcp-errors,
+.admin-command-mcp-results { display: grid; gap: 6px; }
+.admin-command-mcp-errors p,
+.admin-command-mcp-results p { margin: 0; padding: 8px 10px; color: #923b34; border-left: 3px solid #b54b42; background: #fff6f5; font-size: 11px; }
+.admin-command-mcp-results p.success { color: #17634f; border-left-color: #19856b; background: #f0faf6; }
+.admin-command-mcp-errors strong,
+.admin-command-mcp-results strong { margin-right: 8px; }
+.admin-command-mcp-item { display: grid; gap: 10px; padding: 14px 0; border-top: 1px solid #dce5ee; }
+.admin-command-mcp-item > header { justify-content: space-between; min-width: 0; }
+.admin-command-mcp-item > header div { display: flex; align-items: center; gap: 8px; }
+.admin-command-mcp-item > header strong { color: #173a56; font-size: 14px; }
+.admin-command-mcp-item > header span { padding: 3px 6px; color: #36566f; border-radius: 3px; background: #e9f0f5; font-size: 9px; }
+.admin-command-mcp-item > header code { max-width: 58%; overflow: hidden; color: #49647d; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-command-mcp-warning { margin: 0; color: #8a5522; font-size: 10px; }
+.admin-command-mcp-item dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 5px 10px; margin: 0; font-size: 10px; }
+.admin-command-mcp-item dt { color: #7890a4; }
+.admin-command-mcp-item dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: #36566f; }
+.admin-command-mcp-paths { display: grid; gap: 7px; padding: 10px 0; border-block: 1px solid #edf1f5; }
+.admin-command-mcp-paths > strong { color: #36566f; font-size: 10px; }
+.admin-command-mcp-paths > label { justify-content: space-between; min-width: 0; }
+.admin-command-mcp-paths code { min-width: 0; overflow-wrap: anywhere; color: #49647d; font-size: 10px; }
+.admin-command-mcp-paths select { flex: 0 0 92px; }
+.admin-check-row { color: #49647d; font-size: 10px; line-height: 1.5; }
+.admin-check-row input { flex: 0 0 auto; width: 15px; height: 15px; }
+.admin-command-mcp-access-band { display: grid; gap: 0; padding-block: 10px; border-block: 1px solid #d6e1e9; }
+.admin-command-mcp-access-band > header { justify-content: space-between; padding: 0 2px 8px; color: #173a56; font-size: 11px; }
+.admin-command-mcp-access-band > header span { color: #a14b35; }
+.admin-command-mcp-access-band > button { justify-content: space-between; min-width: 0; padding: 9px 10px; text-align: left; border: 0; border-top: 1px solid #edf1f5; background: #fff; cursor: pointer; }
+.admin-command-mcp-access-band > button:hover { background: #f5f9fc; }
+.admin-command-mcp-access-band > button span { display: grid; min-width: 0; gap: 3px; }
+.admin-command-mcp-access-band > button strong { color: #173a56; font-size: 11px; }
+.admin-command-mcp-access-band > button code { overflow-wrap: anywhere; color: #6b7d90; font-size: 10px; }
+.admin-command-mcp-access-band > button em { color: #0b668f; font-size: 10px; font-style: normal; font-weight: 800; }
+.admin-command-mcp-reference-list { display: grid; gap: 5px; padding-block: 8px; }
+.admin-command-mcp-reference-list strong { color: #923b34; font-size: 11px; }
+.admin-command-mcp-reference-list span { color: #566579; font-size: 10px; }
+.admin-command-mcp-access-dialog > div > code { display: block; margin: 8px 0 12px; overflow-wrap: anywhere; color: #36566f; font-size: 10px; }
+
+@media (max-width: 700px) {
+  .admin-command-mcp-dialog { width: calc(100vw - 16px); max-height: calc(100vh - 16px); }
+  .admin-command-mcp-item > header { align-items: flex-start; flex-direction: column; }
+  .admin-command-mcp-item > header code { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .admin-command-mcp-actions { align-items: flex-start; flex-direction: column; }
+}
+
 .admin-knowledge-create-modal {
   position: relative;
   width: min(860px, calc(100vw - 48px));
