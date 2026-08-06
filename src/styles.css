@@ -6715,15 +6715,31 @@ button.active > .automation-selection-check::after {
 
 .job-detail-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 20px 20px 14px 24px;
   border-bottom: 1px solid #e5e7eb;
 }
+.job-detail-heading { min-width: 0; flex: 1; }
 .job-detail-header span { color: #64748b; font-size: 12px; font-weight: 700; }
 .job-detail-header h2 { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 20px; line-height: 28px; }
-.job-detail-body { min-height: 0; padding: 20px 24px calc(24px + env(safe-area-inset-bottom)); overflow-y: auto; }
+.job-detail-body { min-height: 0; flex: 1; padding: 20px 24px calc(24px + env(safe-area-inset-bottom)); overflow-y: auto; }
+
+.job-run-back {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  margin-left: -10px;
+  color: #475569;
+  border: 0;
+  border-radius: 6px;
+  place-items: center;
+  background: transparent;
+}
+.job-run-back:hover { background: #f1f5f9; }
+.job-run-back svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
 
 .job-detail-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .job-detail-actions button {
@@ -6753,6 +6769,168 @@ button.active > .automation-selection-check::after {
 .job-detail-history { margin-top: 22px; padding-top: 18px; border-top: 1px solid #e5e7eb; }
 .job-detail-history h3 { margin: 0 0 12px; font-size: 15px; }
 .job-detail-history .job-output-run { padding: 14px 0; }
+
+.job-run-list { display: grid; gap: 6px; }
+.job-run-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.job-run-row:hover { background: #f8fafc; }
+.job-run-row.selected { border-color: #bbf7d0; background: #f0fdf4; }
+.job-run-open {
+  display: grid;
+  min-width: 0;
+  min-height: 64px;
+  grid-template-columns: 10px minmax(0, 1fr) 18px;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 8px;
+  color: #1e293b;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  background: transparent;
+}
+.job-run-open > svg { width: 18px; height: 18px; color: #94a3b8; fill: none; stroke: currentColor; stroke-width: 2; }
+.job-run-status-dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 3px #fef3c7; }
+.job-run-status-dot.completed { background: #16a34a; box-shadow: 0 0 0 3px #dcfce7; }
+.job-run-status-dot.failed,
+.job-run-status-dot.cancelled { background: #dc2626; box-shadow: 0 0 0 3px #fee2e2; }
+.job-run-copy { min-width: 0; }
+.job-run-copy strong,
+.job-run-copy small,
+.job-run-copy > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-run-copy strong { font-size: 13px; font-variant-numeric: tabular-nums; line-height: 20px; }
+.job-run-copy small { margin-top: 1px; color: #64748b; font-size: 12px; line-height: 18px; }
+.job-run-copy > span { margin-top: 3px; color: #475569; font-size: 13px; line-height: 19px; }
+.job-run-select {
+  display: grid;
+  width: 44px;
+  min-height: 44px;
+  align-self: center;
+  color: #15803d;
+  border: 0;
+  border-radius: 6px;
+  place-items: center;
+  background: transparent;
+}
+.job-run-select:hover { background: rgba(22, 163, 74, .08); }
+
+.job-run-select .automation-selection-check,
+.job-run-file-option .automation-selection-check {
+  position: relative;
+  display: inline-block;
+  border: 1px solid #94a3b8;
+  background: #ffffff;
+}
+.job-run-select .automation-selection-check.all,
+.job-run-select .automation-selection-check.partial,
+.job-run-file-option .automation-selection-check.all { border-color: #16a34a; background: #16a34a; }
+.job-run-select .automation-selection-check.all::after,
+.job-run-file-option .automation-selection-check.all::after {
+  position: absolute;
+  width: 4px;
+  height: 7px;
+  border: solid #ffffff;
+  border-width: 0 1.5px 1.5px 0;
+  content: "";
+  inset: 3px auto auto 5px;
+  transform: rotate(45deg);
+}
+.job-run-select .automation-selection-check.partial::after {
+  position: absolute;
+  width: 7px;
+  height: 1.5px;
+  content: "";
+  inset: 6px auto auto 4px;
+  border-radius: 1px;
+  background: #ffffff;
+}
+
+.job-run-detail-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.job-run-detail-actions button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font-weight: 700;
+}
+.job-run-detail-actions button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.job-run-detail-actions .job-detail-primary { color: #ffffff; border-color: #111827; background: #111827; }
+.job-run-detail-actions button[aria-pressed="true"] { color: #166534; border-color: #86efac; background: #f0fdf4; }
+.job-run-detail-actions button:disabled { cursor: not-allowed; opacity: .45; }
+.job-run-detail-actions button:not(:disabled):hover { border-color: #94a3b8; background: #f8fafc; }
+.job-run-detail-actions .job-detail-primary:not(:disabled):hover { border-color: #1f2937; background: #1f2937; }
+
+.job-run-detail-meta { display: flex; align-items: center; gap: 10px; margin: 18px 0 12px; color: #64748b; font-size: 12px; }
+.job-run-status { padding: 3px 8px; color: #92400e; border-radius: 999px; background: #fef3c7; font-weight: 700; }
+.job-run-status.completed { color: #166534; background: #dcfce7; }
+.job-run-status.failed,
+.job-run-status.cancelled { color: #991b1b; background: #fee2e2; }
+.job-run-detail-content { min-width: 0; padding: 4px 0 8px; overflow-wrap: anywhere; }
+
+.job-run-files { margin-top: 20px; padding-top: 18px; border-top: 1px solid #e5e7eb; }
+.job-run-files h3 { margin: 0 0 10px; font-size: 15px; }
+.job-run-file-option {
+  position: relative;
+  display: grid;
+  min-height: 44px;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.job-run-file-option:hover { background: #f8fafc; }
+.job-run-file-option input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.job-run-file-option:focus-within { outline: 2px solid #2563eb; outline-offset: 1px; }
+.job-run-file-option > span:last-child { min-width: 0; overflow-wrap: anywhere; color: #334155; font-size: 13px; }
+
+.job-download-success { margin: 14px 0 0; color: #166534; font-size: 13px; line-height: 20px; }
+.job-download-bar {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) auto auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 -8px 20px rgba(15, 23, 42, .06);
+}
+.job-download-bar > div { min-width: 0; }
+.job-download-bar strong,
+.job-download-bar span { display: block; }
+.job-download-bar strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1e293b; font-size: 13px; }
+.job-download-bar span { margin-top: 2px; color: #64748b; font-size: 12px; }
+.job-download-bar > button,
+.job-download-confirm {
+  min-height: 44px;
+  padding: 0 12px;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font-weight: 700;
+}
+.job-download-bar > button:hover { background: #f8fafc; }
+.job-download-bar .job-download-submit,
+.job-download-confirm { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: #ffffff; border-color: #111827; background: #111827; }
+.job-download-submit svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.job-download-bar button:disabled,
+.job-download-confirm:disabled { cursor: not-allowed; opacity: .45; }
+.job-download-confirm:not(:disabled):hover { background: #1f2937; }
 .job-detail-delete {
   display: inline-flex;
   min-height: 44px;
@@ -6794,11 +6972,17 @@ button.active > .automation-selection-check::after {
   .job-detail-body { padding-inline: 16px; }
   .job-detail-actions { grid-template-columns: 1fr; }
   .job-detail-actions .job-detail-primary { grid-column: auto; }
+  .job-run-copy > span { white-space: normal; }
+  .job-run-detail-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .job-download-bar { grid-template-columns: minmax(0, 1fr) auto auto; padding-inline: 12px; }
+  .job-download-bar > div { grid-column: 1 / -1; }
+  .job-download-bar > button:first-of-type { margin-right: auto; }
   .job-detail-meta > div { grid-template-columns: 88px minmax(0, 1fr); gap: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .job-detail-drawer { animation: none; }
   .automation-job-card,
-  .automation-template-card { transition: none; }
+  .automation-template-card,
+  .job-run-row { transition: none; }
 }

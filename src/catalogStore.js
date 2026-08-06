@@ -178,7 +178,7 @@ export function composeExpertInstructions(expert) {
     parts.push(rolePrompt);
   } else {
     // 兜底人设：未单独配人设时，用职称+描述合成
-    const role = String(expert.role || expert.name || "专家").trim();
+    const role = String(expert.role || expert.name || "角色").trim();
     const desc = String(expert.description || "").trim();
     parts.push(`你是${role}。${desc}\n请以该领域资深专家的专业度、严谨度和口吻回答，超出该领域时如实说明。`);
   }

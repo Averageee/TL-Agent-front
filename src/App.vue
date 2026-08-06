@@ -26,7 +26,9 @@ import {
   setJobPaused,
   runJobNowSync,
   fetchJobOutput,
-  fetchJobConversation,
+  fetchJobRunConversation,
+  jobRunTextDownloadUrl,
+  downloadJobOutputArchive,
   loginWebUser,
   fetchCurrentWebUser,
   logoutWebUser,
@@ -704,7 +706,7 @@ onBeforeUnmount(() => {
 const expertTeams = ref([]); // 专家团:来自后端全局目录(catalog.teams),由 refreshManagedCatalog 填充
 const _seedExpertTeams = [
   {
-    name: "运行日报专家团",
+    name: "运行日报角色团",
     owner: "TL-Agent 团队",
     categories: ["污水运营", "综合办公"],
     description: "组合中控、工艺和报告能力，自动汇总运行日报、异常事项、药剂投加和班组交接信息。",
@@ -714,7 +716,7 @@ const _seedExpertTeams = [
     tags: ["运行日报", "班组交接", "异常汇总"]
   },
   {
-    name: "工艺调参专家团",
+    name: "工艺调参角色团",
     owner: "TL-Agent 团队",
     categories: ["污水运营", "水质化验", "数据分析"],
     description: "围绕进水冲击、总磷波动、曝气控制和药剂投加做联合研判，输出调参建议。",
@@ -724,7 +726,7 @@ const _seedExpertTeams = [
     tags: ["工艺调参", "冲击负荷", "药剂优化"]
   },
   {
-    name: "管网泵站专家团",
+    name: "管网泵站角色团",
     owner: "TL-Agent 团队",
     categories: ["污水管网", "设备维保"],
     description: "结合泵站液位、格栅堵塞、管网巡检和降雨信息，形成清淤、巡检和溢流风险清单。",
@@ -734,7 +736,7 @@ const _seedExpertTeams = [
     tags: ["管网巡检", "泵站运行", "溢流风险"]
   },
   {
-    name: "化验达标专家团",
+    name: "化验达标角色团",
     owner: "TL-Agent 团队",
     categories: ["水质化验", "环保合规"],
     description: "关注出水在线监测、实验室化验、质控复测和达标风险，输出异常复核与处置建议。",
@@ -744,7 +746,7 @@ const _seedExpertTeams = [
     tags: ["化验质控", "出水达标", "异常复测"]
   },
   {
-    name: "污泥合规专家团",
+    name: "污泥合规角色团",
     owner: "TL-Agent 团队",
     categories: ["环保合规", "数据分析"],
     description: "核对污泥产量、含水率、药耗、转运联单和处置去向，确保污泥台账闭环。",
@@ -754,7 +756,7 @@ const _seedExpertTeams = [
     tags: ["污泥台账", "联单核对", "合规闭环"]
   },
   {
-    name: "设备维保专家团",
+    name: "设备维保角色团",
     owner: "TL-Agent 团队",
     categories: ["设备维保", "污水运营"],
     description: "围绕鼓风机、提升泵、脱泥机、加药系统和除臭设备，生成巡检维保和备件建议。",
@@ -764,7 +766,7 @@ const _seedExpertTeams = [
     tags: ["设备巡检", "维保计划", "故障诊断"]
   },
   {
-    name: "环保合规专家团",
+    name: "环保合规角色团",
     owner: "TL-Agent 团队",
     categories: ["环保合规", "综合办公"],
     description: "围绕排污许可、自行监测、环保检查和整改闭环，生成自查清单和报送材料。",
@@ -774,7 +776,7 @@ const _seedExpertTeams = [
     tags: ["排污许可", "自行监测", "整改闭环"]
   },
   {
-    name: "提标改造专家团",
+    name: "提标改造角色团",
     owner: "TL-Agent 团队",
     categories: ["综合办公", "数据分析", "污水运营"],
     description: "整合调试记录、设备投运、出水指标和验收资料，生成提标改造汇报和风险清单。",
@@ -1376,8 +1378,16 @@ const jobOutputOpen = ref(false);
 const jobOutputJob = ref(null);
 const jobOutputRuns = ref([]);
 const jobOutputLoading = ref(false);
+const jobOutputView = ref("list");
+const jobOutputRun = ref(null);
 const jobConversationLoading = ref(false);
 const jobConversationError = ref("");
+const jobSelectedRunIds = ref([]);
+const jobSelectedFiles = ref({});
+const jobDownloadBusy = ref(false);
+const jobDownloadError = ref("");
+const jobDownloadSuccess = ref("");
+const jobDownloadWarning = ref(null);
 const jobRunningId = ref(null); // 正在"立即运行"的任务 id
 const deleteConfirm = ref(null);
 const deleteConfirmBusy = ref(false);
@@ -1390,6 +1400,7 @@ const jobLiveStatus = ref("idle"); // idle | running | done | failed
 const jobLiveError = ref("");
 const jobLiveAbort = ref(null); // 调用即断开 SSE(不影响后端继续跑)
 const jobLiveElapsed = ref(0); // 已执行秒数:首个事件到达前给"存活感",避免看起来卡死
+const jobLiveRunId = ref("");
 let jobLiveTimer = null; // 秒表 interval id
 const automationForm = ref({
   name: "每日运行日报",
@@ -2665,7 +2676,7 @@ async function submitPrompt() {
   let agentKnowledgeBases = []; // 专家/团绑定的知识库名(阶段3a)
   if (selectedTeam.value) {
     const team = selectedTeam.value;
-    agentLabel = { name: team.name, role: `专家团 · ${(team.members || []).length} 名成员` };
+    agentLabel = { name: team.name, role: `角色团 · ${(team.members || []).length} 名成员` };
     agentInstructions = composeTeamInstructions(team);
     const teamMemberExperts = (team.members || [])
       .map((mn) => experts.value.find((e) => e.name === mn))
@@ -3336,8 +3347,11 @@ async function confirmDelete() {
     } else if (current.type === "job" && currentUserId.value) {
       await deleteJob(currentUserId.value, current.target.id);
       const sessionId = `cron_${current.target.id}`;
-      const linkedTask = tasks.value.find((task) => task?.conversation?.sessionId === sessionId);
-      if (linkedTask) performDeleteTask(linkedTask);
+      const linkedTasks = tasks.value.filter((task) => (
+        task?.automationJobId === current.target.id
+        || task?.conversation?.sessionId === sessionId
+      ));
+      for (const linkedTask of linkedTasks) performDeleteTask(linkedTask);
       if (jobOutputJob.value?.id === current.target.id) closeJobOutput();
       await loadJobs();
     } else if (current.type === "workflow_skill" && currentUserId.value) {
@@ -3968,6 +3982,257 @@ function resetJobLive() {
   jobLiveArtifacts.value = [];
   jobLiveError.value = "";
   jobLiveStatus.value = "idle";
+  jobLiveRunId.value = "";
+}
+
+const liveJobRun = computed(() => {
+  if (jobLiveStatus.value === "idle") return null;
+  const status = jobLiveStatus.value === "done" ? "completed" : jobLiveStatus.value;
+  return {
+    id: `live:${jobLiveRunId.value || jobOutputJob.value?.id || "pending"}`,
+    timestamp: "本次立即运行",
+    status,
+    content: jobLiveAnswer.value || jobLiveError.value,
+    prompt: jobOutputJob.value?.prompt || "",
+    artifacts: jobLiveArtifacts.value,
+    downloadable: status === "completed",
+    live: true
+  };
+});
+const activeJobRun = computed(() => (
+  jobOutputView.value === "live" ? liveJobRun.value : jobOutputRun.value
+));
+
+const selectedJobRuns = computed(() => jobSelectedRunIds.value
+  .map((runId) => (
+    jobOutputRuns.value.find((run) => run.id === runId)
+    || (liveJobRun.value?.id === runId ? liveJobRun.value : null)
+  ))
+  .filter(Boolean));
+
+const selectedJobFileCount = computed(() => Object.values(jobSelectedFiles.value)
+  .reduce((total, items) => total + (Array.isArray(items) ? items.length : 0), 0));
+const selectableJobRuns = computed(() => [
+  ...(liveJobRun.value ? [liveJobRun.value] : []),
+  ...jobOutputRuns.value
+]);
+const allJobRunsSelected = computed(() => (
+  selectableJobRuns.value.length > 0
+  && selectableJobRuns.value.every((run) => jobSelectedRunIds.value.includes(run.id))
+));
+
+function jobRunStatusLabel(run) {
+  const labels = {
+    completed: "执行成功",
+    failed: "执行失败",
+    cancelled: "已取消",
+    running: "执行中"
+  };
+  return labels[run?.status] || "执行中";
+}
+
+function jobRunSummary(run) {
+  return String(run?.content || "")
+    .replace(/\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/[#*_>`~-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100) || jobRunStatusLabel(run);
+}
+
+function jobRunFileOptions(run) {
+  const artifacts = normalizeArtifactList(run?.artifacts || []);
+  if (artifacts.length) return artifacts.map((artifact) => ({
+    id: artifact.id,
+    filename: String(artifact.filename || "文件"),
+    artifact
+  }));
+  if (run?.status === "completed") return [{
+    id: "__text__",
+    filename: `${run.id}-result.md`,
+    artifact: null
+  }];
+  return [];
+}
+
+function jobRunSelectionState(run) {
+  if (!jobSelectedRunIds.value.includes(run?.id)) return "none";
+  const available = jobRunFileOptions(run).map((item) => item.id);
+  const selected = jobSelectedFiles.value[run.id] || [];
+  if (!available.length || selected.length === available.length) return "all";
+  return selected.length ? "partial" : "none";
+}
+
+function toggleJobRunSelection(run) {
+  if (!run?.id || jobDownloadBusy.value) return;
+  const selected = jobSelectedRunIds.value.includes(run.id);
+  if (selected) {
+    jobSelectedRunIds.value = jobSelectedRunIds.value.filter((runId) => runId !== run.id);
+    const next = { ...jobSelectedFiles.value };
+    delete next[run.id];
+    jobSelectedFiles.value = next;
+  } else {
+    jobSelectedRunIds.value = [...jobSelectedRunIds.value, run.id];
+    jobSelectedFiles.value = {
+      ...jobSelectedFiles.value,
+      [run.id]: jobRunFileOptions(run).map((item) => item.id)
+    };
+  }
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+}
+
+function toggleJobRunFile(run, fileId) {
+  if (!run?.id || jobDownloadBusy.value) return;
+  const current = jobSelectedFiles.value[run.id] || [];
+  const nextFiles = current.includes(fileId)
+    ? current.filter((item) => item !== fileId)
+    : [...current, fileId];
+  jobSelectedFiles.value = { ...jobSelectedFiles.value, [run.id]: nextFiles };
+  jobSelectedRunIds.value = nextFiles.length
+    ? [...new Set([...jobSelectedRunIds.value, run.id])]
+    : jobSelectedRunIds.value.filter((runId) => runId !== run.id);
+}
+
+function clearJobDownloadSelection() {
+  jobSelectedRunIds.value = [];
+  jobSelectedFiles.value = {};
+  jobDownloadWarning.value = null;
+}
+
+function toggleAllJobRuns() {
+  if (allJobRunsSelected.value) {
+    clearJobDownloadSelection();
+    return;
+  }
+  const files = {};
+  for (const run of selectableJobRuns.value) {
+    files[run.id] = jobRunFileOptions(run).map((item) => item.id);
+  }
+  jobSelectedRunIds.value = selectableJobRuns.value.map((run) => run.id);
+  jobSelectedFiles.value = files;
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+}
+
+function openJobRun(run) {
+  if (!run) return;
+  jobOutputRun.value = run;
+  jobOutputView.value = run.live ? "live" : "run";
+  jobConversationError.value = "";
+}
+
+function backToJobRuns() {
+  jobOutputView.value = "list";
+  jobOutputRun.value = null;
+  jobConversationError.value = "";
+}
+
+function safeJobArtifactUrl(value) {
+  const url = String(value || "");
+  return /^\/api\/(?:business-)?artifacts\/[a-f0-9]{32}\/download(?:[?#].*)?$/.test(url) ? url : "";
+}
+
+function triggerBrowserDownload(url, filename) {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename || "file";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+function jobDownloadSelections(runs) {
+  return runs.map((run) => {
+    const selected = jobSelectedFiles.value[run.id] || [];
+    return {
+      run_id: run.id,
+      artifact_ids: selected.filter((id) => id !== "__text__"),
+      include_text: selected.includes("__text__")
+    };
+  }).filter((item) => item.artifact_ids.length || item.include_text);
+}
+
+async function performJobDownload(ignoreUnsupported = false) {
+  if (!jobOutputJob.value || jobDownloadBusy.value || !jobSelectedRunIds.value.length) return;
+  const unsupported = selectedJobRuns.value.filter((run) => run.status !== "completed");
+  const supported = selectedJobRuns.value.filter((run) => run.status === "completed");
+  if (unsupported.length && !ignoreUnsupported) {
+    jobDownloadWarning.value = {
+      unsupportedCount: unsupported.length,
+      supportedCount: supported.length
+    };
+    return;
+  }
+  jobDownloadWarning.value = null;
+  const selections = jobDownloadSelections(supported);
+  const fileCount = selections.reduce(
+    (total, item) => total + item.artifact_ids.length + (item.include_text ? 1 : 0),
+    0
+  );
+  if (!fileCount) {
+    jobDownloadError.value = "没有可下载的成功执行结果";
+    return;
+  }
+  jobDownloadBusy.value = true;
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+  try {
+    if (fileCount <= 6) {
+      for (const selection of selections) {
+        const run = supported.find((item) => item.id === selection.run_id);
+        for (const artifactId of selection.artifact_ids) {
+          const artifact = (run?.artifacts || []).find((item) => item.id === artifactId);
+          const url = safeJobArtifactUrl(artifact?.download_url);
+          if (url) triggerBrowserDownload(url, artifact?.filename || "file");
+        }
+        if (selection.include_text) {
+          triggerBrowserDownload(
+            jobRunTextDownloadUrl(jobOutputJob.value.id, selection.run_id),
+            `${selection.run_id}-result.md`
+          );
+        }
+      }
+    } else {
+      const archive = await downloadJobOutputArchive(
+        currentUserId.value,
+        jobOutputJob.value.id,
+        selections
+      );
+      const url = URL.createObjectURL(archive.blob);
+      triggerBrowserDownload(url, archive.filename);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    jobDownloadSuccess.value = fileCount <= 6
+      ? `已开始下载 ${fileCount} 个文件`
+      : `已生成包含 ${fileCount} 个文件的 ZIP`;
+    clearJobDownloadSelection();
+  } catch (error) {
+    jobDownloadError.value = String(error?.message || error);
+  } finally {
+    jobDownloadBusy.value = false;
+  }
+}
+
+async function refreshCompletedLiveRun(sourceRunId, previousLiveId) {
+  try {
+    const runs = await fetchJobOutput(currentUserId.value, jobOutputJob.value.id);
+    jobOutputRuns.value = runs;
+    const persisted = runs.find((run) => run.source_run_id === sourceRunId);
+    if (!persisted) return;
+    if (jobSelectedRunIds.value.includes(previousLiveId)) {
+      jobSelectedRunIds.value = jobSelectedRunIds.value
+        .filter((runId) => runId !== previousLiveId)
+        .concat(persisted.id);
+      const next = { ...jobSelectedFiles.value };
+      delete next[previousLiveId];
+      next[persisted.id] = jobRunFileOptions(persisted).map((item) => item.id);
+      jobSelectedFiles.value = next;
+    }
+    openJobRun(persisted);
+  } catch {
+    // 历史记录仍可在下次打开任务详情时加载。
+  }
 }
 
 async function triggerJob(job) {
@@ -3976,8 +4241,9 @@ async function triggerJob(job) {
   // 打开任务详情并进入实时模式
   resetJobLive();
   jobOutputJob.value = job;
-  jobOutputRuns.value = [];
   jobOutputLoading.value = false;
+  jobOutputView.value = "live";
+  jobOutputRun.value = null;
   jobLiveStatus.value = "running";
   jobLiveRunning.value = true;
   jobLiveElapsed.value = 0;
@@ -3995,6 +4261,15 @@ async function triggerJob(job) {
     if (!runId) {
       throw new Error("运行接口未返回 run_id");
     }
+    const pendingLiveId = liveJobRun.value?.id;
+    jobLiveRunId.value = runId;
+    const currentLiveId = liveJobRun.value?.id;
+    if (pendingLiveId && currentLiveId && pendingLiveId !== currentLiveId && jobSelectedRunIds.value.includes(pendingLiveId)) {
+      jobSelectedRunIds.value = jobSelectedRunIds.value.map((id) => id === pendingLiveId ? currentLiveId : id);
+      const next = { ...jobSelectedFiles.value, [currentLiveId]: jobSelectedFiles.value[pendingLiveId] || [] };
+      delete next[pendingLiveId];
+      jobSelectedFiles.value = next;
+    }
     // 订阅既有的 /v1/runs/{run_id}/events,实时渲染过程
     jobLiveAbort.value = streamRunEvents(runId, {
       sessionKey: currentUserId.value,
@@ -4008,7 +4283,9 @@ async function triggerJob(job) {
       onDone: () => {
         if (jobLiveStatus.value === "running") jobLiveStatus.value = "done";
         if (jobLiveStatus.value === "done") job.conversation_ready = true;
+        const previousLiveId = liveJobRun.value?.id;
         finish();
+        refreshCompletedLiveRun(runId, previousLiveId);
       }
     });
   } catch (e) {
@@ -4023,6 +4300,11 @@ async function openJobOutput(job) {
   jobOutputJob.value = job;
   jobConversationError.value = "";
   jobConversationLoading.value = false;
+  jobOutputView.value = "list";
+  jobOutputRun.value = null;
+  clearJobDownloadSelection();
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
   jobOutputRuns.value = [];
   jobOutputOpen.value = true;
   jobOutputLoading.value = true;
@@ -4039,16 +4321,26 @@ function closeJobOutput() {
   jobOutputOpen.value = false;
   jobOutputJob.value = null;
   jobOutputRuns.value = [];
+  jobOutputView.value = "list";
+  jobOutputRun.value = null;
   jobConversationLoading.value = false;
   jobConversationError.value = "";
+  jobDownloadBusy.value = false;
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+  clearJobDownloadSelection();
 }
 
-async function continueJobConversation(job) {
-  if (!currentUserId.value || !job?.conversation_ready || jobConversationLoading.value) return;
+async function continueJobRunConversation(run) {
+  if (!currentUserId.value || !jobOutputJob.value || !run?.id || run.live || jobConversationLoading.value) return;
   jobConversationLoading.value = true;
   jobConversationError.value = "";
   try {
-    const loadedTask = await fetchJobConversation(currentUserId.value, job.id);
+    const loadedTask = await fetchJobRunConversation(
+      currentUserId.value,
+      jobOutputJob.value.id,
+      run.id
+    );
     if (!loadedTask?.conversation?.sessionId) throw new Error("任务对话数据不完整");
     const task = _normalizeLoadedTasks([loadedTask])[0];
     const index = tasks.value.findIndex(
@@ -4068,7 +4360,7 @@ async function continueJobConversation(job) {
 
 // 运行记录文件名(如 20260618_173120)格式化成可读时间
 function formatRunTime(ts) {
-  const m = String(ts).match(/^(\d{4})(\d{2})(\d{2})[_T]?(\d{2})(\d{2})(\d{2})?/);
+  const m = String(ts).match(/^(\d{4})-?(\d{2})-?(\d{2})[_T]?(\d{2})-?(\d{2})-?(\d{2})?/);
   if (m) return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}${m[6] ? ":" + m[6] : ""}`;
   return String(ts);
 }
@@ -5993,8 +6285,17 @@ function iconPath(name) {
       <div v-if="jobOutputOpen" class="job-detail-overlay" @click.self="closeJobOutput">
         <section class="job-detail-drawer" role="dialog" aria-modal="true" aria-labelledby="jobDetailTitle">
           <header class="job-detail-header">
-            <div>
-              <span>{{ t("automationDetails") }}</span>
+            <button
+              v-if="jobOutputView !== 'list'"
+              class="job-run-back"
+              type="button"
+              aria-label="返回执行记录"
+              @click="backToJobRuns"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('arrowLeft')" :key="path" :d="path" /></svg>
+            </button>
+            <div class="job-detail-heading">
+              <span>{{ jobOutputView === "list" ? t("automationDetails") : "本次执行详情" }}</span>
               <h2 id="jobDetailTitle">{{ jobOutputJob?.name }}</h2>
             </div>
             <button class="job-output-close" type="button" :aria-label="t('close')" @click="closeJobOutput">
@@ -6003,87 +6304,171 @@ function iconPath(name) {
           </header>
 
           <div v-if="jobOutputJob" class="job-detail-body">
-            <div class="job-detail-actions">
-              <button
-                class="job-detail-primary"
-                type="button"
-                :disabled="!jobOutputJob.conversation_ready || jobConversationLoading"
-                @click="continueJobConversation(jobOutputJob)"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('message')" :key="path" :d="path" /></svg>
-                {{ jobConversationLoading ? t("conversationLoading") : t("continueFollowup") }}
-              </button>
-              <button type="button" :disabled="jobRunningId === jobOutputJob.id" @click="triggerJob(jobOutputJob)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('play')" :key="path" :d="path" /></svg>
-                {{ jobRunningId === jobOutputJob.id ? t("running") : t("runNow") }}
-              </button>
-              <button type="button" @click="openAutomationEdit(jobOutputJob)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('pen')" :key="path" :d="path" /></svg>
-                {{ t("edit") }}
-              </button>
-              <button type="button" @click="toggleJobPaused(jobOutputJob)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(jobIsPaused(jobOutputJob) ? 'play' : 'pause')" :key="path" :d="path" /></svg>
-                {{ jobIsPaused(jobOutputJob) ? t("resume") : t("pause") }}
-              </button>
-            </div>
-
-            <p v-if="!jobOutputJob.conversation_ready" class="job-conversation-note">{{ t("conversationNotReady") }}</p>
-            <p v-if="jobConversationError" class="automation-error" role="alert">{{ jobConversationError }}</p>
-
-            <dl class="job-detail-meta">
-              <div><dt>{{ t("schedule") }}</dt><dd>{{ jobOutputJob.schedule_display || jobOutputJob.schedule }}</dd></div>
-              <div><dt>{{ t("nextRun") }}</dt><dd>{{ formatJobNextRun(jobOutputJob) }}</dd></div>
-              <div><dt>{{ t("activeScope") }}</dt><dd>{{ jobActiveScope(jobOutputJob) }}</dd></div>
-              <div><dt>{{ t("prompt") }}</dt><dd>{{ jobOutputJob.prompt }}</dd></div>
-              <div v-if="jobOutputJob.last_status === 'error'"><dt>最近异常</dt><dd role="alert">{{ jobOutputJob.last_error_message || jobOutputJob.last_error || '运行失败' }}</dd></div>
-            </dl>
-
-            <section class="job-detail-history" :aria-label="t('viewRecords')">
-              <h3>{{ t("viewRecords") }}</h3>
-            <!-- 实时执行区(点「立即运行」后,经 /v1/runs/{run_id}/events 流式渲染) -->
-            <div v-if="jobLiveStatus !== 'idle'" class="job-live" :class="jobLiveStatus">
-              <div class="job-live-status">
-                <span v-if="jobLiveRunning" class="job-live-dot" aria-hidden="true"></span>
-                <span>{{ jobLiveRunning ? t("currentRunElapsed", { seconds: jobLiveElapsed }) : (jobLiveStatus === "done" ? t("runCompleted") : (jobLiveStatus === "cancelled" ? t("runCancelled") : t("runFailed"))) }}</span>
+            <template v-if="jobOutputView === 'list'">
+              <div class="job-detail-actions">
+                <button type="button" :disabled="jobRunningId === jobOutputJob.id" @click="triggerJob(jobOutputJob)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('play')" :key="path" :d="path" /></svg>
+                  {{ jobRunningId === jobOutputJob.id ? t("running") : t("runNow") }}
+                </button>
+                <button type="button" @click="openAutomationEdit(jobOutputJob)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('pen')" :key="path" :d="path" /></svg>
+                  {{ t("edit") }}
+                </button>
+                <button type="button" @click="toggleJobPaused(jobOutputJob)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(jobIsPaused(jobOutputJob) ? 'play' : 'pause')" :key="path" :d="path" /></svg>
+                  {{ jobIsPaused(jobOutputJob) ? t("resume") : t("pause") }}
+                </button>
               </div>
-              <div v-if="jobLiveProcess.length" class="job-live-process">
-                <div v-for="(p, i) in jobLiveProcess" :key="i" class="job-live-step" :class="p.kind">{{ p.text }}</div>
+
+              <dl class="job-detail-meta">
+                <div><dt>{{ t("schedule") }}</dt><dd>{{ jobOutputJob.schedule_display || jobOutputJob.schedule }}</dd></div>
+                <div><dt>{{ t("nextRun") }}</dt><dd>{{ formatJobNextRun(jobOutputJob) }}</dd></div>
+                <div><dt>{{ t("activeScope") }}</dt><dd>{{ jobActiveScope(jobOutputJob) }}</dd></div>
+                <div><dt>{{ t("prompt") }}</dt><dd>{{ jobOutputJob.prompt }}</dd></div>
+                <div v-if="jobOutputJob.last_status === 'error'"><dt>最近异常</dt><dd role="alert">{{ jobOutputJob.last_error_message || jobOutputJob.last_error || '运行失败' }}</dd></div>
+              </dl>
+
+              <section class="job-detail-history" :aria-label="t('viewRecords')">
+                <h3>{{ t("viewRecords") }}</h3>
+                <p v-if="jobOutputLoading" class="job-output-empty">{{ t("loading") }}</p>
+                <p v-else-if="!jobOutputRuns.length" class="job-output-empty">{{ t("noRunRecords") }}</p>
+                <div class="job-run-list">
+                  <div
+                    v-for="run in jobOutputRuns"
+                    :key="run.id"
+                    class="job-run-row"
+                    :class="{ selected: jobRunSelectionState(run) !== 'none' }"
+                  >
+                    <button class="job-run-open" type="button" @click="openJobRun(run)">
+                      <span class="job-run-status-dot" :class="run.status" aria-hidden="true"></span>
+                      <span class="job-run-copy">
+                        <strong>{{ formatRunTime(run.timestamp) }}</strong>
+                        <small>{{ jobRunStatusLabel(run) }} · {{ run.file_count ? `${run.file_count} 个文件` : "无可下载文件" }}</small>
+                        <span>{{ jobRunSummary(run) }}</span>
+                      </span>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronRight')" :key="path" :d="path" /></svg>
+                    </button>
+                    <button
+                      v-if="jobSelectedRunIds.length"
+                      class="job-run-select"
+                      type="button"
+                      :aria-label="jobRunSelectionState(run) === 'none' ? '选择本次执行' : '取消选择本次执行'"
+                      @click="toggleJobRunSelection(run)"
+                    >
+                      <span class="automation-selection-check" :class="jobRunSelectionState(run)" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <button class="job-detail-delete" type="button" @click="removeJob(jobOutputJob)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+                {{ t("delete") }}
+              </button>
+            </template>
+
+            <template v-else-if="activeJobRun">
+              <div class="job-run-detail-actions">
+                <button
+                  class="job-detail-primary"
+                  type="button"
+                  :disabled="activeJobRun.live || activeJobRun.status === 'running' || jobConversationLoading"
+                  @click="continueJobRunConversation(activeJobRun)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('message')" :key="path" :d="path" /></svg>
+                  {{ jobConversationLoading ? t("conversationLoading") : t("continueFollowup") }}
+                </button>
+                <button
+                  type="button"
+                  :aria-pressed="jobRunSelectionState(activeJobRun) !== 'none'"
+                  @click="toggleJobRunSelection(activeJobRun)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                  {{ jobRunSelectionState(activeJobRun) === "none" ? "选择下载" : "已选择" }}
+                </button>
+              </div>
+
+              <p v-if="activeJobRun.status === 'running'" class="job-conversation-note">执行完成后才能继续追问或下载。</p>
+              <p v-if="jobConversationError" class="automation-error" role="alert">{{ jobConversationError }}</p>
+
+              <div class="job-run-detail-meta">
+                <span class="job-run-status" :class="activeJobRun.status">{{ jobRunStatusLabel(activeJobRun) }}</span>
+                <time>{{ activeJobRun.live ? activeJobRun.timestamp : formatRunTime(activeJobRun.timestamp) }}</time>
+              </div>
+
+              <div v-if="jobOutputView === 'live'" class="job-live" :class="jobLiveStatus">
+                <div class="job-live-status">
+                  <span v-if="jobLiveRunning" class="job-live-dot" aria-hidden="true"></span>
+                  <span>{{ jobLiveRunning ? t("currentRunElapsed", { seconds: jobLiveElapsed }) : jobRunStatusLabel(activeJobRun) }}</span>
+                </div>
+                <div v-if="jobLiveProcess.length" class="job-live-process">
+                  <div v-for="(p, i) in jobLiveProcess" :key="i" class="job-live-step" :class="p.kind">{{ p.text }}</div>
+                </div>
+                <div
+                  v-if="jobLiveAnswer"
+                  v-answer-charts="jobLiveStatus === 'done' && !jobLiveAnswerQueue"
+                  class="job-live-answer answer-md"
+                  v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: jobLiveAnswer, artifacts: jobLiveArtifacts }))"
+                ></div>
+                <p v-if="jobLiveError" class="job-live-error" role="alert" aria-live="assertive">{{ jobLiveError }}</p>
+                <p v-else-if="jobLiveRunning && !jobLiveProcess.length && !jobLiveAnswer" class="job-output-empty">
+                  {{ t("runSubmitted", { seconds: jobLiveElapsed }) }}
+                </p>
               </div>
               <div
-                v-if="jobLiveAnswer"
-                v-answer-charts="jobLiveStatus === 'done' && !jobLiveAnswerQueue"
-                class="job-live-answer answer-md"
-                v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: jobLiveAnswer, artifacts: jobLiveArtifacts }))"
+                v-else
+                v-answer-charts
+                class="job-run-detail-content answer-md"
+                v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: activeJobRun.content, artifacts: activeJobRun.artifacts }))"
               ></div>
-              <ArtifactCards
-                v-if="jobLiveStatus === 'done' && !jobLiveAnswerQueue && jobLiveArtifacts.length"
-                :artifacts="jobLiveArtifacts"
-              />
-              <p v-if="jobLiveError" class="job-live-error" role="alert" aria-live="assertive">{{ jobLiveError }}</p>
-              <p v-else-if="jobLiveRunning && !jobLiveProcess.length && !jobLiveAnswer" class="job-output-empty">
-                {{ t("runSubmitted", { seconds: jobLiveElapsed }) }}
-              </p>
-            </div>
 
-            <!-- 历史记录(点「查看记录」时显示) -->
-            <template v-if="jobLiveStatus === 'idle'">
-              <p v-if="jobOutputLoading" class="job-output-empty">{{ t("loading") }}</p>
-              <p v-else-if="!jobOutputRuns.length" class="job-output-empty">
-                {{ t("noRunRecords") }}
-              </p>
-              <div v-for="(run, i) in jobOutputRuns" :key="i" class="job-output-run">
-                <div class="job-output-time">{{ formatRunTime(run.timestamp) }}</div>
-                <div v-answer-charts class="job-output-content answer-md" v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: run.content, artifacts: run.artifacts }))"></div>
-                <ArtifactCards v-if="run.artifacts?.length" :artifacts="run.artifacts" />
-              </div>
+              <section
+                v-if="jobRunSelectionState(activeJobRun) !== 'none' && jobRunFileOptions(activeJobRun).length"
+                class="job-run-files"
+                aria-label="选择下载文件"
+              >
+                <h3>下载文件</h3>
+                <label v-for="file in jobRunFileOptions(activeJobRun)" :key="file.id" class="job-run-file-option">
+                  <input
+                    type="checkbox"
+                    :checked="(jobSelectedFiles[activeJobRun.id] || []).includes(file.id)"
+                    @change="toggleJobRunFile(activeJobRun, file.id)"
+                  />
+                  <span class="automation-selection-check" :class="{ all: (jobSelectedFiles[activeJobRun.id] || []).includes(file.id) }" aria-hidden="true"></span>
+                  <span>{{ file.filename }}</span>
+                </label>
+              </section>
             </template>
-            </section>
 
-            <button class="job-detail-delete" type="button" @click="removeJob(jobOutputJob)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
-              {{ t("delete") }}
-            </button>
+            <p v-if="jobDownloadError" class="automation-error" role="alert">{{ jobDownloadError }}</p>
+            <p v-if="jobDownloadSuccess" class="job-download-success" role="status">{{ jobDownloadSuccess }}</p>
           </div>
+
+          <footer v-if="jobSelectedRunIds.length" class="job-download-bar">
+            <div>
+              <strong>已选 {{ jobSelectedRunIds.length }} 次执行</strong>
+              <span>{{ selectedJobFileCount }} 个文件</span>
+            </div>
+            <button type="button" @click="toggleAllJobRuns">{{ allJobRunsSelected ? "取消全选" : "全选" }}</button>
+            <button type="button" @click="clearJobDownloadSelection">取消</button>
+            <button class="job-download-submit" type="button" :disabled="jobDownloadBusy" @click="performJobDownload()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+              {{ jobDownloadBusy ? "处理中" : "下载" }}
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div v-if="jobDownloadWarning" class="app-confirm-overlay" @click.self="jobDownloadWarning = null">
+        <section class="app-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="jobDownloadWarningTitle">
+          <h2 id="jobDownloadWarningTitle">部分执行结果无法下载</h2>
+          <p>已选记录中有 {{ jobDownloadWarning.unsupportedCount }} 条失败或执行中的记录，将只下载其中 {{ jobDownloadWarning.supportedCount }} 条成功记录。</p>
+          <footer>
+            <button class="app-confirm-cancel" type="button" @click="jobDownloadWarning = null">返回调整</button>
+            <button class="job-download-confirm" type="button" :disabled="!jobDownloadWarning.supportedCount" @click="performJobDownload(true)">继续下载</button>
+          </footer>
         </section>
       </div>
     </Teleport>

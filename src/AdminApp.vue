@@ -90,8 +90,8 @@ const tabs = [
   { key: "business", label: "业务系统", icon: "database" },
   { key: "skills", label: "技能管理", icon: "box" },
   { key: "tools", label: "工具管理", icon: "bot" },
-  { key: "experts", label: "专家管理", icon: "user" },
-  { key: "teams", label: "专家团", icon: "user" },
+  { key: "experts", label: "角色管理", icon: "user" },
+  { key: "teams", label: "角色团", icon: "user" },
   { key: "knowledge", label: "知识库", icon: "database" },
   { key: "users", label: "用户管理", icon: "user" },
   { key: "conversations", label: "会话管理", icon: "message" },
@@ -1283,7 +1283,7 @@ async function submitMcp() {
     await refreshToolLists();
     toolAddMode.value = "";
     if (!res.tools_total) {
-      pluginReloadMsg.value = `已接入「${name}」，但暂未发现工具（服务可能未就绪，可稍后在专家里确认）。`;
+      pluginReloadMsg.value = `已接入「${name}」，但暂未发现工具（服务可能未就绪，可稍后在角色里确认）。`;
     }
   } catch (e) {
     mcpAddError.value = String((e && e.message) || e);
@@ -1473,7 +1473,7 @@ const teams = computed(() => adminCatalog.value.teams || []);
 function teamMemberProfile(name) {
   return experts.value.find((expert) => sameName(expert.name, name)) || {
     name,
-    role: "成员专家",
+    role: "成员角色",
     initials: makeInitials(name),
     color: "blue",
     enabled: true,
@@ -1531,7 +1531,7 @@ function saveTeam() {
   });
   if (!saved) return;
   if (!saved.members.length) {
-    catalogError.value = "专家团至少要选 1 名成员专家";
+    catalogError.value = "角色团至少要选 1 名成员角色";
     return;
   }
   const nextTeams = (adminCatalog.value.teams || []).filter(
@@ -1543,14 +1543,14 @@ function saveTeam() {
     knowledgeBases: adminCatalog.value.knowledgeBases,
     teams: [saved, ...nextTeams]
   });
-  pushLog("专家团已发布", `${saved.name} · ${saved.members.length} 名成员`);
+  pushLog("角色团已发布", `${saved.name} · ${saved.members.length} 名成员`);
   activeEditorDialog.value = "";
 }
 function removeTeam(team) {
   openDeleteConfirm({
-    title: "删除专家团",
+    title: "删除角色团",
     name: team.name,
-    detail: "删除后，前台将无法再召唤该专家团；成员专家本身不会被删除。",
+    detail: "删除后，前台将无法再召唤该角色团；成员角色本身不会被删除。",
     action: async () => {
       const nextTeams = (adminCatalog.value.teams || []).filter((t) => !sameName(t.name, team.name));
       saveCatalog({
@@ -1560,7 +1560,7 @@ function removeTeam(team) {
         teams: nextTeams
       });
       if (sameName(activeTeamName.value, team.name)) activeTeamName.value = nextTeams[0]?.name || "";
-      pushLog("专家团已删除", team.name);
+      pushLog("角色团已删除", team.name);
     }
   });
 }
@@ -2620,7 +2620,7 @@ const knowledgeVectorSuccessRate = computed(() => knowledgeBases.value.length
   ? Math.round((knowledgeReadyCount.value / knowledgeBases.value.length) * 100)
   : 0);
 const dashboardKpis = computed(() => [
-  { label: "已配置 Agent", value: dashboardSummary.value?.agents?.configured ?? "—", delta: `专家 ${dashboardSummary.value?.agents?.experts ?? 0} · 专家团 ${dashboardSummary.value?.agents?.teams ?? 0}`, icon: "bot", tone: "blue" },
+  { label: "已配置 Agent", value: dashboardSummary.value?.agents?.configured ?? "—", delta: `角色 ${dashboardSummary.value?.agents?.experts ?? 0} · 角色团 ${dashboardSummary.value?.agents?.teams ?? 0}`, icon: "bot", tone: "blue" },
   { label: "可用技能数", value: dashboardSummary.value?.skills?.available ?? "—", delta: "服务端实际可加载", icon: "spark", tone: "teal" },
   { label: "已登记数据库", value: dashboardSummary.value?.databases?.registered ?? "—", delta: "仅表示已配置，不等于在线", icon: "database", tone: "blue" },
   { label: "知识库文档数", value: dashboardSummary.value ? formatCompact(dashboardSummary.value.knowledge?.documents || 0) : "—", delta: `来自 ${dashboardSummary.value?.knowledge?.bases ?? 0} 个知识库`, icon: "file", tone: "cyan" },
@@ -2646,8 +2646,8 @@ const activeTitle = computed(() => {
   if (activeTab.value === "models") return modelCategoryTabs.value.find((item) => item.key === modelCategory.value)?.label || "模型管理";
   if (activeTab.value === "skills") return "技能管理";
   if (activeTab.value === "tools") return "工具管理";
-  if (activeTab.value === "experts") return "专家管理";
-  if (activeTab.value === "teams") return "专家团";
+  if (activeTab.value === "experts") return "角色管理";
+  if (activeTab.value === "teams") return "角色团";
   if (activeTab.value === "knowledge") return "知识库";
   if (activeTab.value === "databases") return "数据库管理";
   if (activeTab.value === "business") return "业务系统";
@@ -3814,7 +3814,7 @@ function saveExpert() {
   });
   selectedExpertName.value = saved.name;
   expertForm.value = cloneExpert(saved);
-  pushLog("专家已发布", `${saved.name} · ${saved.role}`);
+  pushLog("角色已发布", `${saved.name} · ${saved.role}`);
   closeEditorDialog();
 }
 
@@ -3831,17 +3831,17 @@ function toggleExpert(expert) {
     skills: adminCatalog.value.skills,
     experts: [updated, ...nextExperts]
   });
-  pushLog(updated.enabled ? "专家已启用" : "专家已停用", updated.name);
+  pushLog(updated.enabled ? "角色已启用" : "角色已停用", updated.name);
 }
 
 function removeExpert(expert) {
   const wasManaged = isManagedExpert(expert.name);
   openDeleteConfirm({
-    title: wasManaged ? "删除专家" : "还原专家",
+    title: wasManaged ? "删除角色" : "还原角色",
     name: expert.name,
     detail: wasManaged
-      ? "删除后，前台将无法再召唤该专家；已保存的历史对话不会被删除。"
-      : "该操作会移除后台覆盖配置，使专家回到系统默认状态。",
+      ? "删除后，前台将无法再召唤该角色；已保存的历史对话不会被删除。"
+      : "该操作会移除后台覆盖配置，使角色回到系统默认状态。",
     confirmText: wasManaged ? "确认删除" : "确认还原",
     busyText: wasManaged ? "删除中…" : "还原中…",
     action: async () => {
@@ -3851,7 +3851,7 @@ function removeExpert(expert) {
         experts: nextExperts
       });
       if (sameName(selectedExpertName.value, expert.name)) resetExpertForm();
-      pushLog(wasManaged ? "专家已删除" : "专家已还原", expert.name);
+      pushLog(wasManaged ? "角色已删除" : "角色已还原", expert.name);
     }
   });
 }
@@ -4030,7 +4030,7 @@ function iconPath(name) {
               </p>
               <p v-if="!filteredPublishLogs.length" class="admin-overview-empty-log">
                 <strong>{{ publishLogs.length ? "没有匹配的操作记录" : "暂无发布记录" }}</strong>
-                <span>{{ publishLogs.length ? "清空搜索可恢复全部记录。" : "后续保存技能、专家、知识库等操作会自动写入服务器记录。" }}</span>
+                <span>{{ publishLogs.length ? "清空搜索可恢复全部记录。" : "后续保存技能、角色、知识库等操作会自动写入服务器记录。" }}</span>
                 <time>—</time>
               </p>
             </div>
@@ -4597,7 +4597,7 @@ function iconPath(name) {
         <section v-if="activeEditorDialog !== 'expert'" class="admin-filter-bar">
           <label class="admin-search-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
-            <input v-model="expertSearch" type="search" placeholder="搜索专家名称、角色或标签" />
+            <input v-model="expertSearch" type="search" placeholder="搜索角色名称、职能或标签" />
           </label>
           <div class="admin-inline-filter-actions">
             <button class="admin-primary-button" type="button" @click="openExpertCreator"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>新增</button>
@@ -4623,7 +4623,7 @@ function iconPath(name) {
               <small>{{ expert.category }} · {{ expert.model || expert.modelId || "Auto" }} · {{ expert.updatedAt }}</small>
               <div class="admin-action-group">
                 <button type="button" title="编辑" @click="openExpertEditor(expert)">✎</button>
-                <button type="button" :title="expert.enabled === false ? '启用专家' : '停用专家'" @click="toggleExpert(expert)">⏻</button>
+                <button type="button" :title="expert.enabled === false ? '启用角色' : '停用角色'" @click="toggleExpert(expert)">⏻</button>
                 <button type="button" title="删除" @click="removeExpert(expert)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
               </div>
             </footer>
@@ -4637,11 +4637,11 @@ function iconPath(name) {
           <div class="admin-agent-map">
             <header class="admin-team-canvas-header">
               <div>
-                <span>当前专家团</span>
-                <h2>{{ activeTeam?.name || "尚未选择专家团" }}</h2>
-                <p>{{ activeTeam?.description || "请从右侧选择或创建专家团。" }}</p>
+                <span>当前角色团</span>
+                <h2>{{ activeTeam?.name || "尚未选择角色团" }}</h2>
+                <p>{{ activeTeam?.description || "请从右侧选择或创建角色团。" }}</p>
               </div>
-              <span v-if="activeTeam" class="admin-team-member-count">{{ collaborationNodes.length }} 位专家 · 顺序执行</span>
+              <span v-if="activeTeam" class="admin-team-member-count">{{ collaborationNodes.length }} 位角色 · 顺序执行</span>
             </header>
             <svg v-if="collaborationNodes.length > 1" class="admin-team-flow-lines" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
               <defs>
@@ -4663,21 +4663,21 @@ function iconPath(name) {
               <p>{{ node.role }}</p>
               <footer><span>模型</span><strong>{{ node.model }}</strong></footer>
             </article>
-            <p v-if="!collaborationNodes.length" class="admin-empty-cell">还没有可视化成员，请先创建专家或专家团。</p>
+            <p v-if="!collaborationNodes.length" class="admin-empty-cell">还没有可视化成员，请先创建角色或角色团。</p>
           </div>
 
           <aside class="admin-team-list-panel">
             <header>
               <div>
-                <h2>选择专家团</h2>
+                <h2>选择角色团</h2>
                 <span>共 {{ teams.length }} 个</span>
               </div>
               <div class="admin-team-search-row">
                 <label class="admin-team-search">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('search')" :key="path" :d="path" /></svg>
-                  <input v-model="teamSearch" type="search" placeholder="搜索专家团或成员" />
+                  <input v-model="teamSearch" type="search" placeholder="搜索角色团或成员" />
                 </label>
-                <button class="admin-add-icon-button admin-team-add-icon-button" type="button" aria-label="新增专家团" title="新增专家团" @click="openTeamCreator">
+                <button class="admin-add-icon-button admin-team-add-icon-button" type="button" aria-label="新增角色团" title="新增角色团" @click="openTeamCreator">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('plus')" :key="path" :d="path" /></svg>
                 </button>
               </div>
@@ -4693,18 +4693,18 @@ function iconPath(name) {
             >
               <div>
                 <strong>{{ team.name }}</strong>
-                <span>{{ team.members.length }} 位专家 · {{ team.category }}</span>
+                <span>{{ team.members.length }} 位角色 · {{ team.category }}</span>
               </div>
               <p>{{ team.description }}</p>
               <footer>
                 <span class="admin-status-badge" :class="team.enabled === false ? 'is-muted' : 'is-success'">{{ team.enabled === false ? "已停用" : "已启用" }}</span>
                 <div class="admin-action-group">
-                  <button type="button" title="编辑专家团" @click.stop="openTeamEditor(team)">✎</button>
-                  <button type="button" title="删除专家团" @click.stop="removeTeam(team)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
+                  <button type="button" title="编辑角色团" @click.stop="openTeamEditor(team)">✎</button>
+                  <button type="button" title="删除角色团" @click.stop="removeTeam(team)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
                 </div>
               </footer>
             </article>
-            <p v-if="!filteredTeams.length" class="admin-team-list-empty">没有匹配的专家团。</p>
+            <p v-if="!filteredTeams.length" class="admin-team-list-empty">没有匹配的角色团。</p>
           </aside>
         </section>
       </section>
@@ -5229,10 +5229,10 @@ function iconPath(name) {
             <div>
               <h2 id="mcp-delete-title">删除 MCP 服务</h2>
               <p>确定删除「{{ mcpDeleteTarget.name }}」吗？</p>
-              <small v-if="mcpDeleteReferencesLoading">正在检查专家和技能引用…</small>
+              <small v-if="mcpDeleteReferencesLoading">正在检查角色和技能引用…</small>
               <div v-else-if="mcpDeleteReferences.length" class="admin-command-mcp-reference-list">
                 <strong>请先解除以下绑定</strong>
-                <span v-for="reference in mcpDeleteReferences" :key="`${reference.type}-${reference.name}`">{{ reference.type === "expert" ? "专家" : "技能" }} · {{ reference.name }}</span>
+                <span v-for="reference in mcpDeleteReferences" :key="`${reference.type}-${reference.name}`">{{ reference.type === "expert" ? "角色" : "技能" }} · {{ reference.name }}</span>
               </div>
               <template v-else>
                 <small>删除后配置与独立凭据会一并移除。该操作不影响数据库连接。</small>
@@ -5568,7 +5568,7 @@ function iconPath(name) {
           </nav>
 
           <p id="skill-basic-section" class="admin-field-hint admin-editor-anchor">
-            纯文本 SOP 技能：写清楚“何时触发、按什么步骤做、输出什么”。保存后即写入服务器技能库，可被专家绑定、被用户在技能市场安装。
+            纯文本 SOP 技能：写清楚“何时触发、按什么步骤做、输出什么”。保存后即写入服务器技能库，可被角色绑定、被用户在技能市场安装。
           </p>
 
           <div class="admin-field-grid">
@@ -5784,7 +5784,7 @@ function iconPath(name) {
           @submit.prevent="saveExpert"
         >
           <header>
-            <h2 id="expert-editor-title">{{ selectedExpertName ? "编辑专家" : "新增专家" }}</h2>
+            <h2 id="expert-editor-title">{{ selectedExpertName ? "编辑角色" : "新增角色" }}</h2>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -5792,7 +5792,7 @@ function iconPath(name) {
             </button>
           </header>
 
-          <nav class="admin-editor-directory" aria-label="专家编辑目录">
+          <nav class="admin-editor-directory" aria-label="角色编辑目录">
             <button type="button" @click="scrollEditorSection('expert-basic-section')">基础信息</button>
             <button type="button" @click="scrollEditorSection('expert-prompt-section')">人设与方法</button>
             <button type="button" @click="scrollEditorSection('expert-tools-section')">工具链</button>
@@ -5803,7 +5803,7 @@ function iconPath(name) {
 
           <div id="expert-basic-section" class="admin-field-grid admin-editor-anchor">
             <label class="admin-field">
-              <span>专家昵称</span>
+              <span>角色昵称</span>
               <input v-model="expertForm.name" type="text" maxlength="16" required />
             </label>
             <label class="admin-field">
@@ -5816,15 +5816,15 @@ function iconPath(name) {
             <textarea v-model="expertForm.description" rows="3" maxlength="140" required></textarea>
           </label>
           <label id="expert-prompt-section" class="admin-field admin-editor-anchor">
-            <span>人设 <em>（专家身份/口吻/边界，留空则用角色+描述自动合成）</em></span>
+            <span>人设 <em>（角色身份/口吻/边界，留空则用角色+描述自动合成）</em></span>
             <textarea
               v-model="expertForm.rolePrompt"
               rows="4"
-              placeholder="例：你是资深污水处理工艺专家，精通 A²O/MBR/SBR…回答务实、给数据依据，超出领域时如实说明。"
+              placeholder="例：你是资深污水处理工艺顾问，精通 A²O/MBR/SBR…回答务实、给数据依据，超出领域时如实说明。"
             ></textarea>
           </label>
           <label class="admin-field">
-            <span>方法论 / SOP <em>（固定工作流，让它"像专家"地分步推进）</em></span>
+            <span>方法论 / SOP <em>（固定工作流，让该角色按步骤推进）</em></span>
             <textarea
               v-model="expertForm.methodology"
               rows="5"
@@ -5840,10 +5840,10 @@ function iconPath(name) {
             ></textarea>
           </label>
           <p class="admin-field-hint">
-            以上"人设 + 方法论 + 输出格式"会合成为该专家的指令，用户召唤后随任务下发给 AI。知识库 / 专家团为后续阶段。
+            以上"人设 + 方法论 + 输出格式"会合成为该角色的指令，用户召唤后随任务下发给 AI。知识库 / 角色团为后续阶段。
           </p>
           <label id="expert-tools-section" class="admin-field admin-editor-anchor">
-            <span>工具链 <em>（勾选该专家可用的工具集；不勾 = 用平台默认全部）</em></span>
+            <span>工具链 <em>（勾选该角色可用的工具集；不勾 = 用平台默认全部）</em></span>
           </label>
           <div class="admin-toolset-grid admin-expert-picker-grid">
             <label
@@ -5887,7 +5887,7 @@ function iconPath(name) {
           </div>
 
           <label id="expert-skills-section" class="admin-field admin-editor-anchor">
-            <span>技能 <em>（勾选该专家加载的技能/SOP；召唤时随任务下发，让它按技能说明执行）</em></span>
+            <span>技能 <em>（勾选该角色加载的技能/SOP；召唤时随任务下发，让它按技能说明执行）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
             <label class="admin-search admin-skill-search">
@@ -5921,7 +5921,7 @@ function iconPath(name) {
           </div>
 
           <label id="expert-knowledge-section" class="admin-field admin-editor-anchor">
-            <span>知识库 <em>（勾选该专家可检索的知识库；召唤时随任务授权 kb_search 的检索范围）</em></span>
+            <span>知识库 <em>（勾选该角色可检索的知识库；召唤时随任务授权 kb_search 的检索范围）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
             <label class="admin-search admin-skill-search">
@@ -5991,7 +5991,7 @@ function iconPath(name) {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('save')" :key="path" :d="path" />
               </svg>
-              保存专家
+              保存角色
             </button>
           </footer>
         </form>
@@ -6004,7 +6004,7 @@ function iconPath(name) {
           @submit.prevent="saveTeam"
         >
           <header>
-            <h2 id="team-editor-title">{{ selectedTeamName ? "编辑专家团" : "新增专家团" }}</h2>
+            <h2 id="team-editor-title">{{ selectedTeamName ? "编辑角色团" : "新增角色团" }}</h2>
             <button class="admin-icon-button" type="button" aria-label="返回列表" @click="closeEditorDialog">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('close')" :key="path" :d="path" />
@@ -6012,10 +6012,10 @@ function iconPath(name) {
             </button>
           </header>
 
-          <nav class="admin-editor-directory" aria-label="专家团编辑目录">
+          <nav class="admin-editor-directory" aria-label="角色团编辑目录">
             <button type="button" @click="scrollEditorSection('team-basic-section')">基础信息</button>
             <button type="button" @click="scrollEditorSection('team-orchestration-section')">编排说明</button>
-            <button type="button" @click="scrollEditorSection('team-members-section')">成员专家</button>
+            <button type="button" @click="scrollEditorSection('team-members-section')">成员角色</button>
           </nav>
 
           <label id="team-basic-section" class="admin-field admin-editor-anchor">
@@ -6043,7 +6043,7 @@ function iconPath(name) {
             <textarea v-model="teamForm.leaderPrompt" rows="4" placeholder="例：按「现状 → 分析 → 建议 → 风险」组织；各成员结果须注明出处后再整合。"></textarea>
           </label>
           <label id="team-members-section" class="admin-field admin-editor-anchor">
-            <span>成员专家 <em>（从已发布专家里选；召唤本团时由团长拆解任务并委派给他们）</em></span>
+            <span>成员角色 <em>（从已发布角色里选；召唤本团时由团长拆解任务并委派给他们）</em></span>
           </label>
           <div class="admin-skill-picker-bar">
             <span class="admin-skill-selected-count">已选 {{ (teamForm.members || []).length }} 名成员</span>
@@ -6065,7 +6065,7 @@ function iconPath(name) {
                 <em>{{ e.role }}</em>
               </span>
             </label>
-            <p v-if="!teamMemberOptions.length" class="admin-field-hint">还没有专家，先到「专家管理」建几个。</p>
+            <p v-if="!teamMemberOptions.length" class="admin-field-hint">还没有角色，先到「角色管理」创建。</p>
           </div>
           <footer>
             <button class="admin-cancel-button" type="button" @click="closeEditorDialog">取消</button>
@@ -6073,7 +6073,7 @@ function iconPath(name) {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('save')" :key="path" :d="path" />
               </svg>
-              保存专家团
+              保存角色团
             </button>
           </footer>
         </form>

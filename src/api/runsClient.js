@@ -1313,7 +1313,7 @@ export async function fetchPublicConversationShare(token) {
 /** 获取服务端按热度或创建时间排序的专家。 */
 export async function fetchRankedExperts(sort = "hot") {
   const res = await fetch(`/api/experts?sort=${encodeURIComponent(sort)}`);
-  if (!res.ok) throw new Error(`加载专家排序失败 ${res.status}`);
+  if (!res.ok) throw new Error(`加载角色排序失败 ${res.status}`);
   const json = await res.json();
   return Array.isArray(json.data) ? json.data : [];
 }
@@ -1325,7 +1325,7 @@ export async function recordExpertUse(sessionKey, name) {
     method: "POST",
     headers: { "X-Hermes-Session-Key": sessionKey },
   });
-  if (!res.ok) throw new Error(`记录专家使用失败 ${res.status}`);
+  if (!res.ok) throw new Error(`记录角色使用失败 ${res.status}`);
 }
 
 // ── 定时任务(cron jobs,按工号隔离) ──────────────────────────────────
@@ -1511,4 +1511,53 @@ export async function fetchJobConversation(sessionKey, jobId) {
     throw error;
   }
   return json.task;
+}
+
+/** 将某一次自动化执行结果物化为固定的独立对话。 */
+export async function fetchJobRunConversation(sessionKey, jobId, runId) {
+  const res = await fetch(
+    `/api/jobs/${encodeURIComponent(jobId)}/output/${encodeURIComponent(runId)}/conversation`,
+    { headers: { "X-Hermes-Session-Key": sessionKey } }
+  );
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(json?.error?.message || `加载执行结果对话失败 ${res.status}`);
+    error.status = res.status;
+    error.code = String(json?.error?.code || "");
+    throw error;
+  }
+  return json.task;
+}
+
+/** 成功且无源文件的执行结果使用该地址下载 Markdown。 */
+export function jobRunTextDownloadUrl(jobId, runId) {
+  return `/api/jobs/${encodeURIComponent(jobId)}/output/${encodeURIComponent(runId)}/download`;
+}
+
+/** 七个及以上文件由后端校验并流式打包为 ZIP。 */
+export async function downloadJobOutputArchive(sessionKey, jobId, items) {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/output/download`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify({ items }),
+  });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    const error = new Error(json?.error?.message || `批量下载失败 ${res.status}`);
+    error.status = res.status;
+    error.code = String(json?.error?.code || "");
+    error.unsupportedRunIds = Array.isArray(json?.unsupported_run_ids)
+      ? json.unsupported_run_ids
+      : [];
+    throw error;
+  }
+  const disposition = String(res.headers.get("Content-Disposition") || "");
+  const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1] || "";
+  return {
+    blob: await res.blob(),
+    filename: encodedName ? decodeURIComponent(encodedName) : "自动化执行结果.zip",
+  };
 }
