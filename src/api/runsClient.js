@@ -908,6 +908,58 @@ export function fetchDashboardSummary() {
   return fetchDashboardMetric("/api/dashboard/summary");
 }
 
+async function monitoringRequest(adminId, path, options = {}) {
+  const headers = {
+    Accept: "application/json",
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(adminId ? { "X-Hermes-Session-Key": adminId } : {})
+  };
+  const response = await fetch(path, {
+    ...options,
+    headers: { ...headers, ...(options.headers || {}) },
+    credentials: "same-origin"
+  });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error((json.error && json.error.message) || `监控接口请求失败 ${response.status}`);
+  }
+  return json.data;
+}
+
+export function fetchMonitoringSummary(adminId, range = "7d") {
+  return monitoringRequest(adminId, `/api/monitoring/summary?range=${encodeURIComponent(range)}`);
+}
+
+export function fetchMonitoringRuns(adminId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== "" && value !== null && value !== undefined) query.set(key, String(value));
+  });
+  return monitoringRequest(adminId, `/api/monitoring/runs?${query.toString()}`);
+}
+
+export function fetchMonitoringAlerts(adminId, status = "") {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return monitoringRequest(adminId, `/api/monitoring/alerts${query}`);
+}
+
+export function acknowledgeMonitoringAlert(adminId, alertId) {
+  return monitoringRequest(adminId, `/api/monitoring/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+    method: "PATCH"
+  });
+}
+
+export function fetchMonitoringSettings(adminId) {
+  return monitoringRequest(adminId, "/api/monitoring/settings");
+}
+
+export function updateMonitoringSettings(adminId, settings) {
+  return monitoringRequest(adminId, "/api/monitoring/settings", {
+    method: "PUT",
+    body: JSON.stringify({ settings })
+  });
+}
+
 /** 读取可选模型清单(GET /api/models)。模型目录不包含密钥。 */
 export async function fetchModels(adminId = "") {
   try {

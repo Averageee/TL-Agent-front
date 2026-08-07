@@ -72,6 +72,7 @@ import detailIcon from "./assets/icon-detail.png";
 import deleteIcon from "./assets/icon-delete.png";
 import uploadIcon from "./assets/icon-upload.png";
 import BusinessSystemsAdmin from "./BusinessSystemsAdmin.vue";
+import MonitoringAdmin from "./MonitoringAdmin.vue";
 import { useModelManagement } from "./features/admin/useModelManagement";
 import {
   localizedPluginDescription,
@@ -84,6 +85,7 @@ const skillColors = ["purple", "orange", "rose", "green", "blue", "teal", "amber
 const expertColors = ["teal", "blue", "violet", "green", "amber", "rose"];
 const tabs = [
   { key: "overview", label: "概览", icon: "spark" },
+  { key: "monitoring", label: "监控管理", icon: "chart" },
   { key: "brand", label: "基础设置", icon: "palette" },
   { key: "models", label: "模型管理", icon: "bot" },
   { key: "databases", label: "数据库管理", icon: "database" },
@@ -100,6 +102,7 @@ const tabs = [
 
 const ADMIN_TAB_PATHS = Object.freeze({
   overview: "/admin/overview",
+  monitoring: "/admin/monitoring",
   brand: "/admin/settings",
   models: "/admin/models",
   databases: "/admin/databases",
@@ -2642,6 +2645,7 @@ const modelShareGradient = computed(() => {
 });
 const activeTitle = computed(() => {
   if (activeTab.value === "overview") return "概览";
+  if (activeTab.value === "monitoring") return "监控管理";
   if (activeTab.value === "brand") return "基础设置";
   if (activeTab.value === "models") return modelCategoryTabs.value.find((item) => item.key === modelCategory.value)?.label || "模型管理";
   if (activeTab.value === "skills") return "技能管理";
@@ -3894,6 +3898,7 @@ function iconPath(name) {
     refresh: ["M21 12a9 9 0 0 1-15.5 6.2L3 16", "M3 16v5h5", "M3 12A9 9 0 0 1 18.5 5.8L21 8", "M21 8V3h-5"],
     arrowRight: ["M5 12h14", "m13 6 6 6-6 6"],
     spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
+    chart: ["M4 20V10", "M10 20V4", "M16 20v-7", "M22 20H2"],
     alert: ["M12 3 2.8 20h18.4L12 3Z", "M12 9v5", "M12 18h.01"],
     check: ["M5 12l4 4 10-10"],
     message: ["M4 5h16v12H8l-4 4V5Z", "M8 9h8M8 13h5"]
@@ -4037,6 +4042,8 @@ function iconPath(name) {
           </article>
         </section>
       </section>
+
+      <MonitoringAdmin v-else-if="activeTab === 'monitoring'" :admin-id="adminId" />
 
       <section v-else-if="activeTab === 'brand'" class="admin-brand-workarea">
         <header class="admin-base-header">
