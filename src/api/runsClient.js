@@ -915,6 +915,13 @@ export function fetchMonitoringRuns(adminId, params = {}) {
   return monitoringRequest(adminId, `/api/monitoring/runs?${query.toString()}`);
 }
 
+export function fetchMonitoringRunTrace(adminId, runId) {
+  return monitoringRequest(
+    adminId,
+    `/api/monitoring/runs/${encodeURIComponent(runId)}/trace`
+  );
+}
+
 export function fetchMonitoringAlerts(adminId, status = "") {
   const query = status ? `?status=${encodeURIComponent(status)}` : "";
   return monitoringRequest(adminId, `/api/monitoring/alerts${query}`);
