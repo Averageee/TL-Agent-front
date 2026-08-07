@@ -61,18 +61,19 @@ const saving = ref(false);
 const acknowledgingId = ref(null);
 const errorMessage = ref("");
 const successMessage = ref("");
+const lastUpdatedAt = ref(null);
 let pollTimer = null;
 let refreshing = false;
 
 const runPageCount = computed(() => Math.max(1, Math.ceil(runTotal.value / runPageSize)));
 const chartMax = computed(() => Math.max(1, ...(summary.value?.points || []).map((point) => Number(point.started_at) || 0)));
 const kpis = computed(() => [
-  { label: "Run 总数", value: formatNumber(summary.value?.total), hint: range.value.toUpperCase(), tone: "blue" },
-  { label: "运行中", value: formatNumber(summary.value?.running), hint: "排队与执行中", tone: "teal" },
-  { label: "成功率", value: `${Number(summary.value?.success_rate || 0).toFixed(1)}%`, hint: `${formatNumber(summary.value?.failed)} 个失败`, tone: "green" },
-  { label: "P95 耗时", value: formatDuration(summary.value?.p95_duration_ms), hint: "已结束 Run", tone: "amber" },
-  { label: "Token", value: formatCompact(summary.value?.total_tokens), hint: "输入与输出合计", tone: "indigo" },
-  { label: "当前告警", value: formatNumber(summary.value?.open_alerts), hint: "待处理与已确认", tone: "red" }
+  { label: "Run 总数", value: formatNumber(summary.value?.total), hint: range.value.toUpperCase(), tone: "neutral" },
+  { label: "运行中", value: formatNumber(summary.value?.running), hint: "排队与执行中", tone: "active" },
+  { label: "成功率", value: `${Number(summary.value?.success_rate || 0).toFixed(1)}%`, hint: `${formatNumber(summary.value?.failed)} 个失败`, tone: "success" },
+  { label: "P95 耗时", value: formatDuration(summary.value?.p95_duration_ms), hint: "已结束 Run", tone: "warning" },
+  { label: "Token", value: formatCompact(summary.value?.total_tokens), hint: "输入与输出合计", tone: "neutral" },
+  { label: "当前告警", value: formatNumber(summary.value?.open_alerts), hint: "待处理与已确认", tone: "danger" }
 ]);
 
 function formatNumber(value) {
@@ -103,6 +104,16 @@ function formatDate(timestamp) {
     second: "2-digit",
     hour12: false
   }).format(new Date(Number(timestamp) * 1000));
+}
+
+function formatRefreshTime(timestamp) {
+  if (!timestamp) return "尚未刷新";
+  return new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  }).format(timestamp);
 }
 
 function safeTraceUrl(url) {
@@ -149,6 +160,7 @@ async function refreshCurrent(silent = false) {
     if (activeView.value === "alerts" || activeView.value === "overview") tasks.push(loadAlerts());
     if (activeView.value === "settings" && !settings.value) tasks.push(loadSettings());
     await Promise.all(tasks);
+    lastUpdatedAt.value = new Date();
     errorMessage.value = "";
   } catch (error) {
     errorMessage.value = String(error?.message || error);
@@ -240,6 +252,7 @@ onMounted(async () => {
   loading.value = true;
   try {
     await Promise.all([loadSummary(), loadAlerts(), loadSettings()]);
+    lastUpdatedAt.value = new Date();
   } catch (error) {
     showError(error);
   } finally {
@@ -257,30 +270,55 @@ onBeforeUnmount(() => {
 <template>
   <section class="monitoring-page" :aria-busy="loading">
     <header class="monitoring-heading">
-      <div>
+      <div class="monitoring-title">
+        <span>生产运行</span>
         <h1>监控管理</h1>
-        <p>生产 Run 状态、告警与 LangSmith Trace</p>
+        <p>Run 状态、告警与 Trace</p>
       </div>
-      <div class="monitoring-cloud-state" :class="{ active: exporter?.enabled, warning: exporter?.tracing_requested && !exporter?.configured }">
-        <i aria-hidden="true"></i>
-        <span>{{ exporter?.enabled ? "LangSmith 已连接" : (exporter?.tracing_requested && !exporter?.configured ? "等待 API Key" : "Trace 未启用") }}</span>
+      <div class="monitoring-heading-actions">
+        <span class="monitoring-refresh-time">最近刷新 <time :datetime="lastUpdatedAt?.toISOString()">{{ formatRefreshTime(lastUpdatedAt) }}</time></span>
+        <button class="monitoring-refresh-button" type="button" :disabled="loading" @click="refreshCurrent()">
+          {{ loading ? "刷新中" : "刷新数据" }}
+        </button>
+        <div class="monitoring-cloud-state" :class="{ active: exporter?.enabled, warning: exporter?.tracing_requested && !exporter?.configured }">
+          <i aria-hidden="true"></i>
+          <span>{{ exporter?.enabled ? "LangSmith 已连接" : (exporter?.tracing_requested && !exporter?.configured ? "等待 API Key" : "Trace 未启用") }}</span>
+        </div>
       </div>
     </header>
 
-    <nav class="monitoring-tabs" aria-label="监控视图">
-      <button v-for="view in views" :key="view.key" type="button" :class="{ active: activeView === view.key }" @click="selectView(view.key)">
-        {{ view.label }}
-      </button>
-    </nav>
+    <div class="monitoring-toolbar">
+      <nav class="monitoring-tabs" aria-label="监控视图">
+        <button
+          v-for="view in views"
+          :key="view.key"
+          type="button"
+          :class="{ active: activeView === view.key }"
+          :aria-current="activeView === view.key ? 'page' : undefined"
+          @click="selectView(view.key)"
+        >
+          {{ view.label }}
+        </button>
+      </nav>
+      <div v-if="activeView === 'overview'" class="monitoring-range" aria-label="统计时间范围">
+        <button
+          v-for="item in ['24h', '7d', '30d']"
+          :key="item"
+          type="button"
+          :class="{ active: range === item }"
+          :aria-pressed="range === item"
+          @click="range = item"
+        >
+          {{ item }}
+        </button>
+      </div>
+    </div>
 
     <p v-if="errorMessage" class="monitoring-message error" role="alert">{{ errorMessage }}</p>
     <p v-if="successMessage" class="monitoring-message success" role="status">{{ successMessage }}</p>
     <p v-if="loading && !summary" class="monitoring-empty" role="status">监控数据加载中...</p>
 
     <template v-if="activeView === 'overview'">
-      <div class="monitoring-range" aria-label="统计时间范围">
-        <button v-for="item in ['24h', '7d', '30d']" :key="item" type="button" :class="{ active: range === item }" @click="range = item">{{ item }}</button>
-      </div>
       <section class="monitoring-kpis" aria-label="运行指标">
         <article v-for="item in kpis" :key="item.label" :class="`tone-${item.tone}`">
           <span>{{ item.label }}</span>
@@ -290,9 +328,20 @@ onBeforeUnmount(() => {
       </section>
       <section class="monitoring-overview-grid">
         <div class="monitoring-panel trend-panel">
-          <header><h2>Run 趋势</h2><span>完成 / 失败</span></header>
+          <header>
+            <div><h2>Run 趋势</h2><p>完成 {{ formatNumber(summary?.completed) }} · 失败 {{ formatNumber(summary?.failed) }}</p></div>
+            <div class="monitoring-legend" aria-label="图例"><span><i class="legend-completed"></i>已完成</span><span><i class="legend-failed"></i>失败</span></div>
+          </header>
           <div class="monitoring-chart" role="img" :aria-label="`Run 数量趋势：共 ${summary?.total || 0} 个，完成 ${summary?.completed || 0} 个，失败 ${summary?.failed || 0} 个`" :style="{ gridTemplateColumns: `repeat(${Math.max(1, summary?.points?.length || 1)}, minmax(24px, 1fr))` }">
-            <div v-for="point in summary?.points || []" :key="point.label" class="chart-column">
+            <div class="chart-gridlines" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div
+              v-for="point in summary?.points || []"
+              :key="point.label"
+              class="chart-column"
+              role="group"
+              :aria-label="`${point.label}：共 ${point.started_at}，完成 ${point.completed}，失败 ${point.failed}`"
+              :title="`${point.label} · 共 ${point.started_at} · 完成 ${point.completed} · 失败 ${point.failed}`"
+            >
               <div class="chart-bars">
                 <i class="completed" :style="{ height: `${Math.max(2, Number(point.completed || 0) / chartMax * 100)}%` }"></i>
                 <i class="failed" :style="{ height: `${Number(point.failed || 0) ? Math.max(2, Number(point.failed) / chartMax * 100) : 0}%` }"></i>
@@ -301,10 +350,9 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="!(summary?.points || []).some((point) => point.started_at)" class="monitoring-empty">当前范围暂无 Run</p>
           </div>
-          <footer><span><i class="legend-completed"></i>已完成</span><span><i class="legend-failed"></i>失败</span></footer>
         </div>
         <div class="monitoring-panel alert-preview">
-          <header><h2>当前告警</h2><button type="button" @click="selectView('alerts')">查看全部</button></header>
+          <header><div><h2>当前告警</h2><p>{{ formatNumber(summary?.open_alerts) }} 项需要关注</p></div><button type="button" @click="selectView('alerts')">查看全部</button></header>
           <div v-for="alert in alerts.slice(0, 5)" :key="alert.id" class="alert-preview-row">
             <i :class="`severity-${alert.severity}`" aria-hidden="true"></i>
             <div><strong>{{ alert.title }}</strong><span>{{ alertKindLabels[alert.kind] || alert.kind }} · {{ formatDate(alert.last_seen_at) }}</span></div>
@@ -324,6 +372,7 @@ onBeforeUnmount(() => {
       </form>
       <div class="monitoring-table-wrap">
         <table class="monitoring-table">
+          <caption class="monitoring-sr-only">生产 Run 追踪列表</caption>
           <thead><tr><th>Run</th><th>入口</th><th>状态</th><th>模型</th><th>耗时</th><th>Token</th><th>工具</th><th>开始时间</th><th>Trace</th></tr></thead>
           <tbody>
             <tr v-for="run in runs" :key="run.run_id">
@@ -350,9 +399,9 @@ onBeforeUnmount(() => {
         <span>共 {{ alerts.length }} 条</span>
       </div>
       <div class="monitoring-alert-list">
-        <article v-for="alert in alerts" :key="alert.id">
+        <article v-for="alert in alerts" :key="alert.id" :class="`severity-card-${alert.severity}`">
           <i :class="`severity-${alert.severity}`" aria-hidden="true"></i>
-          <div class="alert-main"><header><strong>{{ alert.title }}</strong><em :class="`status-${alert.status}`">{{ statusLabels[alert.status] || alert.status }}</em></header><p>{{ alert.detail || '无附加信息' }}</p><footer><span>{{ alertKindLabels[alert.kind] || alert.kind }}</span><span>最近：{{ formatDate(alert.last_seen_at) }}</span><span>次数：{{ alert.occurrences }}</span><span v-if="alert.run_id">Run：{{ alert.run_id }}</span></footer></div>
+          <div class="alert-main"><header><div><strong>{{ alert.title }}</strong><span>{{ alertKindLabels[alert.kind] || alert.kind }}</span></div><em :class="`status-${alert.status}`">{{ statusLabels[alert.status] || alert.status }}</em></header><p>{{ alert.detail || '无附加信息' }}</p><footer><span>最近 {{ formatDate(alert.last_seen_at) }}</span><span>发生 {{ alert.occurrences }} 次</span><span v-if="alert.run_id">Run {{ alert.run_id }}</span></footer></div>
           <button v-if="alert.status === 'open'" type="button" :disabled="acknowledgingId === alert.id" @click="acknowledge(alert)">{{ acknowledgingId === alert.id ? '确认中' : '确认告警' }}</button>
         </article>
         <p v-if="!alerts.length" class="monitoring-empty">没有匹配的告警</p>
@@ -374,7 +423,11 @@ onBeforeUnmount(() => {
         <header><h2>告警阈值</h2><span>按运行入口分别生效</span></header>
         <div class="threshold-table">
           <div class="threshold-head"><span>运行入口</span><span>慢 Run（秒）</span><span>无进展（秒）</span></div>
-          <div v-for="(label, key) in entrypointLabels" :key="key" class="threshold-row"><strong>{{ label }}</strong><input v-model.number="settings.thresholds[key].slow_seconds" type="number" min="10" max="86400" required /><input v-model.number="settings.thresholds[key].no_progress_seconds" type="number" min="10" max="86400" required /></div>
+          <div v-for="(label, key) in entrypointLabels" :key="key" class="threshold-row">
+            <strong>{{ label }}</strong>
+            <label><span>慢 Run（秒）</span><input v-model.number="settings.thresholds[key].slow_seconds" type="number" min="10" max="86400" required /></label>
+            <label><span>无进展（秒）</span><input v-model.number="settings.thresholds[key].no_progress_seconds" type="number" min="10" max="86400" required /></label>
+          </div>
         </div>
         <div class="settings-fields three">
           <label><span>错误率窗口（秒）</span><input v-model.number="settings.error_rate.window_seconds" type="number" min="60" max="86400" required /></label>
@@ -392,7 +445,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
       <section>
-        <header><h2>LangSmith Projects</h2><span>按环境隔离 Trace</span></header>
+        <header><h2>LangSmith Project</h2><span>按环境隔离 Trace</span></header>
         <div class="settings-fields three"><label><span>Production</span><input v-model.trim="settings.projects.production" maxlength="120" required /></label><label><span>Staging</span><input v-model.trim="settings.projects.staging" maxlength="120" required /></label><label><span>Development</span><input v-model.trim="settings.projects.development" maxlength="120" required /></label></div>
       </section>
       <footer><span>最近更新：{{ formatDate(settings.updated_at) }}<template v-if="settings.updated_by"> · {{ settings.updated_by }}</template></span><button type="submit" :disabled="saving">{{ saving ? '保存中' : '保存设置' }}</button></footer>
@@ -401,99 +454,1116 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.monitoring-page { display: grid; gap: 16px; min-width: 0; color: #172033; }
-.monitoring-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 4px 2px 0; }
-.monitoring-heading h1 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: 0; }
-.monitoring-heading p { margin: 5px 0 0; color: #6b7485; font-size: 13px; }
-.monitoring-cloud-state { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid #d9e0e9; border-radius: 6px; background: #fff; color: #6b7485; font-size: 13px; white-space: nowrap; }
-.monitoring-cloud-state i { width: 8px; height: 8px; border-radius: 50%; background: #98a1b1; }
-.monitoring-cloud-state.active { color: #17634f; border-color: #badfd3; background: #f2faf7; }
-.monitoring-cloud-state.active i { background: #1f9d76; }
-.monitoring-cloud-state.warning { color: #8a5a12; border-color: #ead3a5; background: #fff9ed; }
-.monitoring-cloud-state.warning i { background: #d89524; }
-.monitoring-tabs { display: flex; gap: 4px; min-height: 44px; border-bottom: 1px solid #dce2ea; }
-.monitoring-tabs button, .monitoring-range button { border: 0; background: transparent; color: #687386; cursor: pointer; }
-.monitoring-tabs button { min-height: 44px; padding: 0 16px; border-bottom: 2px solid transparent; font-weight: 600; }
-.monitoring-tabs button:hover, .monitoring-tabs button:focus-visible { color: #0b4f82; background: #f4f7fa; }
-.monitoring-tabs button.active { color: #0b4f82; border-bottom-color: #0b6ea8; }
-.monitoring-message { margin: 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; }
-.monitoring-message.error, .monitoring-inline-error { color: #9d3030; background: #fff2f1; border: 1px solid #f0c7c3; }
-.monitoring-message.success { color: #17634f; background: #eef9f5; border: 1px solid #bde3d6; }
-.monitoring-range { display: inline-flex; justify-self: end; padding: 3px; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.monitoring-range button { min-width: 52px; min-height: 40px; border-radius: 4px; }
-.monitoring-range button.active { color: #fff; background: #0b5c8f; }
-.monitoring-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
-.monitoring-kpis article { position: relative; display: grid; min-height: 116px; padding: 15px; overflow: hidden; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.monitoring-kpis article::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: #0b6ea8; }
-.monitoring-kpis span, .monitoring-kpis small { color: #737d8f; font-size: 12px; }
-.monitoring-kpis strong { align-self: center; font-size: 25px; line-height: 1.1; letter-spacing: 0; }
-.monitoring-kpis .tone-teal::before { background: #13877c; } .monitoring-kpis .tone-green::before { background: #27875e; } .monitoring-kpis .tone-amber::before { background: #c4811e; } .monitoring-kpis .tone-indigo::before { background: #5268a5; } .monitoring-kpis .tone-red::before { background: #bd4c4c; }
-.monitoring-overview-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(320px, .8fr); gap: 12px; }
-.monitoring-panel { min-width: 0; padding: 16px; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.monitoring-panel > header, .monitoring-settings section > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
-.monitoring-panel h2, .monitoring-settings h2 { margin: 0; font-size: 15px; letter-spacing: 0; }
-.monitoring-panel header span, .monitoring-settings header span { color: #7b8493; font-size: 12px; }
-.monitoring-panel header button { min-height: 36px; border: 0; background: transparent; color: #0b5c8f; cursor: pointer; }
-.monitoring-chart { position: relative; display: grid; grid-template-columns: repeat(12, minmax(24px, 1fr)); gap: 7px; height: 235px; margin-top: 12px; padding-top: 10px; border-bottom: 1px solid #dce2ea; }
-.chart-column { display: grid; grid-template-rows: 1fr 22px; min-width: 0; }
-.chart-bars { display: flex; align-items: end; justify-content: center; gap: 2px; min-height: 0; }
-.chart-bars i { width: min(11px, 42%); min-height: 0; border-radius: 2px 2px 0 0; }
-.chart-bars .completed { background: #148477; } .chart-bars .failed { background: #c94d4d; }
-.chart-column > span { align-self: end; overflow: hidden; color: #858e9d; font-size: 10px; text-align: center; white-space: nowrap; }
-.trend-panel footer { display: flex; gap: 18px; padding-top: 10px; color: #687386; font-size: 12px; }
-.trend-panel footer span { display: inline-flex; align-items: center; gap: 6px; }
-.trend-panel footer i { width: 9px; height: 9px; border-radius: 2px; } .legend-completed { background: #148477; } .legend-failed { background: #c94d4d; }
-.alert-preview { align-content: start; }
-.alert-preview-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 57px; border-bottom: 1px solid #edf0f4; }
-.alert-preview-row > i, .monitoring-alert-list article > i { width: 8px; height: 8px; border-radius: 50%; background: #d89524; }
-.alert-preview-row > div { display: grid; min-width: 0; gap: 3px; }
-.alert-preview-row strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.alert-preview-row span { color: #798292; font-size: 11px; }
-.severity-critical { background: #c53f3f !important; } .severity-high { background: #d66f2f !important; } .severity-low { background: #4c77a5 !important; }
-.monitoring-empty { align-self: center; justify-self: center; margin: 24px; color: #8992a0; font-size: 13px; }
-.monitoring-filter-bar { display: grid; grid-template-columns: minmax(240px, 1fr) 190px 170px auto; align-items: end; gap: 10px; padding: 12px; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.monitoring-filter-bar label, .monitoring-alert-toolbar label, .settings-fields label { display: grid; gap: 6px; min-width: 0; color: #5f6979; font-size: 12px; }
-.monitoring-page input, .monitoring-page select { width: 100%; min-width: 0; min-height: 38px; box-sizing: border-box; border: 1px solid #cfd7e2; border-radius: 5px; background: #fff; color: #172033; padding: 0 10px; font: inherit; }
-.monitoring-page input:focus, .monitoring-page select:focus, .monitoring-page button:focus-visible { outline: 2px solid #77aed2; outline-offset: 2px; }
-.monitoring-filter-bar > button, .monitoring-alert-list article > button, .monitoring-settings > footer button { min-height: 40px; padding: 0 18px; border: 1px solid #0b5c8f; border-radius: 5px; background: #0b5c8f; color: #fff; cursor: pointer; font-weight: 600; }
-.monitoring-page button:disabled { opacity: .55; cursor: not-allowed; }
-.monitoring-page button:active:not(:disabled) { opacity: .82; }
-.monitoring-table-wrap { min-width: 0; overflow-x: auto; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.monitoring-table { width: 100%; min-width: 1040px; border-collapse: collapse; font-size: 12px; }
-.monitoring-table th { height: 42px; padding: 0 12px; background: #f5f7fa; color: #657083; text-align: left; white-space: nowrap; }
-.monitoring-table td { height: 56px; padding: 6px 12px; border-top: 1px solid #e7ebf0; color: #343e4f; }
-.monitoring-table td:first-child { max-width: 210px; }
-.monitoring-table td:first-child strong, .monitoring-table td:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.monitoring-table td:first-child small { margin-top: 3px; color: #7c8594; }
-.monitoring-table a { color: #0b5c8f; font-weight: 600; text-decoration: none; }
-.monitoring-table em, .alert-preview-row em, .monitoring-alert-list em { display: inline-flex; align-items: center; width: max-content; min-height: 24px; padding: 0 8px; border-radius: 4px; background: #eef1f5; color: #596476; font-size: 11px; font-style: normal; white-space: nowrap; }
-.status-completed, .status-resolved { background: #eaf7f2 !important; color: #17634f !important; } .status-failed, .status-open { background: #fff0ef !important; color: #9d3030 !important; } .status-running, .status-acknowledged { background: #fff6e7 !important; color: #8a5a12 !important; } .status-queued { background: #edf5fb !important; color: #245f88 !important; }
-.monitoring-pagination { display: flex; align-items: center; justify-content: space-between; min-height: 42px; color: #697385; font-size: 12px; }
-.monitoring-pagination div { display: flex; align-items: center; gap: 8px; }
-.monitoring-pagination button { min-height: 36px; padding: 0 12px; border: 1px solid #d2d9e2; border-radius: 5px; background: #fff; color: #3d4858; cursor: pointer; }
-.monitoring-alert-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 12px; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; color: #697385; font-size: 12px; }
-.monitoring-alert-toolbar label { width: 220px; }
-.monitoring-alert-list { display: grid; gap: 8px; }
-.monitoring-alert-list article { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 92px; padding: 12px 14px; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.alert-main { display: grid; gap: 6px; min-width: 0; }
-.alert-main header, .alert-main footer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.alert-main p { margin: 0; overflow-wrap: anywhere; color: #555f70; font-size: 13px; line-height: 1.5; }
-.alert-main footer { color: #7b8493; font-size: 11px; }
-.monitoring-settings { display: grid; gap: 12px; }
-.monitoring-settings > section { display: grid; gap: 16px; padding: 16px; border: 1px solid #dce2ea; border-radius: 6px; background: #fff; }
-.monitoring-exporter-state { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.monitoring-exporter-state div { padding: 10px; border-left: 3px solid #9aa8b9; background: #f6f8fa; }
-.monitoring-exporter-state dt { color: #737d8f; font-size: 11px; } .monitoring-exporter-state dd { margin: 5px 0 0; overflow: hidden; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.monitoring-inline-error { margin: 0; padding: 9px 10px; border-radius: 5px; font-size: 12px; overflow-wrap: anywhere; }
-.threshold-table { display: grid; border: 1px solid #e0e5eb; border-radius: 5px; overflow: hidden; }
-.threshold-head, .threshold-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(130px, .65fr) minmax(130px, .65fr); align-items: center; gap: 10px; min-height: 50px; padding: 6px 10px; }
-.threshold-head { min-height: 38px; background: #f5f7fa; color: #6c7687; font-size: 11px; }
-.threshold-row + .threshold-row { border-top: 1px solid #e6eaf0; }
-.threshold-row strong { font-size: 13px; }
-.settings-fields { display: grid; gap: 12px; } .settings-fields.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .settings-fields.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.monitoring-settings > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; color: #747e8e; font-size: 12px; }
+/* 2026-08-07: dense operations layout for monitoring workflows. */
+.monitoring-page {
+  --monitor-text: #202939;
+  --monitor-muted: #667085;
+  --monitor-subtle: #f7f8fa;
+  --monitor-border: #dfe3e8;
+  --monitor-accent: #176b87;
+  --monitor-accent-soft: #edf6f8;
+  --monitor-success: #18765f;
+  --monitor-warning: #9a6518;
+  --monitor-danger: #b43d42;
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  color: var(--monitor-text);
+}
 
-@media (max-width: 1180px) { .monitoring-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .monitoring-overview-grid { grid-template-columns: 1fr; } }
-@media (max-width: 780px) { .monitoring-heading { align-items: flex-start; flex-direction: column; } .monitoring-tabs { width: 100%; overflow-x: auto; } .monitoring-tabs button { flex: 0 0 auto; } .monitoring-filter-bar { grid-template-columns: 1fr 1fr; } .monitoring-filter-bar label:first-child { grid-column: 1 / -1; } .monitoring-exporter-state, .settings-fields.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .settings-fields.three { grid-template-columns: 1fr; } .monitoring-page input, .monitoring-page select, .monitoring-page button { min-height: 44px; font-size: 16px; } }
-@media (max-width: 520px) { .monitoring-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .monitoring-kpis article { min-height: 104px; } .monitoring-filter-bar { grid-template-columns: 1fr; } .monitoring-filter-bar label:first-child { grid-column: auto; } .monitoring-chart { gap: 3px; } .chart-column > span { display: none; } .monitoring-alert-list article { grid-template-columns: 9px minmax(0, 1fr); } .monitoring-alert-list article > button { grid-column: 2; justify-self: start; } .monitoring-exporter-state { grid-template-columns: 1fr; } .threshold-head { display: none; } .threshold-row { grid-template-columns: 1fr 1fr; } .threshold-row strong { grid-column: 1 / -1; } .settings-fields.four { grid-template-columns: 1fr; } .monitoring-settings > footer, .monitoring-pagination { align-items: stretch; flex-direction: column; } .monitoring-settings > footer button { width: 100%; } }
+.monitoring-heading {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px;
+}
+
+.monitoring-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.monitoring-title > span {
+  color: var(--monitor-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.monitoring-heading h1 {
+  margin: 0;
+  color: #182230;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+
+.monitoring-heading p {
+  margin: 2px 0 0;
+  color: var(--monitor-muted);
+  font-size: 12px;
+}
+
+.monitoring-heading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.monitoring-refresh-time {
+  color: #7b8492;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.monitoring-refresh-time time {
+  margin-left: 4px;
+  color: #475467;
+  font-variant-numeric: tabular-nums;
+}
+
+.monitoring-refresh-button {
+  min-height: 34px;
+  padding: 0 12px;
+  color: #344054;
+  border: 1px solid #cfd5dd;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color .16s ease, background-color .16s ease, color .16s ease;
+}
+
+.monitoring-refresh-button:hover:not(:disabled) {
+  color: var(--monitor-accent);
+  border-color: #8bb6c5;
+  background: var(--monitor-accent-soft);
+}
+
+.monitoring-cloud-state {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border: 1px solid var(--monitor-border);
+  border-radius: 5px;
+  color: #596273;
+  background: var(--monitor-subtle);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.monitoring-cloud-state i,
+.alert-preview-row > i,
+.monitoring-alert-list article > i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #d29a43;
+}
+
+.monitoring-cloud-state.active { color: var(--monitor-success); border-color: #b8dbd0; background: #eff8f5; }
+.monitoring-cloud-state.active i { background: var(--monitor-success); }
+.monitoring-cloud-state.warning { color: var(--monitor-warning); border-color: #ead7ad; background: #fff9ed; }
+.monitoring-cloud-state.warning i { background: #d39126; }
+
+.monitoring-toolbar {
+  display: flex;
+  min-width: 0;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--monitor-border);
+}
+
+.monitoring-tabs {
+  display: flex;
+  min-width: 0;
+  min-height: 45px;
+  gap: 2px;
+  border-bottom: 0;
+}
+
+.monitoring-tabs button {
+  min-height: 45px;
+  padding: 0 15px;
+  color: #5f6978;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  transition: color .16s ease, background-color .16s ease, border-color .16s ease;
+}
+
+.monitoring-tabs button:hover,
+.monitoring-tabs button:focus-visible {
+  color: var(--monitor-accent);
+  background: #f5f8f9;
+}
+
+.monitoring-tabs button.active {
+  color: #105c76;
+  border-bottom-color: var(--monitor-accent);
+  background: transparent;
+}
+
+.monitoring-range {
+  display: inline-flex;
+  justify-self: auto;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid #d7dce2;
+  border-radius: 5px;
+  background: var(--monitor-subtle);
+}
+
+.monitoring-range button {
+  min-width: 48px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 4px;
+  color: #687386;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+  transition: color .16s ease, background-color .16s ease, box-shadow .16s ease;
+}
+
+.monitoring-range button:hover:not(.active) {
+  color: var(--monitor-accent);
+  background: #fff;
+}
+
+.monitoring-range button.active {
+  color: #17485a;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .1);
+}
+
+.monitoring-message {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+.monitoring-message.error,
+.monitoring-inline-error { color: #9d3030; border: 1px solid #f0c7c3; background: #fff2f1; }
+.monitoring-message.success { color: var(--monitor-success); border: 1px solid #bde3d6; background: #eef9f5; }
+
+.monitoring-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--monitor-border);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.monitoring-kpis article {
+  position: relative;
+  display: grid;
+  min-height: 92px;
+  padding: 13px 14px;
+  border: 0;
+  border-right: 1px solid #e8ebef;
+  border-radius: 0;
+  background: #fff;
+  overflow: hidden;
+}
+
+.monitoring-kpis article:last-child {
+  border-right: 0;
+}
+
+.monitoring-kpis article::before {
+  display: none;
+}
+
+.monitoring-kpis span {
+  color: #687386;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.monitoring-kpis small {
+  color: #8a93a2;
+  font-size: 10px;
+}
+
+.monitoring-kpis strong {
+  align-self: center;
+  color: #273142;
+  font-size: 23px;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+
+.monitoring-kpis .tone-active strong { color: var(--monitor-accent); }
+.monitoring-kpis .tone-success strong { color: var(--monitor-success); }
+.monitoring-kpis .tone-warning strong { color: var(--monitor-warning); }
+.monitoring-kpis .tone-danger strong { color: var(--monitor-danger); }
+
+.monitoring-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(310px, .8fr);
+  gap: 12px;
+}
+
+.monitoring-panel {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--monitor-border);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.monitoring-panel > header,
+.monitoring-settings section > header {
+  display: flex;
+  min-height: 57px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.monitoring-panel > header {
+  padding: 10px 14px;
+  border-bottom: 1px solid #e8ebef;
+}
+
+.monitoring-panel > header > div {
+  display: grid;
+  gap: 3px;
+}
+
+.monitoring-panel h2,
+.monitoring-settings h2 {
+  margin: 0;
+  color: #273142;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.monitoring-settings header span { color: #7b8493; font-size: 11px; }
+
+.monitoring-panel header p {
+  margin: 0;
+  color: #7b8493;
+  font-size: 11px;
+}
+
+.monitoring-panel header button {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--monitor-accent);
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.monitoring-panel header button:hover {
+  background: var(--monitor-accent-soft);
+}
+
+.monitoring-legend {
+  display: flex !important;
+  grid-auto-flow: column;
+  gap: 14px !important;
+  color: #667085;
+  font-size: 11px;
+}
+
+.monitoring-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.monitoring-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.monitoring-chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(24px, 1fr));
+  gap: 7px;
+  height: 247px;
+  margin: 0;
+  padding: 18px 14px 0;
+  border-bottom: 0;
+  background: #fff;
+}
+
+.chart-gridlines {
+  position: absolute;
+  z-index: 0;
+  inset: 18px 14px 22px;
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  pointer-events: none;
+}
+
+.chart-gridlines i {
+  border-top: 1px dashed #e6e9ed;
+}
+
+.chart-column {
+  z-index: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 22px;
+  min-width: 0;
+}
+
+.chart-bars {
+  display: flex;
+  min-height: 0;
+  align-items: end;
+  justify-content: center;
+  gap: 3px;
+}
+
+.chart-bars i {
+  width: min(13px, 40%);
+  min-height: 0;
+  border-radius: 2px 2px 0 0;
+  transition: opacity .16s ease;
+}
+
+.chart-column:hover .chart-bars i {
+  opacity: .72;
+}
+
+.chart-bars .completed,
+.legend-completed {
+  background: #198170;
+}
+
+.chart-bars .failed,
+.legend-failed {
+  background: #c84d52;
+}
+
+.chart-column > span {
+  align-self: end;
+  overflow: hidden;
+  color: #778190;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.alert-preview {
+  align-content: start;
+  min-height: 305px;
+}
+
+.alert-preview-row {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto;
+  min-height: 49px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.alert-preview-row > div { display: grid; min-width: 0; gap: 3px; }
+
+.alert-preview-row:last-of-type {
+  border-bottom: 0;
+}
+
+.alert-preview-row strong {
+  overflow: hidden;
+  color: #303a4b;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-preview-row span {
+  color: #7d8694;
+  font-size: 10px;
+}
+
+.severity-critical { background: #c53f46 !important; }
+.severity-high { background: #d27137 !important; }
+.severity-low { background: #47769b !important; }
+
+.monitoring-empty {
+  align-self: center;
+  justify-self: center;
+  margin: 22px;
+  color: #7f8997;
+  font-size: 13px;
+}
+
+.monitoring-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(150px, 180px) minmax(140px, 160px) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--monitor-border);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.monitoring-filter-bar label,
+.monitoring-alert-toolbar label,
+.settings-fields label,
+.threshold-row label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #596273;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.monitoring-page input,
+.monitoring-page select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #cfd5dd;
+  border-radius: 5px;
+  color: #273142;
+  background: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.monitoring-page input:hover,
+.monitoring-page select:hover {
+  border-color: #aeb7c3;
+}
+
+.monitoring-page input:focus,
+.monitoring-page select:focus,
+.monitoring-page button:focus-visible {
+  outline: 2px solid #68a8bd;
+  outline-offset: 2px;
+}
+
+.monitoring-filter-bar > button,
+.monitoring-alert-list article > button,
+.monitoring-settings > footer button {
+  min-height: 38px;
+  padding: 0 16px;
+  color: #fff;
+  border: 1px solid var(--monitor-accent);
+  border-radius: 5px;
+  background: var(--monitor-accent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color .16s ease, border-color .16s ease, opacity .16s ease;
+}
+
+.monitoring-page button:disabled { opacity: .5; cursor: not-allowed; }
+.monitoring-page button:active:not(:disabled) { opacity: .82; }
+
+.monitoring-filter-bar > button:hover:not(:disabled),
+.monitoring-alert-list article > button:hover:not(:disabled),
+.monitoring-settings > footer button:hover:not(:disabled) {
+  border-color: #105a73;
+  background: #105a73;
+}
+
+.monitoring-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--monitor-border);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.monitoring-table {
+  width: 100%;
+  min-width: 1000px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.monitoring-table th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  height: 38px;
+  padding: 0 11px;
+  color: #5f6978;
+  border-bottom: 1px solid var(--monitor-border);
+  background: #f5f6f8;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.monitoring-table td {
+  height: 50px;
+  padding: 6px 11px;
+  color: #3d4655;
+  border-top: 1px solid #eaedf0;
+  font-variant-numeric: tabular-nums;
+}
+
+.monitoring-table td:first-child { max-width: 210px; }
+.monitoring-table td:first-child strong,
+.monitoring-table td:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.monitoring-table tbody tr:hover td {
+  background: #f8fafb;
+}
+
+.monitoring-table td:first-child strong {
+  color: #273142;
+  font-size: 11px;
+}
+
+.monitoring-table td:first-child small {
+  color: #858e9c;
+  font-size: 10px;
+}
+
+.monitoring-table a {
+  color: var(--monitor-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.monitoring-table em,
+.alert-preview-row em,
+.monitoring-alert-list em {
+  display: inline-flex;
+  width: max-content;
+  min-height: 22px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  color: #596476;
+  background: #eef1f5;
+  font-size: 10px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.monitoring-table em::before,
+.alert-preview-row em::before,
+.monitoring-alert-list em::before {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.status-completed,
+.status-resolved { color: var(--monitor-success) !important; background: #eaf7f2 !important; }
+.status-failed,
+.status-open { color: #9d3030 !important; background: #fff0ef !important; }
+.status-running,
+.status-acknowledged { color: var(--monitor-warning) !important; background: #fff6e7 !important; }
+.status-queued { color: #245f88 !important; background: #edf5fb !important; }
+
+.monitoring-pagination {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  color: #697385;
+  font-size: 11px;
+}
+
+.monitoring-pagination div { display: flex; align-items: center; gap: 8px; }
+
+.monitoring-pagination button {
+  min-height: 34px;
+  padding: 0 12px;
+  color: #3d4858;
+  border: 1px solid #d2d9e2;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 11px;
+  transition: border-color .16s ease, background-color .16s ease, color .16s ease;
+}
+
+.monitoring-pagination button:hover:not(:disabled) {
+  color: var(--monitor-accent);
+  border-color: #8bb6c5;
+  background: var(--monitor-accent-soft);
+}
+
+.monitoring-alert-toolbar {
+  display: flex;
+  min-height: 62px;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  color: #697385;
+  border: 1px solid var(--monitor-border);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 11px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.monitoring-alert-toolbar label {
+  width: 200px;
+}
+
+.monitoring-alert-list {
+  display: grid;
+  gap: 7px;
+}
+
+.monitoring-alert-list article {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto;
+  min-height: 84px;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px 11px 11px;
+  border: 1px solid var(--monitor-border);
+  border-left: 3px solid #d29a43;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .025);
+}
+
+.monitoring-alert-list article.severity-card-critical { border-left-color: #c53f46; }
+.monitoring-alert-list article.severity-card-high { border-left-color: #d27137; }
+.monitoring-alert-list article.severity-card-low { border-left-color: #47769b; }
+
+.alert-main {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.alert-main header,
+.alert-main footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.alert-main header {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+
+.alert-main header > div {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.alert-main header > div strong {
+  overflow: hidden;
+  color: #2d3748;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-main header > div span {
+  color: #7b8493;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.alert-main p {
+  margin: 0;
+  color: #596273;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.alert-main footer {
+  flex-wrap: wrap;
+  gap: 12px;
+  color: #818a98;
+  font-size: 10px;
+}
+
+.monitoring-settings {
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--monitor-border);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.monitoring-settings > section {
+  display: grid;
+  gap: 14px;
+  padding: 15px 16px;
+  border: 0;
+  border-bottom: 1px solid #e8ebef;
+  border-radius: 0;
+}
+
+.monitoring-settings section > header {
+  min-height: 28px;
+}
+
+.monitoring-exporter-state {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #e2e6ea;
+  border-radius: 5px;
+}
+
+.monitoring-exporter-state div {
+  padding: 10px 12px;
+  border-left: 0;
+  border-right: 1px solid #e2e6ea;
+  background: var(--monitor-subtle);
+}
+
+.monitoring-exporter-state div:last-child {
+  border-right: 0;
+}
+
+.monitoring-exporter-state dt {
+  color: #737d8c;
+  font-size: 10px;
+}
+
+.monitoring-exporter-state dd {
+  margin: 5px 0 0;
+  overflow: hidden;
+  color: #344054;
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitoring-inline-error {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.threshold-table {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid #e0e4e8;
+  border-radius: 5px;
+}
+
+.threshold-head,
+.threshold-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(130px, .65fr) minmax(130px, .65fr);
+  min-height: 46px;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+}
+
+.threshold-row + .threshold-row { border-top: 1px solid #e6eaf0; }
+
+.threshold-head {
+  min-height: 34px;
+  color: #697386;
+  background: #f5f6f8;
+  font-size: 10px;
+}
+
+.threshold-row label {
+  display: grid;
+  min-width: 0;
+}
+
+.threshold-row label > span {
+  display: none;
+}
+
+.threshold-row strong {
+  color: #344054;
+  font-size: 12px;
+}
+
+.settings-fields {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-fields.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-fields.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.monitoring-settings > footer {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  color: #747e8e;
+  background: #fafbfc;
+  font-size: 11px;
+}
+
+.monitoring-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 1180px) {
+  .monitoring-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .monitoring-kpis article:nth-child(3) { border-right: 0; }
+  .monitoring-kpis article:nth-child(-n + 3) { border-bottom: 1px solid #e8ebef; }
+  .monitoring-overview-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 900px) {
+  .monitoring-filter-bar { grid-template-columns: minmax(220px, 1fr) 1fr 1fr; }
+  .monitoring-filter-bar > button { grid-column: 3; }
+  .monitoring-exporter-state,
+  .settings-fields.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .monitoring-exporter-state div:nth-child(2) { border-right: 0; }
+  .monitoring-exporter-state div:nth-child(-n + 2) { border-bottom: 1px solid #e2e6ea; }
+}
+
+@media (max-width: 720px) {
+  .monitoring-heading {
+    min-height: auto;
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .monitoring-heading-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .monitoring-refresh-time {
+    width: 100%;
+  }
+
+  .monitoring-toolbar {
+    align-items: stretch;
+    overflow-x: auto;
+  }
+
+  .monitoring-tabs {
+    width: auto;
+    flex: 1 0 auto;
+  }
+
+  .monitoring-tabs button,
+  .monitoring-range button {
+    min-height: 44px;
+  }
+
+  .monitoring-range {
+    align-self: center;
+  }
+
+  .monitoring-filter-bar {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .monitoring-filter-bar label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .monitoring-filter-bar > button {
+    grid-column: auto;
+  }
+
+  .monitoring-page input,
+  .monitoring-page select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .monitoring-refresh-button,
+  .monitoring-filter-bar > button,
+  .monitoring-alert-list article > button,
+  .monitoring-settings > footer button,
+  .monitoring-pagination button {
+    min-height: 44px;
+  }
+
+  .settings-fields.three {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .monitoring-page { gap: 10px; }
+
+  .monitoring-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .monitoring-heading-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .monitoring-refresh-time {
+    grid-column: auto;
+  }
+
+  .monitoring-refresh-button,
+  .monitoring-cloud-state {
+    box-sizing: border-box;
+    min-width: 0;
+    justify-content: center;
+    width: 100%;
+  }
+
+  .monitoring-toolbar {
+    gap: 8px;
+    overflow: visible;
+    flex-direction: column;
+  }
+
+  .monitoring-tabs {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .monitoring-tabs button {
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+
+  .monitoring-range {
+    align-self: flex-end;
+    margin-bottom: 8px;
+  }
+
+  .monitoring-kpis article {
+    min-height: 84px;
+    padding: 11px 12px;
+    border-right: 1px solid #e8ebef;
+    border-bottom: 1px solid #e8ebef;
+  }
+
+  .monitoring-kpis article:nth-child(2n) { border-right: 0; }
+  .monitoring-kpis article:nth-last-child(-n + 2) { border-bottom: 0; }
+  .monitoring-kpis strong { font-size: 21px; }
+
+  .monitoring-chart {
+    height: 218px;
+    padding-inline: 10px;
+    gap: 3px;
+  }
+
+  .chart-gridlines { right: 10px; left: 10px; }
+  .chart-column > span { display: none; }
+  .monitoring-legend { gap: 9px !important; }
+
+  .monitoring-filter-bar { grid-template-columns: 1fr; }
+  .monitoring-filter-bar label:first-child { grid-column: auto; }
+
+  .monitoring-alert-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .monitoring-alert-toolbar label { width: 100%; }
+
+  .monitoring-alert-list article {
+    grid-template-columns: 7px minmax(0, 1fr);
+  }
+
+  .monitoring-alert-list article > button {
+    grid-column: 2;
+    justify-self: stretch;
+  }
+
+  .alert-main header {
+    align-items: flex-start;
+  }
+
+  .alert-main header > div {
+    display: grid;
+    gap: 2px;
+  }
+
+  .alert-main header > div span { white-space: normal; }
+  .monitoring-exporter-state { grid-template-columns: 1fr; }
+  .monitoring-exporter-state div { border-right: 0; border-bottom: 1px solid #e2e6ea; }
+  .monitoring-exporter-state div:last-child { border-bottom: 0; }
+
+  .threshold-head { display: none; }
+  .threshold-row { grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; }
+  .threshold-row strong { grid-column: 1 / -1; }
+  .threshold-row label { gap: 5px; }
+  .threshold-row label > span { display: block; color: #697386; font-size: 10px; }
+  .settings-fields.four { grid-template-columns: 1fr; }
+
+  .monitoring-settings > footer,
+  .monitoring-pagination {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .monitoring-settings > footer button { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .monitoring-page *,
+  .monitoring-page *::before,
+  .monitoring-page *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
+}
 </style>
