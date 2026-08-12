@@ -1583,7 +1583,7 @@ export function jobRunTextDownloadUrl(jobId, runId) {
   return `/api/jobs/${encodeURIComponent(jobId)}/output/${encodeURIComponent(runId)}/download`;
 }
 
-/** 七个及以上文件由后端校验并流式打包为 ZIP。 */
+/** 所选执行的 Markdown、源文件和派生图表由后端校验并流式打包为 ZIP。 */
 export async function downloadJobOutputArchive(sessionKey, jobId, items) {
   const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/output/download`, {
     method: "POST",

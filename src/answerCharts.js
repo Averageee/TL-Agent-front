@@ -112,6 +112,32 @@ export function renderAnswerMarkdown(text) {
   return DOMPurify.sanitize(html, { ADD_ATTR: ["data-echart-spec", "data-echart-label"] });
 }
 
+export function answerChartSpecs(text) {
+  const specs = [];
+  const visit = (tokens) => {
+    for (const token of Array.isArray(tokens) ? tokens : []) {
+      if (token?.type === "code") {
+        const language = String(token.lang || "").trim().split(/\s+/, 1)[0].toLowerCase();
+        const spec = parseChartSpec(token.text);
+        if (spec && (CHART_LANGUAGES.has(language) || CHART_COMPATIBLE_LANGUAGES.has(language))) specs.push(spec);
+      }
+      if (Array.isArray(token?.tokens)) visit(token.tokens);
+      if (Array.isArray(token?.items)) visit(token.items);
+    }
+  };
+  visit(marked.lexer(String(text || ""), { gfm: true }));
+  return specs;
+}
+
+export async function exportAnswerChartPngs(text) {
+  const specs = answerChartSpecs(text);
+  if (!specs.length) return [];
+  const runtime = await import("./answerChartRuntime");
+  const files = [];
+  for (const spec of specs) files.push(await runtime.exportAnswerChartPng(spec));
+  return files;
+}
+
 export function renderAnswerCharts(root) {
   if (!root) return;
   if (!root.querySelector(".answer-chart[data-echart-spec]")) {

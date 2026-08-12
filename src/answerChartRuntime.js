@@ -36,8 +36,12 @@ function chartDownloadName(spec) {
   return `${title || "TL-Agent 图表"}.png`;
 }
 
+function renderedChartCanvas(chart) {
+  return chart.getRenderedCanvas({ pixelRatio: 2, backgroundColor: "#ffffff" });
+}
+
 function downloadChart(chart, spec) {
-  const canvas = chart.getRenderedCanvas({ pixelRatio: 2, backgroundColor: "#ffffff" });
+  const canvas = renderedChartCanvas(chart);
   canvas.toBlob((blob) => {
     if (!blob) return;
     const href = URL.createObjectURL(blob);
@@ -50,6 +54,25 @@ function downloadChart(chart, spec) {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(href), 0);
   }, "image/png");
+}
+
+export async function exportAnswerChartPng(spec) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-10000px;top:0;width:760px;height:480px;pointer-events:none";
+  document.body.appendChild(host);
+  const chart = echarts.init(host, null, { renderer: "canvas", width: 760, height: 480 });
+  try {
+    chart.setOption(chartOption(spec), { notMerge: true });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const dataUrl = renderedChartCanvas(chart).toDataURL("image/png");
+    if (!dataUrl.startsWith("data:image/png;base64,") || dataUrl.length > 2_800_000) {
+      throw new Error("图表 PNG 生成失败或超过 2 MB");
+    }
+    return { filename: chartDownloadName(spec), data_url: dataUrl };
+  } finally {
+    chart.dispose();
+    host.remove();
+  }
 }
 
 function createDownloadButton(chart, spec) {

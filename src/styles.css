@@ -3396,7 +3396,7 @@ pre {
 .app-confirm-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 1100;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -6942,7 +6942,32 @@ button.active > .automation-selection-check::after {
 .job-detail-meta dt { color: #64748b; font-size: 13px; }
 .job-detail-meta dd { margin: 0; overflow-wrap: anywhere; color: #1e293b; font-size: 13px; line-height: 20px; }
 .job-detail-history { margin-top: 22px; padding-top: 18px; border-top: 1px solid #e5e7eb; }
-.job-detail-history h3 { margin: 0 0 12px; font-size: 15px; }
+.job-detail-history h3 { margin: 0; font-size: 15px; }
+.job-detail-history-header {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.job-detail-history-header > button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 10px;
+  color: #334155;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-weight: 700;
+}
+.job-detail-history-header > button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.job-detail-history-header > button:hover { background: #f1f5f9; }
+.job-detail-history-header > button.active { color: #166534; background: #f0fdf4; }
+.job-detail-history-header > button:disabled { cursor: not-allowed; opacity: .45; }
 .job-detail-history .job-output-run { padding: 14px 0; }
 
 .job-run-list { display: grid; gap: 6px; }
@@ -6956,7 +6981,9 @@ button.active > .automation-selection-check::after {
   transition: border-color 160ms ease, background-color 160ms ease;
 }
 .job-run-row:hover { background: #f8fafc; }
+.job-run-row.selecting { grid-template-columns: minmax(0, 1fr) auto; }
 .job-run-row.selected { border-color: #bbf7d0; background: #f0fdf4; }
+.job-run-row.unavailable { background: #f8fafc; }
 .job-run-open {
   display: grid;
   min-width: 0;
@@ -6972,6 +6999,8 @@ button.active > .automation-selection-check::after {
   background: transparent;
 }
 .job-run-open > svg { width: 18px; height: 18px; color: #94a3b8; fill: none; stroke: currentColor; stroke-width: 2; }
+.job-run-row.selecting .job-run-open { grid-template-columns: 10px minmax(0, 1fr); }
+.job-run-open:disabled { cursor: not-allowed; opacity: .55; }
 .job-run-status-dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 3px #fef3c7; }
 .job-run-status-dot.completed { background: #16a34a; box-shadow: 0 0 0 3px #dcfce7; }
 .job-run-status-dot.failed,
@@ -6995,19 +7024,28 @@ button.active > .automation-selection-check::after {
   background: transparent;
 }
 .job-run-select:hover { background: rgba(22, 163, 74, .08); }
+.job-run-select:focus-visible,
+.job-detail-history-header > button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.job-run-unavailable {
+  display: grid;
+  min-width: 68px;
+  min-height: 44px;
+  align-self: center;
+  padding: 0 6px;
+  color: #94a3b8;
+  font-size: 12px;
+  place-items: center;
+}
 
-.job-run-select .automation-selection-check,
-.job-run-file-option .automation-selection-check {
+.job-run-select .automation-selection-check {
   position: relative;
   display: inline-block;
   border: 1px solid #94a3b8;
   background: #ffffff;
 }
 .job-run-select .automation-selection-check.all,
-.job-run-select .automation-selection-check.partial,
-.job-run-file-option .automation-selection-check.all { border-color: #16a34a; background: #16a34a; }
-.job-run-select .automation-selection-check.all::after,
-.job-run-file-option .automation-selection-check.all::after {
+.job-run-select .automation-selection-check.partial { border-color: #16a34a; background: #16a34a; }
+.job-run-select .automation-selection-check.all::after {
   position: absolute;
   width: 4px;
   height: 7px;
@@ -7027,7 +7065,7 @@ button.active > .automation-selection-check::after {
   background: #ffffff;
 }
 
-.job-run-detail-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.job-run-detail-actions { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .job-run-detail-actions button {
   display: inline-flex;
   min-height: 44px;
@@ -7055,28 +7093,10 @@ button.active > .automation-selection-check::after {
 .job-run-status.cancelled { color: #991b1b; background: #fee2e2; }
 .job-run-detail-content { min-width: 0; padding: 4px 0 8px; overflow-wrap: anywhere; }
 
-.job-run-files { margin-top: 20px; padding-top: 18px; border-top: 1px solid #e5e7eb; }
-.job-run-files h3 { margin: 0 0 10px; font-size: 15px; }
-.job-run-file-option {
-  position: relative;
-  display: grid;
-  min-height: 44px;
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  padding: 7px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.job-run-file-option:hover { background: #f8fafc; }
-.job-run-file-option input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
-.job-run-file-option:focus-within { outline: 2px solid #2563eb; outline-offset: 1px; }
-.job-run-file-option > span:last-child { min-width: 0; overflow-wrap: anywhere; color: #334155; font-size: 13px; }
-
 .job-download-success { margin: 14px 0 0; color: #166534; font-size: 13px; line-height: 20px; }
 .job-download-bar {
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) auto auto auto;
+  grid-template-columns: minmax(110px, 1fr) auto auto;
   gap: 8px;
   align-items: center;
   padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
@@ -7152,7 +7172,7 @@ button.active > .automation-selection-check::after {
   .job-detail-actions { grid-template-columns: 1fr; }
   .job-detail-actions .job-detail-primary { grid-column: auto; }
   .job-run-copy > span { white-space: normal; }
-  .job-run-detail-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .job-run-detail-actions { grid-template-columns: 1fr; }
   .job-download-bar { grid-template-columns: minmax(0, 1fr) auto auto; padding-inline: 12px; }
   .job-download-bar > div { grid-column: 1 / -1; }
   .job-download-bar > button:first-of-type { margin-right: auto; }

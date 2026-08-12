@@ -28,7 +28,6 @@ import {
   runJobNowSync,
   fetchJobOutput,
   fetchJobRunConversation,
-  jobRunTextDownloadUrl,
   downloadJobOutputArchive,
   loginWebUser,
   fetchCurrentWebUser,
@@ -41,7 +40,7 @@ import {
   deleteBusinessWorkflowCategory,
   updateBusinessWorkflowCategory
 } from "./api/runsClient";
-import { disposeAnswerCharts, renderAnswerCharts, renderAnswerMarkdown } from "./answerCharts";
+import { disposeAnswerCharts, exportAnswerChartPngs, renderAnswerCharts, renderAnswerMarkdown } from "./answerCharts";
 import { composeExpertInstructions, composeTeamInstructions, defaultBrandSettings, fetchAdminCatalog, mergeByName, SYSTEM_SKILL_CATEGORY } from "./catalogStore";
 import { seedExperts } from "./catalogSeeds";
 import { SUPPORTED_LOCALES, translate } from "./i18n";
@@ -1386,8 +1385,8 @@ const jobOutputView = ref("list");
 const jobOutputRun = ref(null);
 const jobConversationLoading = ref(false);
 const jobConversationError = ref("");
+const jobDownloadSelectionMode = ref(false);
 const jobSelectedRunIds = ref([]);
-const jobSelectedFiles = ref({});
 const jobDownloadBusy = ref(false);
 const jobDownloadError = ref("");
 const jobDownloadSuccess = ref("");
@@ -4138,12 +4137,8 @@ const selectedJobRuns = computed(() => jobSelectedRunIds.value
   ))
   .filter(Boolean));
 
-const selectedJobFileCount = computed(() => Object.values(jobSelectedFiles.value)
-  .reduce((total, items) => total + (Array.isArray(items) ? items.length : 0), 0));
-const selectableJobRuns = computed(() => [
-  ...(liveJobRun.value ? [liveJobRun.value] : []),
-  ...jobOutputRuns.value
-].filter((run) => jobRunFileOptions(run).length > 0));
+const selectableJobRuns = computed(() => jobOutputRuns.value
+  .filter((run) => jobRunDownloadable(run)));
 const allJobRunsSelected = computed(() => (
   selectableJobRuns.value.length > 0
   && selectableJobRuns.value.every((run) => jobSelectedRunIds.value.includes(run.id))
@@ -4168,65 +4163,46 @@ function jobRunSummary(run) {
     .slice(0, 100) || jobRunStatusLabel(run);
 }
 
-function jobRunFileOptions(run) {
-  if (run?.artifacts_expired || run?.downloadable === false) return [];
-  const artifacts = normalizeArtifactList(run?.artifacts || []);
-  if (artifacts.length) return artifacts.map((artifact) => ({
-    id: artifact.id,
-    filename: String(artifact.filename || "文件"),
-    artifact
-  }));
-  if (run?.status === "completed") return [{
-    id: "__text__",
-    filename: `${run.id}-result.md`,
-    artifact: null
-  }];
-  return [];
+function jobRunDownloadable(run) {
+  return run?.status === "completed" && !run?.artifacts_expired && run?.downloadable !== false;
 }
 
 function jobRunSelectionState(run) {
-  if (!jobSelectedRunIds.value.includes(run?.id)) return "none";
-  const available = jobRunFileOptions(run).map((item) => item.id);
-  const selected = jobSelectedFiles.value[run.id] || [];
-  if (!available.length || selected.length === available.length) return "all";
-  return selected.length ? "partial" : "none";
+  return jobSelectedRunIds.value.includes(run?.id) ? "all" : "none";
 }
 
 function toggleJobRunSelection(run) {
-  if (!run?.id || jobDownloadBusy.value || !jobRunFileOptions(run).length) return;
+  if (!run?.id || jobDownloadBusy.value || !jobRunDownloadable(run)) return;
   const selected = jobSelectedRunIds.value.includes(run.id);
-  if (selected) {
-    jobSelectedRunIds.value = jobSelectedRunIds.value.filter((runId) => runId !== run.id);
-    const next = { ...jobSelectedFiles.value };
-    delete next[run.id];
-    jobSelectedFiles.value = next;
-  } else {
-    jobSelectedRunIds.value = [...jobSelectedRunIds.value, run.id];
-    jobSelectedFiles.value = {
-      ...jobSelectedFiles.value,
-      [run.id]: jobRunFileOptions(run).map((item) => item.id)
-    };
-  }
+  jobSelectedRunIds.value = selected
+    ? jobSelectedRunIds.value.filter((runId) => runId !== run.id)
+    : [...jobSelectedRunIds.value, run.id];
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
 }
 
-function toggleJobRunFile(run, fileId) {
-  if (!run?.id || jobDownloadBusy.value) return;
-  const current = jobSelectedFiles.value[run.id] || [];
-  const nextFiles = current.includes(fileId)
-    ? current.filter((item) => item !== fileId)
-    : [...current, fileId];
-  jobSelectedFiles.value = { ...jobSelectedFiles.value, [run.id]: nextFiles };
-  jobSelectedRunIds.value = nextFiles.length
-    ? [...new Set([...jobSelectedRunIds.value, run.id])]
-    : jobSelectedRunIds.value.filter((runId) => runId !== run.id);
-}
-
 function clearJobDownloadSelection() {
   jobSelectedRunIds.value = [];
-  jobSelectedFiles.value = {};
   jobDownloadWarning.value = null;
+}
+
+function enterJobDownloadSelectionMode() {
+  if (!selectableJobRuns.value.length || jobDownloadBusy.value) return;
+  jobDownloadSelectionMode.value = true;
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+}
+
+function exitJobDownloadSelectionMode() {
+  if (jobDownloadBusy.value) return;
+  jobDownloadSelectionMode.value = false;
+  clearJobDownloadSelection();
+  jobDownloadError.value = "";
+}
+
+function toggleJobDownloadSelectionMode() {
+  if (jobDownloadSelectionMode.value) exitJobDownloadSelectionMode();
+  else enterJobDownloadSelectionMode();
 }
 
 function toggleAllJobRuns() {
@@ -4234,12 +4210,7 @@ function toggleAllJobRuns() {
     clearJobDownloadSelection();
     return;
   }
-  const files = {};
-  for (const run of selectableJobRuns.value) {
-    files[run.id] = jobRunFileOptions(run).map((item) => item.id);
-  }
   jobSelectedRunIds.value = selectableJobRuns.value.map((run) => run.id);
-  jobSelectedFiles.value = files;
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
 }
@@ -4257,11 +4228,6 @@ function backToJobRuns() {
   jobConversationError.value = "";
 }
 
-function safeJobArtifactUrl(value) {
-  const url = String(value || "");
-  return /^\/api\/(?:business-)?artifacts\/[a-f0-9]{32}\/download(?:[?#].*)?$/.test(url) ? url : "";
-}
-
 function triggerBrowserDownload(url, filename) {
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -4271,15 +4237,16 @@ function triggerBrowserDownload(url, filename) {
   anchor.remove();
 }
 
-function jobDownloadSelections(runs) {
-  return runs.map((run) => {
-    const selected = jobSelectedFiles.value[run.id] || [];
-    return {
-      run_id: run.id,
-      artifact_ids: selected.filter((id) => id !== "__text__"),
-      include_text: selected.includes("__text__")
-    };
-  }).filter((item) => item.artifact_ids.length || item.include_text);
+async function jobDownloadSelections(runs) {
+  const selections = [];
+  let encodedChartBytes = 0;
+  for (const run of runs) {
+    const charts = await exportAnswerChartPngs(run.content);
+    encodedChartBytes += charts.reduce((total, chart) => total + chart.data_url.length, 0);
+    if (encodedChartBytes > 8_000_000) throw new Error("所选图表总大小超过 8 MB，请减少选择的执行记录");
+    selections.push({ run_id: run.id, charts });
+  }
+  return selections;
 }
 
 async function performJobDownload(ignoreUnsupported = false) {
@@ -4294,12 +4261,7 @@ async function performJobDownload(ignoreUnsupported = false) {
     return;
   }
   jobDownloadWarning.value = null;
-  const selections = jobDownloadSelections(supported);
-  const fileCount = selections.reduce(
-    (total, item) => total + item.artifact_ids.length + (item.include_text ? 1 : 0),
-    0
-  );
-  if (!fileCount) {
+  if (!supported.length) {
     jobDownloadError.value = "没有可下载的成功执行结果";
     return;
   }
@@ -4307,35 +4269,14 @@ async function performJobDownload(ignoreUnsupported = false) {
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
   try {
-    if (fileCount <= 6) {
-      for (const selection of selections) {
-        const run = supported.find((item) => item.id === selection.run_id);
-        for (const artifactId of selection.artifact_ids) {
-          const artifact = (run?.artifacts || []).find((item) => item.id === artifactId);
-          const url = safeJobArtifactUrl(artifact?.download_url);
-          if (url) triggerBrowserDownload(url, artifact?.filename || "file");
-        }
-        if (selection.include_text) {
-          triggerBrowserDownload(
-            jobRunTextDownloadUrl(jobOutputJob.value.id, selection.run_id),
-            `${selection.run_id}-result.md`
-          );
-        }
-      }
-    } else {
-      const archive = await downloadJobOutputArchive(
-        currentUserId.value,
-        jobOutputJob.value.id,
-        selections
-      );
-      const url = URL.createObjectURL(archive.blob);
-      triggerBrowserDownload(url, archive.filename);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-    jobDownloadSuccess.value = fileCount <= 6
-      ? `已开始下载 ${fileCount} 个文件`
-      : `已生成包含 ${fileCount} 个文件的 ZIP`;
+    const selections = await jobDownloadSelections(supported);
+    const archive = await downloadJobOutputArchive(currentUserId.value, jobOutputJob.value.id, selections);
+    const url = URL.createObjectURL(archive.blob);
+    triggerBrowserDownload(url, archive.filename);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    jobDownloadSuccess.value = `已生成 ${supported.length} 次执行的完整 ZIP`;
     clearJobDownloadSelection();
+    jobDownloadSelectionMode.value = false;
   } catch (error) {
     jobDownloadError.value = String(error?.message || error);
   } finally {
@@ -4353,10 +4294,6 @@ async function refreshCompletedLiveRun(sourceRunId, previousLiveId) {
       jobSelectedRunIds.value = jobSelectedRunIds.value
         .filter((runId) => runId !== previousLiveId)
         .concat(persisted.id);
-      const next = { ...jobSelectedFiles.value };
-      delete next[previousLiveId];
-      next[persisted.id] = jobRunFileOptions(persisted).map((item) => item.id);
-      jobSelectedFiles.value = next;
     }
     openJobRun(persisted);
   } catch {
@@ -4395,9 +4332,6 @@ async function triggerJob(job) {
     const currentLiveId = liveJobRun.value?.id;
     if (pendingLiveId && currentLiveId && pendingLiveId !== currentLiveId && jobSelectedRunIds.value.includes(pendingLiveId)) {
       jobSelectedRunIds.value = jobSelectedRunIds.value.map((id) => id === pendingLiveId ? currentLiveId : id);
-      const next = { ...jobSelectedFiles.value, [currentLiveId]: jobSelectedFiles.value[pendingLiveId] || [] };
-      delete next[pendingLiveId];
-      jobSelectedFiles.value = next;
     }
     // 订阅既有的 /v1/runs/{run_id}/events,实时渲染过程
     jobLiveAbort.value = streamRunEvents(runId, {
@@ -4431,6 +4365,7 @@ async function openJobOutput(job) {
   jobConversationLoading.value = false;
   jobOutputView.value = "list";
   jobOutputRun.value = null;
+  jobDownloadSelectionMode.value = false;
   clearJobDownloadSelection();
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
@@ -4457,6 +4392,7 @@ function closeJobOutput() {
   jobDownloadBusy.value = false;
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
+  jobDownloadSelectionMode.value = false;
   clearJobDownloadSelection();
 }
 
@@ -6523,7 +6459,21 @@ function iconPath(name) {
               </dl>
 
               <section class="job-detail-history" :aria-label="t('viewRecords')">
-                <h3>{{ t("viewRecords") }}</h3>
+                <div class="job-detail-history-header">
+                  <h3>{{ t("viewRecords") }}</h3>
+                  <button
+                    v-if="jobOutputRuns.length"
+                    type="button"
+                    :class="{ active: jobDownloadSelectionMode }"
+                    :disabled="jobDownloadBusy || (!jobDownloadSelectionMode && !selectableJobRuns.length)"
+                    :aria-pressed="jobDownloadSelectionMode"
+                    :title="!selectableJobRuns.length ? '当前没有可下载记录' : ''"
+                    @click="toggleJobDownloadSelectionMode"
+                  >
+                    <svg v-if="!jobDownloadSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                    {{ jobDownloadSelectionMode ? "取消" : "批量下载" }}
+                  </button>
+                </div>
                 <p v-if="jobOutputLoading" class="job-output-empty">{{ t("loading") }}</p>
                 <p v-else-if="!jobOutputRuns.length" class="job-output-empty">{{ t("noRunRecords") }}</p>
                 <div class="job-run-list">
@@ -6531,26 +6481,40 @@ function iconPath(name) {
                     v-for="run in jobOutputRuns"
                     :key="run.id"
                     class="job-run-row"
-                    :class="{ selected: jobRunSelectionState(run) !== 'none' }"
+                    :class="{
+                      selecting: jobDownloadSelectionMode,
+                      selected: jobRunSelectionState(run) !== 'none',
+                      unavailable: jobDownloadSelectionMode && !jobRunDownloadable(run)
+                    }"
                   >
-                    <button class="job-run-open" type="button" @click="openJobRun(run)">
+                    <button
+                      class="job-run-open"
+                      type="button"
+                      :disabled="jobDownloadSelectionMode && !jobRunDownloadable(run)"
+                      :aria-label="jobDownloadSelectionMode && jobRunDownloadable(run)
+                        ? `${jobRunSelectionState(run) === 'none' ? '选择' : '取消选择'} ${formatRunTime(run.timestamp)}`
+                        : undefined"
+                      @click="jobDownloadSelectionMode ? toggleJobRunSelection(run) : openJobRun(run)"
+                    >
                       <span class="job-run-status-dot" :class="run.status" aria-hidden="true"></span>
                       <span class="job-run-copy">
                         <strong>{{ formatRunTime(run.timestamp) }}</strong>
                         <small>{{ jobRunStatusLabel(run) }} · {{ run.artifacts_expired ? "文件已过期" : (run.file_count ? `${run.file_count} 个文件` : "无可下载文件") }}</small>
                         <span>{{ jobRunSummary(run) }}</span>
                       </span>
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronRight')" :key="path" :d="path" /></svg>
+                      <svg v-if="!jobDownloadSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronRight')" :key="path" :d="path" /></svg>
                     </button>
                     <button
-                      v-if="jobSelectedRunIds.length && jobRunFileOptions(run).length"
+                      v-if="jobDownloadSelectionMode && jobRunDownloadable(run)"
                       class="job-run-select"
                       type="button"
+                      :aria-pressed="jobRunSelectionState(run) !== 'none'"
                       :aria-label="jobRunSelectionState(run) === 'none' ? '选择本次执行' : '取消选择本次执行'"
                       @click="toggleJobRunSelection(run)"
                     >
                       <span class="automation-selection-check" :class="jobRunSelectionState(run)" aria-hidden="true"></span>
                     </button>
+                    <span v-else-if="jobDownloadSelectionMode" class="job-run-unavailable">不可下载</span>
                   </div>
                 </div>
               </section>
@@ -6571,15 +6535,6 @@ function iconPath(name) {
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('message')" :key="path" :d="path" /></svg>
                   {{ jobConversationLoading ? t("conversationLoading") : t("continueFollowup") }}
-                </button>
-                <button
-                  v-if="jobRunFileOptions(activeJobRun).length"
-                  type="button"
-                  :aria-pressed="jobRunSelectionState(activeJobRun) !== 'none'"
-                  @click="toggleJobRunSelection(activeJobRun)"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
-                  {{ jobRunSelectionState(activeJobRun) === "none" ? "选择下载" : "已选择" }}
                 </button>
               </div>
 
@@ -6618,36 +6573,19 @@ function iconPath(name) {
                 v-html="renderMarkdown(answerWithoutArtifactLinks({ answer: activeJobRun.content, artifacts: activeJobRun.artifacts }))"
               ></div>
 
-              <section
-                v-if="jobRunSelectionState(activeJobRun) !== 'none' && jobRunFileOptions(activeJobRun).length"
-                class="job-run-files"
-                aria-label="选择下载文件"
-              >
-                <h3>下载文件</h3>
-                <label v-for="file in jobRunFileOptions(activeJobRun)" :key="file.id" class="job-run-file-option">
-                  <input
-                    type="checkbox"
-                    :checked="(jobSelectedFiles[activeJobRun.id] || []).includes(file.id)"
-                    @change="toggleJobRunFile(activeJobRun, file.id)"
-                  />
-                  <span class="automation-selection-check" :class="{ all: (jobSelectedFiles[activeJobRun.id] || []).includes(file.id) }" aria-hidden="true"></span>
-                  <span>{{ file.filename }}</span>
-                </label>
-              </section>
             </template>
 
             <p v-if="jobDownloadError" class="automation-error" role="alert">{{ jobDownloadError }}</p>
             <p v-if="jobDownloadSuccess" class="job-download-success" role="status">{{ jobDownloadSuccess }}</p>
           </div>
 
-          <footer v-if="jobSelectedRunIds.length" class="job-download-bar">
-            <div>
-              <strong>已选 {{ jobSelectedRunIds.length }} 次执行</strong>
-              <span>{{ selectedJobFileCount }} 个文件</span>
+          <footer v-if="jobDownloadSelectionMode" class="job-download-bar">
+            <div aria-live="polite">
+              <strong>{{ jobSelectedRunIds.length ? `已选 ${jobSelectedRunIds.length} 次执行` : "请选择执行记录" }}</strong>
+              <span>{{ jobSelectedRunIds.length ? "包含 Markdown、附件和图表" : `共 ${selectableJobRuns.length} 条可下载` }}</span>
             </div>
             <button type="button" @click="toggleAllJobRuns">{{ allJobRunsSelected ? "取消全选" : "全选" }}</button>
-            <button type="button" @click="clearJobDownloadSelection">取消</button>
-            <button class="job-download-submit" type="button" :disabled="jobDownloadBusy" @click="performJobDownload()">
+            <button class="job-download-submit" type="button" :disabled="jobDownloadBusy || !jobSelectedRunIds.length" @click="performJobDownload()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
               {{ jobDownloadBusy ? "处理中" : "下载" }}
             </button>
