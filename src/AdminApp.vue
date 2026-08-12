@@ -380,7 +380,15 @@ onBeforeUnmount(() => {
 });
 
 function createEmptyWebUser() {
-  return { employee_id: "", name: "", department: "", role: "普通用户", enabled: true, password: "" };
+  return {
+    employee_id: "",
+    name: "",
+    department: "",
+    role: "普通用户",
+    enabled: true,
+    password: "",
+    automation_database_scopes: []
+  };
 }
 
 async function refreshWebUsers() {
@@ -446,11 +454,75 @@ function openUserCreator() {
   userEditorOpen.value = true;
 }
 
-function openUserEditor(user) {
+async function openUserEditor(user) {
   userEditingId.value = user.employee_id;
-  userForm.value = { ...user };
+  userForm.value = {
+    ...user,
+    automation_database_scopes: JSON.parse(JSON.stringify(user.automation_database_scopes || []))
+  };
   userError.value = "";
   userEditorOpen.value = true;
+  await Promise.all(
+    availableDbProfiles.value
+      .filter((profile) => userScopeForProfile(profile.id))
+      .map(loadSkillDbSchema)
+  );
+}
+
+function userScopeForProfile(profileId) {
+  return (userForm.value.automation_database_scopes || []).find((scope) => scope.profile_id === profileId);
+}
+
+function isUserDatabaseTableSelected(profileId, table) {
+  const key = skillTableKey(table);
+  return (userScopeForProfile(profileId)?.tables || []).some((item) =>
+    [item.database || "", item.schema || "", item.table || ""].join("\u0000") === key
+  );
+}
+
+async function toggleUserDatabase(profile) {
+  const scopes = [...(userForm.value.automation_database_scopes || [])];
+  const index = scopes.findIndex((scope) => scope.profile_id === profile.id);
+  if (index >= 0) {
+    scopes.splice(index, 1);
+    userForm.value.automation_database_scopes = scopes;
+    return;
+  }
+  await loadSkillDbSchema(profile);
+  userForm.value.automation_database_scopes = [...scopes, { profile_id: profile.id, tables: [] }];
+}
+
+function toggleUserDatabaseTable(profileId, table) {
+  const scopes = [...(userForm.value.automation_database_scopes || [])];
+  const index = scopes.findIndex((scope) => scope.profile_id === profileId);
+  const current = index >= 0
+    ? { ...scopes[index], tables: [...(scopes[index].tables || [])] }
+    : { profile_id: profileId, tables: [] };
+  const selected = isUserDatabaseTableSelected(profileId, table);
+  const normalized = {
+    database: String(table.database_name || ""),
+    schema: String(table.schema_name || ""),
+    table: String(table.table_name || table.name || "")
+  };
+  current.tables = selected
+    ? current.tables.filter((item) => [item.database || "", item.schema || "", item.table || ""].join("\u0000") !== skillTableKey(table))
+    : [...current.tables, normalized];
+  if (index >= 0) scopes.splice(index, 1);
+  scopes.push(current);
+  userForm.value.automation_database_scopes = scopes;
+}
+
+function isUserDatabaseGroupSelected(profileId, group) {
+  return group.tables.length > 0 && group.tables.every((table) => isUserDatabaseTableSelected(profileId, table));
+}
+
+function toggleUserDatabaseGroup(profileId, group) {
+  const select = !isUserDatabaseGroupSelected(profileId, group);
+  for (const table of group.tables) {
+    if (isUserDatabaseTableSelected(profileId, table) !== select) {
+      toggleUserDatabaseTable(profileId, table);
+    }
+  }
 }
 
 function closeUserEditor() {
@@ -4747,24 +4819,110 @@ function iconPath(name) {
       </div>
 
       <Teleport to="body">
-        <div v-if="userEditorOpen" class="admin-modal-backdrop" @click.self="closeUserEditor">
-          <form class="admin-modal-panel admin-user-editor" role="dialog" aria-modal="true" aria-labelledby="user-editor-title" @submit.prevent="saveWebUserAccount">
+        <div v-if="userEditorOpen" class="admin-modal-backdrop admin-user-editor-backdrop" @click.self="closeUserEditor">
+          <form class="admin-modal-panel admin-user-editor" role="dialog" aria-modal="true" aria-labelledby="user-editor-title" @submit.prevent="saveWebUserAccount" @keydown.esc="closeUserEditor">
             <header>
               <div>
                 <h2 id="user-editor-title">{{ userEditingId ? "编辑用户" : "新增用户" }}</h2>
               </div>
               <button class="admin-icon-button" type="button" aria-label="关闭弹窗" @click="closeUserEditor"><svg viewBox="0 0 24 24"><path v-for="path in iconPath('close')" :key="path" :d="path" /></svg></button>
             </header>
-            <label id="user-account-section" class="admin-field admin-editor-anchor"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
-            <label class="admin-field"><span>姓名</span><input v-model="userForm.name" type="text" maxlength="64" required /></label>
-            <label v-if="!userEditingId" class="admin-field"><span>初始密码</span><input v-model="userForm.password" type="password" maxlength="256" autocomplete="new-password" placeholder="至少 8 位，包含字母和数字" required /></label>
-            <div class="admin-kb-setting-grid">
-              <label class="admin-field"><span>部门</span><input v-model="userForm.department" type="text" maxlength="64" placeholder="如 生产运营部" /></label>
-              <label class="admin-field"><span>角色</span><input v-model="userForm.role" type="text" maxlength="64" placeholder="如 运行主管" /></label>
+            <div class="admin-user-editor-body">
+              <section id="user-account-section" class="admin-user-section admin-editor-anchor" aria-labelledby="user-account-title">
+                <header class="admin-user-section-heading">
+                  <div><span aria-hidden="true">01</span><h3 id="user-account-title">账号信息</h3></div>
+                </header>
+                <div class="admin-user-account-grid">
+                  <label class="admin-field"><span>工号</span><input v-model="userForm.employee_id" type="text" maxlength="64" pattern="[A-Za-z0-9_-]+" :disabled="!!userEditingId" required /></label>
+                  <label class="admin-field"><span>姓名</span><input v-model="userForm.name" type="text" maxlength="64" required /></label>
+                  <label v-if="!userEditingId" class="admin-field admin-user-password-field"><span>初始密码</span><input v-model="userForm.password" type="password" maxlength="256" autocomplete="new-password" placeholder="至少 8 位，包含字母和数字" required /></label>
+                  <label class="admin-field"><span>部门</span><input v-model="userForm.department" type="text" maxlength="64" placeholder="如 生产运营部" /></label>
+                  <label class="admin-field"><span>角色</span><input v-model="userForm.role" type="text" maxlength="64" placeholder="如 运行主管" /></label>
+                </div>
+              </section>
+
+              <section id="user-permission-section" class="admin-user-section admin-editor-anchor" aria-labelledby="user-login-title">
+                <header class="admin-user-section-heading">
+                  <div><span aria-hidden="true">02</span><h3 id="user-login-title">登录权限</h3></div>
+                </header>
+                <label class="admin-user-login-row">
+                  <span class="admin-user-login-copy">
+                    <strong>允许登录</strong>
+                    <small id="user-login-help">关闭后，该工号现有会话也会被网关拒绝。</small>
+                  </span>
+                  <span class="admin-user-switch">
+                    <input v-model="userForm.enabled" type="checkbox" aria-describedby="user-login-help" />
+                    <span aria-hidden="true"></span>
+                  </span>
+                </label>
+              </section>
+
+              <section class="admin-user-section admin-user-database-permissions" aria-labelledby="user-database-title">
+                <header class="admin-user-section-heading">
+                  <div><span aria-hidden="true">03</span><h3 id="user-database-title">自动化数据权限</h3></div>
+                  <small>仅用于自动化任务</small>
+                </header>
+                <p class="admin-field-hint">按数据库连接、库 / Schema 和表明确授权。全选只保存当前表，新表不会自动加入。</p>
+                <p v-if="!availableDbProfiles.length" class="admin-user-database-empty">尚未配置数据库连接。</p>
+                <div v-else class="admin-skill-db-scope-list">
+                  <section
+                    v-for="db in availableDbProfiles"
+                    :key="`user-db-${db.id}`"
+                    class="admin-skill-db-scope"
+                    :class="{ active: !!userScopeForProfile(db.id) }"
+                  >
+                    <label class="admin-skill-db-connection">
+                      <input
+                        type="checkbox"
+                        :checked="!!userScopeForProfile(db.id)"
+                        @change="toggleUserDatabase(db)"
+                      />
+                      <span class="admin-toolset-text">
+                        <strong>{{ db.label || db.id }}</strong>
+                        <em><span>{{ db.type || "mysql" }}</span>{{ db.id }}</em>
+                      </span>
+                      <span class="admin-user-db-state">
+                        {{ userScopeForProfile(db.id) ? `${(userScopeForProfile(db.id).tables || []).length} 张表` : "未授权" }}
+                      </span>
+                    </label>
+                    <div v-if="userScopeForProfile(db.id)" class="admin-skill-db-tree">
+                      <p v-if="skillDbLoading[db.id]" class="admin-field-hint">正在读取库表…</p>
+                      <p v-else-if="skillDbErrors[db.id]" class="admin-catalog-error">{{ skillDbErrors[db.id] }}</p>
+                      <p v-else-if="!skillDbGroups(db.id).length" class="admin-field-hint">未发现当前账号可访问的业务表。</p>
+                      <details v-for="group in skillDbGroups(db.id)" :key="`user-db-group-${db.id}-${group.key}`" open>
+                        <summary>
+                          <label @click.stop>
+                            <input
+                              type="checkbox"
+                              :checked="isUserDatabaseGroupSelected(db.id, group)"
+                              @change.stop="toggleUserDatabaseGroup(db.id, group)"
+                            />
+                            <strong>{{ [group.database, group.schema].filter(Boolean).join(" / ") || "默认库" }}</strong>
+                            <span>{{ group.tables.length }} 张表</span>
+                          </label>
+                        </summary>
+                        <div class="admin-skill-db-table-grid">
+                          <label
+                            v-for="table in group.tables"
+                            :key="`user-db-table-${db.id}-${skillTableKey(table)}`"
+                            :class="{ active: isUserDatabaseTableSelected(db.id, table) }"
+                          >
+                            <input
+                              type="checkbox"
+                              :checked="isUserDatabaseTableSelected(db.id, table)"
+                              @change="toggleUserDatabaseTable(db.id, table)"
+                            />
+                            <span>{{ table.table_name || table.name }}</span>
+                            <em>{{ (table.columns || []).length }} 列</em>
+                          </label>
+                        </div>
+                      </details>
+                    </div>
+                  </section>
+                </div>
+              </section>
+              <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
             </div>
-            <label id="user-permission-section" class="admin-switch-field admin-editor-anchor"><span><strong>允许登录</strong></span><input v-model="userForm.enabled" type="checkbox" /></label>
-            <p class="admin-user-permission-note">关闭后，该工号现有会话也会被网关拒绝。</p>
-            <p v-if="userError" class="admin-catalog-error">{{ userError }}</p>
             <footer>
               <button class="admin-cancel-button" type="button" :disabled="userSaving" @click="closeUserEditor">取消</button>
               <button class="admin-save-button" type="submit" :disabled="userSaving">{{ userSaving ? "保存中…" : "保存用户" }}</button>

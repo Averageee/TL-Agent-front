@@ -1465,6 +1465,19 @@ export async function listJobs(sessionKey) {
   return Array.isArray(json.jobs) ? json.jobs.filter((job) => job?.state !== "completed") : [];
 }
 
+/** 当前用户获权的自动化数据库连接与明确表范围。 */
+export async function fetchJobDatabaseOptions(sessionKey) {
+  const res = await fetch("/api/jobs/database-options", {
+    cache: "no-store",
+    headers: { "X-Hermes-Session-Key": sessionKey },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.error?.message || json?.error || `加载自动化数据权限失败 ${res.status}`);
+  }
+  return Array.isArray(json.data) ? json.data : [];
+}
+
 /** 创建定时任务。payload: {name, prompt, schedule, repeat?, deliver?} */
 export async function createJob(sessionKey, payload) {
   const res = await fetch("/api/jobs", {
@@ -1476,7 +1489,7 @@ export async function createJob(sessionKey, payload) {
     body: JSON.stringify(payload),
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || `创建定时任务失败 ${res.status}`);
+  if (!res.ok) throw new Error(json?.error?.message || json.error || `创建定时任务失败 ${res.status}`);
   return json.job;
 }
 
@@ -1491,7 +1504,7 @@ export async function updateJob(sessionKey, jobId, payload) {
     body: JSON.stringify(payload),
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || `更新定时任务失败 ${res.status}`);
+  if (!res.ok) throw new Error(json?.error?.message || json.error || `更新定时任务失败 ${res.status}`);
   return json.job;
 }
 

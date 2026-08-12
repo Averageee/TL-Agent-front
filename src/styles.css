@@ -5654,7 +5654,7 @@ pre {
   font-weight: 400;
 }
 
-.automation-field input,
+.automation-field > input,
 .automation-workspace-input,
 .automation-prompt-box {
   width: 100%;
@@ -5663,7 +5663,7 @@ pre {
   background: #ffffff;
 }
 
-.automation-field input {
+.automation-field > input {
   height: 46px;
   padding: 0 16px;
   color: #111827;
@@ -5741,6 +5741,181 @@ pre {
   border: 1px solid #dbe2ea;
   border-radius: 8px;
   background: #f1f5f9;
+}
+
+.automation-database-field {
+  gap: 8px;
+}
+
+.automation-database-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  color: #64748b;
+  background: #f8fafc;
+  font-size: 13px;
+}
+
+.automation-database-list {
+  display: grid;
+  gap: 10px;
+}
+
+.automation-database-source {
+  overflow: hidden;
+  border: 1px solid #d7dee7;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.automation-database-source.active {
+  border-color: #5b9f92;
+  box-shadow: 0 0 0 1px rgba(22, 132, 111, .08);
+}
+
+.automation-database-source.selected {
+  border-color: #86b8af;
+}
+
+.automation-database-source-title {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.automation-database-source-copy {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.automation-database-source-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #163f39;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.automation-database-source-copy small {
+  overflow: hidden;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation-database-source-title em {
+  padding: 3px 7px;
+  color: #64748b;
+  border-radius: 4px;
+  background: #f1f5f9;
+  font-size: 12px;
+  font-style: normal;
+  text-transform: uppercase;
+}
+
+.automation-database-selected-count {
+  color: #167261;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.automation-database-source input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #16846f;
+  cursor: pointer;
+}
+
+.automation-database-source input[type="checkbox"]:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.automation-database-tree {
+  display: grid;
+  gap: 8px;
+  padding: 0 14px 14px 44px;
+}
+
+.automation-database-tree details {
+  border-top: 1px solid #e5e7eb;
+  padding-top: 6px;
+}
+
+.automation-database-tree summary {
+  min-height: 42px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.automation-database-tree summary label {
+  display: grid;
+  min-height: 42px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  color: #334155;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.automation-database-tree summary strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation-database-tree summary span {
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.automation-database-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  padding: 4px 0 8px 24px;
+}
+
+.automation-database-tables label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  color: #475569;
+  cursor: pointer;
+}
+
+.automation-database-tables label.active {
+  border-color: #7aaea5;
+  color: #174b43;
+  background: #f0f8f6;
+}
+
+.automation-database-tables span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
 }
 
 .automation-frequency-tabs button {
@@ -6602,7 +6777,7 @@ button.active > .automation-selection-check::after {
 .automation-empty-state .automation-submit-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; }
 
 .automation-form-modal {
-  width: min(760px, calc(100vw - 32px));
+  width: min(840px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   border: 1px solid #e5e7eb;
   border-radius: 8px;
@@ -6675,8 +6850,8 @@ button.active > .automation-selection-check::after {
 .automation-template-picker .automation-template-card em { font-size: 13px; line-height: 19px; }
 .automation-template-picker .automation-template-blank .automation-template-icon { color: #334155; background: #e2e8f0; }
 
-.automation-form-body { background: #ffffff; }
-.automation-form-footer { background: #ffffff; }
+.automation-form-body { flex: 1; background: #ffffff; overscroll-behavior: contain; }
+.automation-form-footer { flex: 0 0 auto; border-top: 1px solid #e5e7eb; background: #ffffff; box-shadow: 0 -6px 18px rgba(15, 23, 42, .04); }
 .automation-back-button {
   display: inline-flex;
   align-items: center;
@@ -6950,6 +7125,10 @@ button.active > .automation-selection-check::after {
   .automation-job-meta { grid-column: 1 / -1; grid-row: 2; justify-items: start; padding-left: 22px; text-align: left; }
   .automation-job-chevron { grid-column: 2; grid-row: 1; }
   .automation-template-picker .automation-template-grid { grid-template-columns: 1fr; }
+  .automation-database-source-title { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .automation-database-selected-count { grid-column: 2 / -1; }
+  .automation-database-tree { padding-left: 28px; }
+  .automation-database-tables { grid-template-columns: 1fr; padding-left: 18px; }
   .job-detail-drawer { width: 100vw; max-width: none; }
   .job-detail-header { padding-top: calc(16px + env(safe-area-inset-top)); }
 }

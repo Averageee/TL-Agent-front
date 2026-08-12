@@ -3144,7 +3144,14 @@
 }
 
 .admin-user-editor {
-  width: min(620px, calc(100vw - 32px));
+  width: min(760px, calc(100vw - 32px));
+}
+
+.admin-user-database-permissions {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid #dce5ee;
 }
 
 .admin-user-editor > header {

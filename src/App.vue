@@ -20,6 +20,7 @@ import {
   submitUserFeedback,
   fetchModels,
   listJobs,
+  fetchJobDatabaseOptions,
   createJob,
   updateJob,
   deleteJob,
@@ -1373,6 +1374,9 @@ const automationPageError = ref("");
 const editingAutomationJob = ref(null);
 const automationSaving = ref(false);
 const automationFormStep = ref(1);
+const automationDatabaseOptions = ref([]);
+const automationDatabaseLoading = ref(false);
+const automationDatabaseExpanded = ref([]);
 const jobs = ref([]); // 当前工号的定时任务(按工号隔离)
 const jobOutputOpen = ref(false);
 const jobOutputJob = ref(null);
@@ -1414,6 +1418,7 @@ const automationForm = ref({
   intervalValue: 1,
   intervalUnit: "小时",
   dateRange: "",
+  databaseScopes: [],
   pushMiniProgram: false
 });
 const expertForm = ref({
@@ -3611,17 +3616,131 @@ function automationFormFromTemplate(template = null) {
     intervalValue: 1,
     intervalUnit: "小时",
     dateRange: "",
+    databaseScopes: [],
     pushMiniProgram: false
   };
+}
+
+async function loadAutomationDatabaseOptions() {
+  if (!currentUserId.value) {
+    automationDatabaseOptions.value = [];
+    return;
+  }
+  automationDatabaseLoading.value = true;
+  try {
+    automationDatabaseOptions.value = await fetchJobDatabaseOptions(currentUserId.value);
+    if (editingAutomationJob.value) {
+      const allowed = new Map(
+        automationDatabaseOptions.value.map((profile) => [
+          profile.id,
+          new Set((profile.tables || []).map(automationDatabaseTableKey))
+        ])
+      );
+      const current = automationForm.value.databaseScopes || [];
+      const next = current.map((scope) => ({
+        profile_id: scope.profile_id,
+        tables: (scope.tables || []).filter((table) => allowed.get(scope.profile_id)?.has(automationDatabaseTableKey(table)))
+      })).filter((scope) => scope.tables.length);
+      if (JSON.stringify(next) !== JSON.stringify(current)) {
+        automationForm.value.databaseScopes = next;
+        automationDatabaseExpanded.value = next.map((scope) => scope.profile_id);
+        automationError.value = "部分原数据权限已被管理员撤回，请确认当前表范围并保存后再恢复任务。";
+      }
+    }
+  } catch (error) {
+    automationDatabaseOptions.value = [];
+    automationError.value = String(error?.message || error);
+  } finally {
+    automationDatabaseLoading.value = false;
+  }
+}
+
+function automationScopeForProfile(profileId) {
+  return (automationForm.value.databaseScopes || []).find((scope) => scope.profile_id === profileId);
+}
+
+function automationDatabaseSelectedCount(profileId) {
+  return automationScopeForProfile(profileId)?.tables?.length || 0;
+}
+
+function automationDatabaseTableKey(table) {
+  return [table.database || "", table.schema || "", table.table || ""].join("\u0000");
+}
+
+function automationDatabaseGroups(profile) {
+  const groups = new Map();
+  for (const table of profile?.tables || []) {
+    const key = `${table.database || ""}\u0000${table.schema || ""}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        database: String(table.database || ""),
+        schema: String(table.schema || ""),
+        tables: []
+      });
+    }
+    groups.get(key).tables.push(table);
+  }
+  return [...groups.values()];
+}
+
+function isAutomationDatabaseTableSelected(profileId, table) {
+  const key = automationDatabaseTableKey(table);
+  return (automationScopeForProfile(profileId)?.tables || []).some(
+    (item) => automationDatabaseTableKey(item) === key
+  );
+}
+
+function toggleAutomationDatabase(profileId) {
+  if (automationDatabaseExpanded.value.includes(profileId)) {
+    automationDatabaseExpanded.value = automationDatabaseExpanded.value.filter((id) => id !== profileId);
+    automationForm.value.databaseScopes = (automationForm.value.databaseScopes || []).filter(
+      (scope) => scope.profile_id !== profileId
+    );
+  } else {
+    automationDatabaseExpanded.value = [...automationDatabaseExpanded.value, profileId];
+  }
+}
+
+function toggleAutomationDatabaseTable(profileId, table) {
+  const scopes = [...(automationForm.value.databaseScopes || [])];
+  const index = scopes.findIndex((scope) => scope.profile_id === profileId);
+  const current = index >= 0
+    ? { ...scopes[index], tables: [...(scopes[index].tables || [])] }
+    : { profile_id: profileId, tables: [] };
+  const selected = isAutomationDatabaseTableSelected(profileId, table);
+  current.tables = selected
+    ? current.tables.filter((item) => automationDatabaseTableKey(item) !== automationDatabaseTableKey(table))
+    : [...current.tables, { ...table }];
+  if (index >= 0) scopes.splice(index, 1);
+  if (current.tables.length) scopes.push(current);
+  automationForm.value.databaseScopes = scopes;
+}
+
+function isAutomationDatabaseGroupSelected(profileId, group) {
+  return group.tables.length > 0 && group.tables.every(
+    (table) => isAutomationDatabaseTableSelected(profileId, table)
+  );
+}
+
+function toggleAutomationDatabaseGroup(profileId, group) {
+  const select = !isAutomationDatabaseGroupSelected(profileId, group);
+  for (const table of group.tables) {
+    if (isAutomationDatabaseTableSelected(profileId, table) !== select) {
+      toggleAutomationDatabaseTable(profileId, table);
+    }
+  }
 }
 
 function openAutomationForm() {
   editingAutomationJob.value = null;
   automationForm.value = automationFormFromTemplate();
   automationFormStep.value = 1;
+  automationDatabaseExpanded.value = [];
   automationError.value = "";
   automationPageError.value = "";
   automationFormOpen.value = true;
+  void loadAutomationDatabaseOptions();
 }
 
 function selectAutomationTemplate(template = null) {
@@ -3646,14 +3765,17 @@ function openAutomationEdit(job) {
       intervalValue: 1,
       intervalUnit: "小时",
       dateRange: [job.active_from, job.active_until].filter(Boolean).join(" 至 "),
+      databaseScopes: JSON.parse(JSON.stringify(job.database_scopes || [])),
       pushMiniProgram: false,
       ...scheduleFields
     };
     automationError.value = "";
     automationPageError.value = "";
     automationFormStep.value = 2;
+    automationDatabaseExpanded.value = (job.database_scopes || []).map((scope) => scope.profile_id);
     if (jobOutputOpen.value) closeJobOutput();
     automationFormOpen.value = true;
+    void loadAutomationDatabaseOptions();
   } catch (error) {
     automationPageError.value = String((error && error.message) || error);
   }
@@ -3804,7 +3926,13 @@ async function submitAutomationForm() {
     automationError.value = String((e && e.message) || e);
     return;
   }
-  const payload = { name: f.name.trim(), prompt: f.prompt, schedule, ...activeRange };
+  const payload = {
+    name: f.name.trim(),
+    prompt: f.prompt,
+    schedule,
+    database_scopes: f.databaseScopes || [],
+    ...activeRange
+  };
   if (editingAutomationJob.value) {
     payload.active_from = activeRange.active_from || null;
     payload.active_until = activeRange.active_until || null;
@@ -4015,7 +4143,7 @@ const selectedJobFileCount = computed(() => Object.values(jobSelectedFiles.value
 const selectableJobRuns = computed(() => [
   ...(liveJobRun.value ? [liveJobRun.value] : []),
   ...jobOutputRuns.value
-]);
+].filter((run) => jobRunFileOptions(run).length > 0));
 const allJobRunsSelected = computed(() => (
   selectableJobRuns.value.length > 0
   && selectableJobRuns.value.every((run) => jobSelectedRunIds.value.includes(run.id))
@@ -4041,6 +4169,7 @@ function jobRunSummary(run) {
 }
 
 function jobRunFileOptions(run) {
+  if (run?.artifacts_expired || run?.downloadable === false) return [];
   const artifacts = normalizeArtifactList(run?.artifacts || []);
   if (artifacts.length) return artifacts.map((artifact) => ({
     id: artifact.id,
@@ -4064,7 +4193,7 @@ function jobRunSelectionState(run) {
 }
 
 function toggleJobRunSelection(run) {
-  if (!run?.id || jobDownloadBusy.value) return;
+  if (!run?.id || jobDownloadBusy.value || !jobRunFileOptions(run).length) return;
   const selected = jobSelectedRunIds.value.includes(run.id);
   if (selected) {
     jobSelectedRunIds.value = jobSelectedRunIds.value.filter((runId) => runId !== run.id);
@@ -6161,6 +6290,71 @@ function iconPath(name) {
               </div>
             </label>
 
+            <div class="automation-field automation-database-field">
+              <span>数据库数据 <em>可选</em></span>
+              <p v-if="automationDatabaseLoading" class="automation-database-empty">正在加载授权范围…</p>
+              <p v-else-if="!automationDatabaseOptions.length" class="automation-database-empty">当前账号没有自动化数据权限</p>
+              <div v-else class="automation-database-list">
+                <section
+                  v-for="profile in automationDatabaseOptions"
+                  :key="`automation-db-${profile.id}`"
+                  class="automation-database-source"
+                  :class="{
+                    active: automationDatabaseExpanded.includes(profile.id),
+                    selected: automationDatabaseSelectedCount(profile.id) > 0
+                  }"
+                >
+                  <label class="automation-database-source-title">
+                    <input
+                      type="checkbox"
+                      :checked="automationDatabaseExpanded.includes(profile.id)"
+                      :aria-label="`${automationDatabaseExpanded.includes(profile.id) ? '收起' : '展开'}数据库连接 ${profile.label || profile.id}`"
+                      @change="toggleAutomationDatabase(profile.id)"
+                    />
+                    <span class="automation-database-source-copy">
+                      <strong>{{ profile.label || profile.id }}</strong>
+                      <small>{{ profile.id }}</small>
+                    </span>
+                    <em>{{ profile.type || "mysql" }}</em>
+                    <span v-if="automationDatabaseSelectedCount(profile.id)" class="automation-database-selected-count">
+                      已选 {{ automationDatabaseSelectedCount(profile.id) }} 张表
+                    </span>
+                  </label>
+                  <div v-if="automationDatabaseExpanded.includes(profile.id)" class="automation-database-tree">
+                    <details v-for="group in automationDatabaseGroups(profile)" :key="group.key" open>
+                      <summary>
+                        <label @click.stop>
+                          <input
+                            type="checkbox"
+                            :checked="isAutomationDatabaseGroupSelected(profile.id, group)"
+                            :aria-label="`选择 ${[group.database, group.schema].filter(Boolean).join(' / ') || '默认库'} 下的全部表`"
+                            @change="toggleAutomationDatabaseGroup(profile.id, group)"
+                          />
+                          <strong>{{ [group.database, group.schema].filter(Boolean).join(" / ") || "默认库" }}</strong>
+                          <span>{{ group.tables.length }} 张表</span>
+                        </label>
+                      </summary>
+                      <div class="automation-database-tables">
+                        <label
+                          v-for="table in group.tables"
+                          :key="automationDatabaseTableKey(table)"
+                          :class="{ active: isAutomationDatabaseTableSelected(profile.id, table) }"
+                        >
+                          <input
+                            type="checkbox"
+                            :checked="isAutomationDatabaseTableSelected(profile.id, table)"
+                            :aria-label="`选择表 ${table.table}`"
+                            @change="toggleAutomationDatabaseTable(profile.id, table)"
+                          />
+                          <span>{{ table.table }}</span>
+                        </label>
+                      </div>
+                    </details>
+                  </div>
+                </section>
+              </div>
+            </div>
+
             <div class="automation-field">
               <span>{{ t("executionFrequency") }}</span>
               <div class="automation-frequency-tabs" role="group" :aria-label="t('executionFrequency')">
@@ -6343,13 +6537,13 @@ function iconPath(name) {
                       <span class="job-run-status-dot" :class="run.status" aria-hidden="true"></span>
                       <span class="job-run-copy">
                         <strong>{{ formatRunTime(run.timestamp) }}</strong>
-                        <small>{{ jobRunStatusLabel(run) }} · {{ run.file_count ? `${run.file_count} 个文件` : "无可下载文件" }}</small>
+                        <small>{{ jobRunStatusLabel(run) }} · {{ run.artifacts_expired ? "文件已过期" : (run.file_count ? `${run.file_count} 个文件` : "无可下载文件") }}</small>
                         <span>{{ jobRunSummary(run) }}</span>
                       </span>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronRight')" :key="path" :d="path" /></svg>
                     </button>
                     <button
-                      v-if="jobSelectedRunIds.length"
+                      v-if="jobSelectedRunIds.length && jobRunFileOptions(run).length"
                       class="job-run-select"
                       type="button"
                       :aria-label="jobRunSelectionState(run) === 'none' ? '选择本次执行' : '取消选择本次执行'"
@@ -6379,6 +6573,7 @@ function iconPath(name) {
                   {{ jobConversationLoading ? t("conversationLoading") : t("continueFollowup") }}
                 </button>
                 <button
+                  v-if="jobRunFileOptions(activeJobRun).length"
                   type="button"
                   :aria-pressed="jobRunSelectionState(activeJobRun) !== 'none'"
                   @click="toggleJobRunSelection(activeJobRun)"
@@ -6389,6 +6584,7 @@ function iconPath(name) {
               </div>
 
               <p v-if="activeJobRun.status === 'running'" class="job-conversation-note">执行完成后才能继续追问或下载。</p>
+              <p v-else-if="activeJobRun.artifacts_expired" class="job-conversation-note">本次数据库自动化文件已超过 30 天保留期，记录仍可查看，但文件不可下载。</p>
               <p v-if="jobConversationError" class="automation-error" role="alert">{{ jobConversationError }}</p>
 
               <div class="job-run-detail-meta">
