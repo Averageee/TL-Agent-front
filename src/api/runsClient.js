@@ -1547,6 +1547,26 @@ export async function fetchJobOutput(sessionKey, jobId) {
   return Array.isArray(json.runs) ? json.runs : [];
 }
 
+/** 删除一条或多条已结束的自动化执行记录及其关联数据。 */
+export async function deleteJobRuns(sessionKey, jobId, runIds) {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/output/delete`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hermes-Session-Key": sessionKey,
+    },
+    body: JSON.stringify({ run_ids: runIds }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(json?.error?.message || `删除执行记录失败 ${res.status}`);
+    error.status = res.status;
+    error.code = String(json?.error?.code || "");
+    throw error;
+  }
+  return json;
+}
+
 /** 物化定时任务的稳定会话，供前台继续追问。 */
 export async function fetchJobConversation(sessionKey, jobId) {
   const res = await fetch(`/api/jobs/${jobId}/conversation`, {

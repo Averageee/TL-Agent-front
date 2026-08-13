@@ -27,6 +27,7 @@ import {
   setJobPaused,
   runJobNowSync,
   fetchJobOutput,
+  deleteJobRuns,
   fetchJobRunConversation,
   downloadJobOutputArchive,
   loginWebUser,
@@ -1391,6 +1392,9 @@ const jobDownloadBusy = ref(false);
 const jobDownloadError = ref("");
 const jobDownloadSuccess = ref("");
 const jobDownloadWarning = ref(null);
+const jobDeleteSelectionMode = ref(false);
+const jobSelectedDeleteRunIds = ref([]);
+const jobDeleteBusy = ref(false);
 const jobRunningId = ref(null); // 正在"立即运行"的任务 id
 const deleteConfirm = ref(null);
 const deleteConfirmBusy = ref(false);
@@ -3358,6 +3362,24 @@ async function confirmDelete() {
       for (const linkedTask of linkedTasks) performDeleteTask(linkedTask);
       if (jobOutputJob.value?.id === current.target.id) closeJobOutput();
       await loadJobs();
+    } else if (current.type === "job_runs" && currentUserId.value && jobOutputJob.value) {
+      jobDeleteBusy.value = true;
+      const result = await deleteJobRuns(
+        currentUserId.value,
+        jobOutputJob.value.id,
+        current.runIds
+      );
+      const deletedRunIds = Array.isArray(result.deleted_run_ids) ? result.deleted_run_ids : current.runIds;
+      const deletedSessionIds = new Set(Array.isArray(result.deleted_session_ids) ? result.deleted_session_ids : []);
+      jobOutputRuns.value = jobOutputRuns.value.filter((run) => !deletedRunIds.includes(run.id));
+      for (const linkedTask of tasks.value.filter((task) => deletedSessionIds.has(task?.conversation?.sessionId))) {
+        performDeleteTask(linkedTask);
+      }
+      jobSelectedDeleteRunIds.value = [];
+      jobDeleteSelectionMode.value = false;
+      jobDownloadSuccess.value = Array.isArray(result.cleanup_warnings) && result.cleanup_warnings.length
+        ? `已删除 ${deletedRunIds.length} 条执行记录，但部分关联数据清理失败`
+        : `已删除 ${deletedRunIds.length} 条执行记录`;
     } else if (current.type === "workflow_skill" && currentUserId.value) {
       const skill = current.target;
       await deleteBusinessWorkflowSkill(currentUserId.value, skill.workflowId);
@@ -3382,6 +3404,7 @@ async function confirmDelete() {
   } catch (error) {
     current.error = String(error?.message || error);
   } finally {
+    jobDeleteBusy.value = false;
     deleteConfirmBusy.value = false;
   }
 }
@@ -4143,6 +4166,11 @@ const allJobRunsSelected = computed(() => (
   selectableJobRuns.value.length > 0
   && selectableJobRuns.value.every((run) => jobSelectedRunIds.value.includes(run.id))
 ));
+const deletableJobRuns = computed(() => jobOutputRuns.value.filter((run) => jobRunDeletable(run)));
+const allDeleteJobRunsSelected = computed(() => (
+  deletableJobRuns.value.length > 0
+  && deletableJobRuns.value.every((run) => jobSelectedDeleteRunIds.value.includes(run.id))
+));
 
 function jobRunStatusLabel(run) {
   const labels = {
@@ -4167,6 +4195,10 @@ function jobRunDownloadable(run) {
   return run?.status === "completed" && !run?.artifacts_expired && run?.downloadable !== false;
 }
 
+function jobRunDeletable(run) {
+  return ["completed", "failed", "cancelled"].includes(run?.status) && !run?.live;
+}
+
 function jobRunSelectionState(run) {
   return jobSelectedRunIds.value.includes(run?.id) ? "all" : "none";
 }
@@ -4181,16 +4213,70 @@ function toggleJobRunSelection(run) {
   jobDownloadSuccess.value = "";
 }
 
+function toggleJobRunDeleteSelection(run) {
+  if (!run?.id || jobDeleteBusy.value || !jobRunDeletable(run)) return;
+  const selected = jobSelectedDeleteRunIds.value.includes(run.id);
+  jobSelectedDeleteRunIds.value = selected
+    ? jobSelectedDeleteRunIds.value.filter((runId) => runId !== run.id)
+    : [...jobSelectedDeleteRunIds.value, run.id];
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+}
+
 function clearJobDownloadSelection() {
   jobSelectedRunIds.value = [];
   jobDownloadWarning.value = null;
 }
 
 function enterJobDownloadSelectionMode() {
-  if (!selectableJobRuns.value.length || jobDownloadBusy.value) return;
+  if (!selectableJobRuns.value.length || jobDownloadBusy.value || jobDeleteBusy.value) return;
+  exitJobDeleteSelectionMode();
   jobDownloadSelectionMode.value = true;
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
+}
+
+function enterJobDeleteSelectionMode() {
+  if (!deletableJobRuns.value.length || jobDeleteBusy.value || jobDownloadBusy.value) return;
+  if (jobDownloadSelectionMode.value) exitJobDownloadSelectionMode();
+  jobDeleteSelectionMode.value = true;
+  jobSelectedDeleteRunIds.value = [];
+  jobDownloadError.value = "";
+  jobDownloadSuccess.value = "";
+}
+
+function exitJobDeleteSelectionMode() {
+  if (jobDeleteBusy.value) return;
+  jobDeleteSelectionMode.value = false;
+  jobSelectedDeleteRunIds.value = [];
+  jobDownloadError.value = "";
+}
+
+function toggleJobDeleteSelectionMode() {
+  if (jobDeleteSelectionMode.value) exitJobDeleteSelectionMode();
+  else enterJobDeleteSelectionMode();
+}
+
+function toggleAllDeleteJobRuns() {
+  jobSelectedDeleteRunIds.value = allDeleteJobRunsSelected.value
+    ? []
+    : deletableJobRuns.value.map((run) => run.id);
+}
+
+function requestJobRunsDelete(runIds) {
+  const ids = [...new Set(runIds)].filter((runId) => (
+    jobOutputRuns.value.some((run) => run.id === runId && jobRunDeletable(run))
+  ));
+  if (!ids.length || jobDeleteBusy.value) return;
+  deleteConfirm.value = {
+    type: "job_runs",
+    title: ids.length === 1 ? "删除执行记录" : `删除 ${ids.length} 条执行记录`,
+    message: ids.length === 1
+      ? "确定删除本次执行记录吗？结果文件和本次追问会话也会被删除，且无法恢复。"
+      : `确定删除所选 ${ids.length} 条执行记录吗？结果文件和对应追问会话也会被删除，且无法恢复。`,
+    runIds: ids,
+    error: ""
+  };
 }
 
 function exitJobDownloadSelectionMode() {
@@ -4366,6 +4452,8 @@ async function openJobOutput(job) {
   jobOutputView.value = "list";
   jobOutputRun.value = null;
   jobDownloadSelectionMode.value = false;
+  jobDeleteSelectionMode.value = false;
+  jobSelectedDeleteRunIds.value = [];
   clearJobDownloadSelection();
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
@@ -4393,6 +4481,8 @@ function closeJobOutput() {
   jobDownloadError.value = "";
   jobDownloadSuccess.value = "";
   jobDownloadSelectionMode.value = false;
+  jobDeleteSelectionMode.value = false;
+  jobSelectedDeleteRunIds.value = [];
   clearJobDownloadSelection();
 }
 
@@ -6150,7 +6240,7 @@ function iconPath(name) {
           <span class="app-confirm-icon"><img class="app-raster-icon app-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></span>
           <h2 id="appDeleteConfirmTitle">{{ deleteConfirm.title }}</h2>
           <p>{{ deleteConfirm.message }}</p>
-          <p v-if="deleteConfirm.error" class="workflow-dialog-error">{{ deleteConfirm.error }}</p>
+          <p v-if="deleteConfirm.error" class="workflow-dialog-error" role="alert">{{ deleteConfirm.error }}</p>
           <footer>
             <button class="app-confirm-cancel" type="button" :disabled="deleteConfirmBusy" @click="closeDeleteConfirm">
               取消
@@ -6461,18 +6551,31 @@ function iconPath(name) {
               <section class="job-detail-history" :aria-label="t('viewRecords')">
                 <div class="job-detail-history-header">
                   <h3>{{ t("viewRecords") }}</h3>
-                  <button
-                    v-if="jobOutputRuns.length"
-                    type="button"
-                    :class="{ active: jobDownloadSelectionMode }"
-                    :disabled="jobDownloadBusy || (!jobDownloadSelectionMode && !selectableJobRuns.length)"
-                    :aria-pressed="jobDownloadSelectionMode"
-                    :title="!selectableJobRuns.length ? '当前没有可下载记录' : ''"
-                    @click="toggleJobDownloadSelectionMode"
-                  >
-                    <svg v-if="!jobDownloadSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
-                    {{ jobDownloadSelectionMode ? "取消" : "批量下载" }}
-                  </button>
+                  <div v-if="jobOutputRuns.length" class="job-history-actions">
+                    <button
+                      type="button"
+                      :class="{ active: jobDownloadSelectionMode }"
+                      :disabled="jobDownloadBusy || jobDeleteBusy || (!jobDownloadSelectionMode && !selectableJobRuns.length)"
+                      :aria-pressed="jobDownloadSelectionMode"
+                      :title="!selectableJobRuns.length ? '当前没有可下载记录' : ''"
+                      @click="toggleJobDownloadSelectionMode"
+                    >
+                      <svg v-if="!jobDownloadSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
+                      {{ jobDownloadSelectionMode ? "取消" : "批量下载" }}
+                    </button>
+                    <button
+                      class="danger"
+                      type="button"
+                      :class="{ active: jobDeleteSelectionMode }"
+                      :disabled="jobDownloadBusy || jobDeleteBusy || (!jobDeleteSelectionMode && !deletableJobRuns.length)"
+                      :aria-pressed="jobDeleteSelectionMode"
+                      :title="!deletableJobRuns.length ? '当前没有可删除记录' : ''"
+                      @click="toggleJobDeleteSelectionMode"
+                    >
+                      <svg v-if="!jobDeleteSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+                      {{ jobDeleteSelectionMode ? "取消" : "批量删除" }}
+                    </button>
+                  </div>
                 </div>
                 <p v-if="jobOutputLoading" class="job-output-empty">{{ t("loading") }}</p>
                 <p v-else-if="!jobOutputRuns.length" class="job-output-empty">{{ t("noRunRecords") }}</p>
@@ -6482,19 +6585,26 @@ function iconPath(name) {
                     :key="run.id"
                     class="job-run-row"
                     :class="{
-                      selecting: jobDownloadSelectionMode,
-                      selected: jobRunSelectionState(run) !== 'none',
-                      unavailable: jobDownloadSelectionMode && !jobRunDownloadable(run)
+                      selecting: jobDownloadSelectionMode || jobDeleteSelectionMode,
+                      selected: jobRunSelectionState(run) !== 'none' || jobSelectedDeleteRunIds.includes(run.id),
+                      deleting: jobDeleteSelectionMode,
+                      unavailable: (jobDownloadSelectionMode && !jobRunDownloadable(run)) || (jobDeleteSelectionMode && !jobRunDeletable(run))
                     }"
                   >
                     <button
                       class="job-run-open"
                       type="button"
-                      :disabled="jobDownloadSelectionMode && !jobRunDownloadable(run)"
+                      :disabled="(jobDownloadSelectionMode && !jobRunDownloadable(run)) || (jobDeleteSelectionMode && !jobRunDeletable(run))"
                       :aria-label="jobDownloadSelectionMode && jobRunDownloadable(run)
                         ? `${jobRunSelectionState(run) === 'none' ? '选择' : '取消选择'} ${formatRunTime(run.timestamp)}`
-                        : undefined"
-                      @click="jobDownloadSelectionMode ? toggleJobRunSelection(run) : openJobRun(run)"
+                        : jobDeleteSelectionMode && jobRunDeletable(run)
+                          ? `${jobSelectedDeleteRunIds.includes(run.id) ? '取消选择' : '选择删除'} ${formatRunTime(run.timestamp)}`
+                          : undefined"
+                      @click="jobDownloadSelectionMode
+                        ? toggleJobRunSelection(run)
+                        : jobDeleteSelectionMode
+                          ? toggleJobRunDeleteSelection(run)
+                          : openJobRun(run)"
                     >
                       <span class="job-run-status-dot" :class="run.status" aria-hidden="true"></span>
                       <span class="job-run-copy">
@@ -6502,7 +6612,7 @@ function iconPath(name) {
                         <small>{{ jobRunStatusLabel(run) }} · {{ run.artifacts_expired ? "文件已过期" : (run.file_count ? `${run.file_count} 个文件` : "无可下载文件") }}</small>
                         <span>{{ jobRunSummary(run) }}</span>
                       </span>
-                      <svg v-if="!jobDownloadSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronRight')" :key="path" :d="path" /></svg>
+                      <svg v-if="!jobDownloadSelectionMode && !jobDeleteSelectionMode" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronRight')" :key="path" :d="path" /></svg>
                     </button>
                     <button
                       v-if="jobDownloadSelectionMode && jobRunDownloadable(run)"
@@ -6514,7 +6624,29 @@ function iconPath(name) {
                     >
                       <span class="automation-selection-check" :class="jobRunSelectionState(run)" aria-hidden="true"></span>
                     </button>
-                    <span v-else-if="jobDownloadSelectionMode" class="job-run-unavailable">不可下载</span>
+                    <button
+                      v-else-if="jobDeleteSelectionMode && jobRunDeletable(run)"
+                      class="job-run-select danger"
+                      type="button"
+                      :aria-pressed="jobSelectedDeleteRunIds.includes(run.id)"
+                      :aria-label="jobSelectedDeleteRunIds.includes(run.id) ? '取消删除本次执行' : '选择删除本次执行'"
+                      @click="toggleJobRunDeleteSelection(run)"
+                    >
+                      <span class="automation-selection-check" :class="jobSelectedDeleteRunIds.includes(run.id) ? 'all' : 'none'" aria-hidden="true"></span>
+                    </button>
+                    <button
+                      v-else-if="!jobDownloadSelectionMode && !jobDeleteSelectionMode && jobRunDeletable(run)"
+                      class="job-run-delete"
+                      type="button"
+                      title="删除本次执行"
+                      :aria-label="`删除 ${formatRunTime(run.timestamp)} 的执行记录`"
+                      @click="requestJobRunsDelete([run.id])"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+                    </button>
+                    <span v-else-if="jobDownloadSelectionMode || jobDeleteSelectionMode" class="job-run-unavailable">
+                      {{ jobDeleteSelectionMode ? "不可删除" : "不可下载" }}
+                    </span>
                   </div>
                 </div>
               </section>
@@ -6588,6 +6720,17 @@ function iconPath(name) {
             <button class="job-download-submit" type="button" :disabled="jobDownloadBusy || !jobSelectedRunIds.length" @click="performJobDownload()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
               {{ jobDownloadBusy ? "处理中" : "下载" }}
+            </button>
+          </footer>
+          <footer v-else-if="jobDeleteSelectionMode" class="job-download-bar job-delete-bar">
+            <div aria-live="polite">
+              <strong>{{ jobSelectedDeleteRunIds.length ? `已选 ${jobSelectedDeleteRunIds.length} 次执行` : "请选择执行记录" }}</strong>
+              <span>{{ jobSelectedDeleteRunIds.length ? "将同时删除结果文件和本次追问会话" : `共 ${deletableJobRuns.length} 条可删除` }}</span>
+            </div>
+            <button type="button" @click="toggleAllDeleteJobRuns">{{ allDeleteJobRunsSelected ? "取消全选" : "全选" }}</button>
+            <button class="job-delete-submit" type="button" :disabled="jobDeleteBusy || !jobSelectedDeleteRunIds.length" @click="requestJobRunsDelete(jobSelectedDeleteRunIds)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+              {{ jobDeleteBusy ? "删除中" : "删除" }}
             </button>
           </footer>
         </section>

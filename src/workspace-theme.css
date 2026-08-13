@@ -609,6 +609,48 @@
   min-height: 0;
   overflow: hidden;
 }
+.app-shell[data-theme="light"] .automation-screen {
+  display: flex;
+  height: 100vh;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.app-shell[data-theme="light"] .automation-header,
+.app-shell[data-theme="light"] .automation-page-error {
+  flex: 0 0 auto;
+}
+.app-shell[data-theme="light"] .automation-jobs-section {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+.app-shell[data-theme="light"] .automation-section-heading {
+  flex: 0 0 auto;
+}
+.app-shell[data-theme="light"] .automation-jobs-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-bottom: 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #e5e7eb transparent;
+  scrollbar-width: thin;
+}
+.app-shell[data-theme="light"] .automation-jobs-list::-webkit-scrollbar { width: 10px; }
+.app-shell[data-theme="light"] .automation-jobs-list::-webkit-scrollbar-track { background: transparent; }
+.app-shell[data-theme="light"] .automation-jobs-list::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 9999px;
+  background: #e5e7eb;
+  background-clip: padding-box;
+}
+.app-shell[data-theme="light"] .automation-jobs-list::-webkit-scrollbar-thumb:hover {
+  background: #d1d5db;
+  background-clip: padding-box;
+}
 .app-shell[data-theme="light"] .experts-topbar,
 .app-shell[data-theme="light"] .skill-page-header,
 .app-shell[data-theme="light"] .automation-header { padding-bottom: 14px; border-bottom-color: #f3f4f6; }

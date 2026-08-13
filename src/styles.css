@@ -6951,7 +6951,8 @@ button.active > .automation-selection-check::after {
   gap: 12px;
   margin-bottom: 6px;
 }
-.job-detail-history-header > button {
+.job-history-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.job-history-actions > button {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
@@ -6964,10 +6965,12 @@ button.active > .automation-selection-check::after {
   background: transparent;
   font-weight: 700;
 }
-.job-detail-history-header > button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-.job-detail-history-header > button:hover { background: #f1f5f9; }
-.job-detail-history-header > button.active { color: #166534; background: #f0fdf4; }
-.job-detail-history-header > button:disabled { cursor: not-allowed; opacity: .45; }
+.job-history-actions > button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.job-history-actions > button:hover { background: #f1f5f9; }
+.job-history-actions > button.active { color: #166534; background: #f0fdf4; }
+.job-history-actions > button.danger { color: #b91c1c; }
+.job-history-actions > button.danger.active { color: #991b1b; background: #fef2f2; }
+.job-history-actions > button:disabled { cursor: not-allowed; opacity: .45; }
 .job-detail-history .job-output-run { padding: 14px 0; }
 
 .job-run-list { display: grid; gap: 6px; }
@@ -6983,6 +6986,7 @@ button.active > .automation-selection-check::after {
 .job-run-row:hover { background: #f8fafc; }
 .job-run-row.selecting { grid-template-columns: minmax(0, 1fr) auto; }
 .job-run-row.selected { border-color: #bbf7d0; background: #f0fdf4; }
+.job-run-row.deleting.selected { border-color: #fecaca; background: #fef2f2; }
 .job-run-row.unavailable { background: #f8fafc; }
 .job-run-open {
   display: grid;
@@ -7024,8 +7028,25 @@ button.active > .automation-selection-check::after {
   background: transparent;
 }
 .job-run-select:hover { background: rgba(22, 163, 74, .08); }
+.job-run-select.danger { color: #b91c1c; }
+.job-run-select.danger:hover { background: rgba(220, 38, 38, .08); }
+.job-run-select.danger .automation-selection-check.all { border-color: #dc2626; background: #dc2626; }
+.job-run-delete {
+  display: grid;
+  width: 44px;
+  min-height: 44px;
+  align-self: center;
+  color: #b91c1c;
+  border: 0;
+  border-radius: 6px;
+  place-items: center;
+  background: transparent;
+}
+.job-run-delete:hover { background: #fef2f2; }
+.job-run-delete svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .job-run-select:focus-visible,
-.job-detail-history-header > button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.job-run-delete:focus-visible,
+.job-history-actions > button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .job-run-unavailable {
   display: grid;
   min-width: 68px;
@@ -7123,6 +7144,9 @@ button.active > .automation-selection-check::after {
 .job-download-bar .job-download-submit,
 .job-download-confirm { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: #ffffff; border-color: #111827; background: #111827; }
 .job-download-submit svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.job-download-bar .job-delete-submit { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: #ffffff; border-color: #b91c1c; background: #b91c1c; }
+.job-delete-submit svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.job-download-bar .job-delete-submit:not(:disabled):hover { background: #991b1b; }
 .job-download-bar button:disabled,
 .job-download-confirm:disabled { cursor: not-allowed; opacity: .45; }
 .job-download-confirm:not(:disabled):hover { background: #1f2937; }
