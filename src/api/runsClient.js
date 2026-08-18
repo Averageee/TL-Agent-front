@@ -19,6 +19,27 @@ function sessionIdentityHeaders(sessionKey, extra = {}) {
   };
 }
 
+const JSON_GZIP_THRESHOLD_BYTES = 512 * 1024;
+
+async function jsonRequestBody(payload) {
+  const json = JSON.stringify(payload);
+  if (typeof CompressionStream !== "function" || new Blob([json]).size < JSON_GZIP_THRESHOLD_BYTES) {
+    return { body: json, headers: {} };
+  }
+  try {
+    const compressed = new Blob([json])
+      .stream()
+      .pipeThrough(new CompressionStream("gzip"));
+    return {
+      body: await new Response(compressed).blob(),
+      headers: { "Content-Encoding": "gzip" }
+    };
+  } catch {
+    // 压缩能力异常时保持旧浏览器的原始 JSON 请求路径。
+    return { body: json, headers: {} };
+  }
+}
+
 async function structuredRunError(response, fallback) {
   const body = await response.json().catch(() => ({}));
   const detail = body?.error && typeof body.error === "object" ? body.error : {};
@@ -1267,19 +1288,36 @@ export async function fetchWebConversations(sessionKey) {
   });
   if (!res.ok) throw new Error(`加载对话失败 ${res.status}`);
   const json = await res.json();
-  return Array.isArray(json.data) ? json.data : [];
+  return {
+    data: Array.isArray(json.data) ? json.data : [],
+    revision: String(json.revision || "").trim(),
+  };
 }
 
 /** 把当前工号的对话列表保存到服务端。 */
-export async function saveWebConversations(sessionKey, data) {
+export async function saveWebConversations(sessionKey, data, baseRevision = "", deletedFolderIds = []) {
+  const payload = { data };
+  if (baseRevision) payload.base_revision = baseRevision;
+  if (Array.isArray(deletedFolderIds) && deletedFolderIds.length) {
+    payload.deleted_folder_ids = deletedFolderIds;
+  }
+  const requestBody = await jsonRequestBody(payload);
   const res = await fetch("/api/web-conversations", {
     method: "POST",
-    headers: sessionIdentityHeaders(sessionKey, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ data }),
+    headers: sessionIdentityHeaders(sessionKey, {
+      "Content-Type": "application/json",
+      ...requestBody.headers
+    }),
+    body: requestBody.body,
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
-    throw new Error((json.error && json.error.message) || `保存对话失败 ${res.status}`);
+    const error = new Error((json.error && json.error.message) || `保存对话失败 ${res.status}`);
+    error.status = res.status;
+    error.code = String((json.error && json.error.code) || "");
+    error.data = Array.isArray(json.data) ? json.data : null;
+    error.revision = String(json.revision || "").trim();
+    throw error;
   }
   return res.json().catch(() => ({}));
 }

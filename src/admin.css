@@ -3229,6 +3229,45 @@
   font-size: 12px;
 }
 
+.admin-skill-db-tree .database-scope-group {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 4px;
+  align-items: start;
+  padding-top: 10px;
+  border-top: 1px solid #edf1f5;
+}
+
+.admin-skill-db-tree .database-scope-toggle {
+  display: grid;
+  min-height: 30px;
+  place-items: center;
+}
+
+.admin-skill-db-tree .database-scope-group details {
+  min-width: 0;
+  padding-top: 0;
+}
+
+.admin-skill-db-tree .database-scope-group summary {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.admin-skill-db-tree .database-scope-group summary strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-skill-db-tree .database-scope-group summary span {
+  margin-left: auto;
+}
+
 .admin-skill-db-table-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -6050,6 +6089,25 @@
 .admin-team-flow-page .admin-team-list-panel article p { display: -webkit-box; overflow: hidden; margin: 0; font-size: 10px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .admin-team-flow-page .admin-team-list-panel .admin-action-group button { width: 26px; height: 26px; padding: 0; }
 .admin-team-list-empty { padding: 24px 8px; color: #7c8998; text-align: center; font-size: 11px; }
+
+.admin-team-list-item .admin-team-select {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-team-list-item .admin-team-select:focus-visible {
+  outline: 2px solid #0d668f;
+  outline-offset: 3px;
+}
+
+.admin-team-list-item .admin-team-select p { width: 100%; }
 
 @media (min-width: 901px) {
   .admin-team-flow-page .admin-agent-map { display: block; padding: 0; }

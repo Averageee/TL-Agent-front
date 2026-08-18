@@ -70,6 +70,8 @@ import detailIcon from "./assets/icon-detail.png";
 import deleteIcon from "./assets/icon-delete.png";
 import uploadIcon from "./assets/icon-upload.png";
 import BusinessSystemsAdmin from "./BusinessSystemsAdmin.vue";
+import DatabaseScopeGroup from "./components/DatabaseScopeGroup.vue";
+import AdminTeamListItem from "./components/AdminTeamListItem.vue";
 import MonitoringAdmin from "./MonitoringAdmin.vue";
 import { useModelManagement } from "./features/admin/useModelManagement";
 import {
@@ -4513,28 +4515,16 @@ function iconPath(name) {
                 </button>
               </div>
             </header>
-            <article
+            <AdminTeamListItem
               v-for="team in filteredTeams"
               :key="team.name"
-              :class="{ active: activeTeam?.name === team.name }"
-              role="button"
-              tabindex="0"
-              @click="activeTeamName = team.name"
-              @keydown.enter="activeTeamName = team.name"
-            >
-              <div>
-                <strong>{{ team.name }}</strong>
-                <span>{{ team.members.length }} 位角色 · {{ team.category }}</span>
-              </div>
-              <p>{{ team.description }}</p>
-              <footer>
-                <span class="admin-status-badge" :class="team.enabled === false ? 'is-muted' : 'is-success'">{{ team.enabled === false ? "已停用" : "已启用" }}</span>
-                <div class="admin-action-group">
-                  <button type="button" title="编辑角色团" @click.stop="openTeamEditor(team)">✎</button>
-                  <button type="button" title="删除角色团" @click.stop="removeTeam(team)"><img class="admin-raster-icon admin-raster-icon--delete" :src="deleteIcon" alt="" aria-hidden="true" /></button>
-                </div>
-              </footer>
-            </article>
+              :team="team"
+              :active="activeTeam?.name === team.name"
+              :delete-icon="deleteIcon"
+              @select="activeTeamName = team.name"
+              @edit="openTeamEditor(team)"
+              @remove="removeTeam(team)"
+            />
             <p v-if="!filteredTeams.length" class="admin-team-list-empty">没有匹配的角色团。</p>
           </aside>
         </section>
@@ -4889,34 +4879,17 @@ function iconPath(name) {
                       <p v-if="skillDbLoading[db.id]" class="admin-field-hint">正在读取库表…</p>
                       <p v-else-if="skillDbErrors[db.id]" class="admin-catalog-error">{{ skillDbErrors[db.id] }}</p>
                       <p v-else-if="!skillDbGroups(db.id).length" class="admin-field-hint">未发现当前账号可访问的业务表。</p>
-                      <details v-for="group in skillDbGroups(db.id)" :key="`user-db-group-${db.id}-${group.key}`" open>
-                        <summary>
-                          <label @click.stop>
-                            <input
-                              type="checkbox"
-                              :checked="isUserDatabaseGroupSelected(db.id, group)"
-                              @change.stop="toggleUserDatabaseGroup(db.id, group)"
-                            />
-                            <strong>{{ [group.database, group.schema].filter(Boolean).join(" / ") || "默认库" }}</strong>
-                            <span>{{ group.tables.length }} 张表</span>
-                          </label>
-                        </summary>
-                        <div class="admin-skill-db-table-grid">
-                          <label
-                            v-for="table in group.tables"
-                            :key="`user-db-table-${db.id}-${skillTableKey(table)}`"
-                            :class="{ active: isUserDatabaseTableSelected(db.id, table) }"
-                          >
-                            <input
-                              type="checkbox"
-                              :checked="isUserDatabaseTableSelected(db.id, table)"
-                              @change="toggleUserDatabaseTable(db.id, table)"
-                            />
-                            <span>{{ table.table_name || table.name }}</span>
-                            <em>{{ (table.columns || []).length }} 列</em>
-                          </label>
-                        </div>
-                      </details>
+                      <DatabaseScopeGroup
+                        v-for="group in skillDbGroups(db.id)"
+                        :key="`user-db-group-${db.id}-${group.key}`"
+                        :group="group"
+                        :selected="isUserDatabaseGroupSelected(db.id, group)"
+                        table-class="admin-skill-db-table-grid"
+                        :table-key="(table) => `user-db-table-${db.id}-${skillTableKey(table)}`"
+                        :is-table-selected="(table) => isUserDatabaseTableSelected(db.id, table)"
+                        @toggle-group="toggleUserDatabaseGroup(db.id, group)"
+                        @toggle-table="toggleUserDatabaseTable(db.id, $event)"
+                      />
                     </div>
                   </section>
                 </div>
@@ -5460,30 +5433,17 @@ function iconPath(name) {
                 <p v-if="skillDbLoading[db.id]" class="admin-field-hint">正在读取库表结构…</p>
                 <p v-else-if="skillDbErrors[db.id]" class="admin-catalog-error">{{ skillDbErrors[db.id] }}</p>
                 <p v-else-if="!skillDbGroups(db.id).length" class="admin-field-hint">未发现当前账号可访问的业务表。</p>
-                <details v-for="group in skillDbGroups(db.id)" :key="group.key" open>
-                  <summary>
-                    <label @click.stop>
-                      <input
-                        type="checkbox"
-                        :checked="isSkillDbGroupSelected(db.id, group)"
-                        @change="toggleSkillDbGroup(db.id, group)"
-                      />
-                      <strong>{{ [group.database, group.schema].filter(Boolean).join(' / ') || '默认库' }}</strong>
-                      <span>{{ group.tables.length }} 张表</span>
-                    </label>
-                  </summary>
-                  <div class="admin-skill-db-table-grid">
-                    <label v-for="table in group.tables" :key="skillTableKey(table)" :class="{ active: isSkillTableSelected(db.id, table) }">
-                      <input
-                        type="checkbox"
-                        :checked="isSkillTableSelected(db.id, table)"
-                        @change="toggleSkillTable(db.id, table)"
-                      />
-                      <span>{{ table.table_name || table.name }}</span>
-                      <em>{{ (table.columns || []).length }} 列</em>
-                    </label>
-                  </div>
-                </details>
+                <DatabaseScopeGroup
+                  v-for="group in skillDbGroups(db.id)"
+                  :key="group.key"
+                  :group="group"
+                  :selected="isSkillDbGroupSelected(db.id, group)"
+                  table-class="admin-skill-db-table-grid"
+                  :table-key="skillTableKey"
+                  :is-table-selected="(table) => isSkillTableSelected(db.id, table)"
+                  @toggle-group="toggleSkillDbGroup(db.id, group)"
+                  @toggle-table="toggleSkillTable(db.id, $event)"
+                />
               </div>
             </section>
           </div>

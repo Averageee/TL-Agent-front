@@ -239,9 +239,11 @@
 
 .app-shell[data-theme="light"] .workspace {
   display: flex;
+  height: 100%;
+  min-height: 0;
   min-width: 0;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
   background: #fff;
 }
 .workspace-chatbar {
@@ -273,10 +275,10 @@
 .app-shell[data-theme="light"] .screen { color: #1f2937; background: #fff; }
 .app-shell[data-theme="light"] .home-screen {
   min-height: 0;
-  height: calc(100vh - 56px);
-  flex: 1;
+  height: auto;
+  flex: 1 1 auto;
   padding: 24px;
-  overflow: hidden;
+  overflow: clip;
   background: #fff;
 }
 .app-shell[data-theme="light"] .home-hero { width: 100%; max-width: 768px; margin: 0 auto; }
@@ -394,15 +396,16 @@
 
 .app-shell[data-theme="light"] .task-screen {
   min-height: 0;
-  height: calc(100vh - 56px);
-  flex: 1;
+  height: auto;
+  flex: 1 1 auto;
   padding: 0 24px;
   background: #fff;
 }
 .app-shell[data-theme="light"] .task-screen .workspace-header { display: none; }
 .app-shell[data-theme="light"] .task-screen .workbench {
   min-height: 0;
-  height: 100%;
+  height: auto;
+  flex: 1 1 auto;
   scrollbar-width: thin;
   scrollbar-color: #f3f4f6 transparent;
 }
@@ -527,7 +530,8 @@
 .workspace-inspector {
   display: flex;
   min-width: 0;
-  height: 100vh;
+  height: 100%;
+  min-height: 0;
   flex-direction: column;
   gap: 16px;
   padding: 0 16px 16px;
@@ -592,7 +596,7 @@
 .inspector-file-list { display: grid; gap: 8px; }
 .inspector-file-list span { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 8px; overflow: hidden; color: #374151; border: 1px solid #f3f4f6; border-radius: 8px; background: #f9fafb; font-size: 10px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .inspector-file-list svg { width: 14px; height: 14px; flex: 0 0 auto; color: #3b82f6; }
-.inspector-generated-file-list { display: grid; max-height: 156px; gap: 7px; padding-right: 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #d1d5db transparent; }
+.inspector-generated-file-list { display: grid; gap: 7px; padding-right: 4px; }
 .inspector-generated-file-list a { display: grid; grid-template-columns: 15px minmax(0, 1fr) 15px; align-items: center; gap: 7px; min-width: 0; color: #2563eb; font-size: 12px; line-height: 18px; text-decoration: none; }
 .inspector-generated-file-list a:hover { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
 .inspector-generated-file-list a:focus-visible { border-radius: 3px; outline: 2px solid #93c5fd; outline-offset: 2px; }
@@ -605,16 +609,18 @@
 .app-shell[data-theme="light"] .automation-screen { padding: 18px 24px 24px; background: #fff; }
 .app-shell[data-theme="light"] .experts-screen,
 .app-shell[data-theme="light"] .skill-screen {
-  height: 100vh;
+  height: auto;
+  flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 .app-shell[data-theme="light"] .automation-screen {
   display: flex;
-  height: 100vh;
+  height: auto;
+  flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 .app-shell[data-theme="light"] .automation-header,
 .app-shell[data-theme="light"] .automation-page-error {

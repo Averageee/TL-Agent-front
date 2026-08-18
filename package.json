@@ -8,6 +8,7 @@
     "dev:admin": "vite --host 127.0.0.1 --port 5174 --strictPort --configLoader runner",
     "start:dev": "node scripts/start-dev.cjs",
     "start:admin": "node scripts/start-admin-dev.cjs",
+    "test:layout": "node scripts/check-layout-structure.mjs",
     "build": "vite build --configLoader runner",
     "preview": "vite preview --host 127.0.0.1 --configLoader runner"
   },

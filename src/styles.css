@@ -16,6 +16,11 @@
   --green: #4caf76;
   --shadow: 0 18px 50px rgba(30, 39, 54, 0.12);
   --radius: 8px;
+  --z-popover: 100;
+  --z-sticky: 200;
+  --z-overlay: 1000;
+  --z-drawer: 1100;
+  --z-confirm: 1200;
 }
 
 * {
@@ -56,7 +61,8 @@ svg {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
   height: 100vh;
-  overflow: hidden;
+  min-height: 0;
+  overflow: clip;
   background: var(--shell);
 }
 
@@ -169,7 +175,8 @@ svg {
 .sidebar {
   display: flex;
   min-width: 0;
-  height: 100vh;
+  height: 100%;
+  min-height: 0;
   flex-direction: column;
   padding: 10px 14px 18px;
   overflow: visible;
@@ -315,7 +322,7 @@ svg {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 10;
+  z-index: var(--z-popover);
   display: grid;
   width: 160px;
   padding: 6px;
@@ -411,10 +418,28 @@ svg {
 }
 
 .history-section {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   margin-top: 8px;
-  overflow: auto;
+}
+
+.history-heading {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+
+.history-save-error {
+  flex: 0 0 auto;
+  margin: -2px 0 8px;
+  color: #b42318;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .history-section h2 {
@@ -425,10 +450,69 @@ svg {
   line-height: 1.2;
 }
 
+.history-add-folder,
+.history-folder-actions button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  border-radius: 6px;
+  place-items: center;
+  background: transparent;
+}
+.history-add-folder:hover,
+.history-folder-actions button:hover { color: var(--text); background: var(--surface-strong); }
+.history-add-folder svg { width: 16px; height: 16px; }
+
 .history-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
   gap: 4px;
+  align-content: start;
+  padding-right: 2px;
 }
+
+.history-folder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 4px 0 2px;
+  color: var(--muted);
+}
+.history-folder-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+}
+.history-folder-toggle:hover { color: var(--text); background: var(--surface-strong); }
+.history-folder.drag-over { color: var(--accent-strong); border-radius: 8px; background: rgba(40, 198, 163, .14); outline: 1px dashed var(--accent-strong); outline-offset: -1px; }
+.history-folder-toggle svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.history-folder-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-folder-toggle small,
+.history-folder-uncategorized small { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 600; }
+.history-folder-actions { display: flex; gap: 2px; }
+.history-folder-actions button { width: 24px; height: 24px; font-size: 16px; }
+.history-folder-actions button svg { width: 14px; height: 14px; }
+.history-folder-uncategorized { padding: 0 10px; min-height: 28px; font-size: 12px; font-weight: 700; }
+.history-folder-label { color: var(--muted); }
+.history-move-label { padding: 6px 9px 3px; color: var(--muted); font-size: 11px; }
 
 .history-item {
   display: grid;
@@ -449,6 +533,8 @@ svg {
 .history-item:hover {
   background: #e4e4e6;
 }
+.history-item[draggable="true"] { cursor: grab; }
+.history-item.dragging { opacity: .45; cursor: grabbing; }
 
 .history-item svg {
   width: 16px;
@@ -539,7 +625,7 @@ svg {
   bottom: calc(100% + 8px);
   left: 0;
   right: 0;
-  z-index: 12;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   padding: 6px;
@@ -650,7 +736,7 @@ button.account-menu-item:hover {
 .support-overlay {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--z-overlay);
   display: grid;
   padding: 28px;
   place-items: center;
@@ -1012,22 +1098,29 @@ button.account-menu-item:hover {
 
 .workspace {
   min-width: 0;
-  height: 100vh;
-  overflow-y: auto;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
   background:
     radial-gradient(circle at 70% -10%, rgba(40, 198, 163, 0.12), transparent 30%),
     var(--shell);
 }
 
 .screen {
-  min-height: 100vh;
+  min-height: 0;
+  height: auto;
+  flex: 1 1 auto;
   padding: 28px clamp(18px, 4vw, 48px);
 }
 
 .home-screen {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: 0;
+  height: auto;
+  flex: 1 1 auto;
   padding: 18px clamp(18px, 4vw, 48px) 28px;
   overflow: visible;
 }
@@ -1662,7 +1755,7 @@ h1 {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
-  z-index: 8;
+  z-index: var(--z-popover);
   width: min(450px, calc(100vw - 36px));
   padding: 10px 0 0;
   overflow: hidden;
@@ -1797,7 +1890,7 @@ h1 {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
-  z-index: 6;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   width: 320px;
@@ -2007,7 +2100,7 @@ h1 {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
-  z-index: 7;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   width: 390px;
@@ -2292,6 +2385,18 @@ h1 {
 .share-item-checkbox:hover:not(.checked) {
   border-color: #262626;
   background: var(--surface-soft);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .share-item-checkbox:focus-visible {
@@ -2579,7 +2684,7 @@ h1 {
 
 .answer-detail-popover {
   position: fixed;
-  z-index: 80;
+  z-index: var(--z-overlay);
   width: min(248px, calc(100vw - 48px));
   box-sizing: border-box;
   max-height: min(320px, calc(100vh - 48px));
@@ -2927,7 +3032,9 @@ pre {
 }
 
 .experts-screen {
-  height: 100vh;
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 0;
   min-height: 0;
   padding: 0;
   overflow: hidden;
@@ -3396,7 +3503,7 @@ pre {
 .app-confirm-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  z-index: var(--z-confirm);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -3592,10 +3699,11 @@ pre {
 .task-screen {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: auto;
+  flex: 1 1 auto;
   min-height: 0;
   padding: 0 clamp(18px, 4vw, 48px);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .task-screen .workspace-header {
@@ -3609,6 +3717,7 @@ pre {
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .followup-composer {
@@ -3624,6 +3733,24 @@ pre {
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow);
+}
+
+/* Keep follow-up capability popovers anchored to their own trigger. Without
+   this local positioning context, absolute popovers fall back to the page
+   and can paint over the sidebar/header. */
+.followup-capability-select {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.followup-inline-popover {
+  left: 0;
+  z-index: var(--z-popover);
+  max-width: min(420px, calc(100vw - 36px));
+  max-height: min(420px, calc(100vh - 180px));
+  overflow-y: auto;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, .18);
 }
 
 .followup-input {
@@ -3763,7 +3890,7 @@ pre {
   width: 100%;
   height: 360px;
   margin: 14px 0;
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid #d8e1e8;
   border-radius: 6px;
   background: #fff;
@@ -4492,9 +4619,10 @@ pre {
 .skill-screen {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
-  height: 100vh;
+  height: auto;
+  flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   color: #151a24;
   background: #ffffff;
 }
@@ -5098,7 +5226,7 @@ pre {
 
 .mcp-overlay {
   position: fixed;
-  z-index: 20;
+  z-index: var(--z-overlay);
   inset: 0;
   display: grid;
   padding: 24px;
@@ -5265,7 +5393,7 @@ pre {
 
 .automation-form-overlay {
   position: fixed;
-  z-index: 24;
+  z-index: var(--z-overlay);
   inset: 0;
   display: grid;
   padding: 18px;
@@ -5855,6 +5983,51 @@ pre {
   padding-top: 6px;
 }
 
+.database-scope-group {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 4px;
+  align-items: start;
+  border-top: 1px solid #e5e7eb;
+  padding-top: 6px;
+}
+
+.database-scope-toggle {
+  display: grid;
+  min-height: 42px;
+  place-items: center;
+  cursor: pointer;
+}
+
+.database-scope-group details {
+  min-width: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.database-scope-group summary {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.database-scope-group summary strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.database-scope-group summary span {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .automation-database-tree summary {
   min-height: 42px;
   padding: 0 4px;
@@ -6376,7 +6549,7 @@ button.active > .automation-selection-check::after {
   }
 
   .screen {
-    min-height: 100vh;
+    min-height: 0;
     padding: 18px 14px 28px;
   }
 
@@ -6868,7 +7041,7 @@ button.active > .automation-selection-check::after {
 
 .job-detail-overlay {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-drawer);
   inset: 0;
   display: flex;
   justify-content: flex-end;

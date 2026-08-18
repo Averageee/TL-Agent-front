@@ -48,6 +48,8 @@ import { SUPPORTED_LOCALES, translate } from "./i18n";
 import { localizedSkillDescription, localizedSkillName } from "./resourceLocalization";
 import { localizedSkillSummary } from "./skillSummaries";
 import ArtifactCards from "./components/ArtifactCards.vue";
+import WorkspaceInspector from "./components/WorkspaceInspector.vue";
+import DatabaseScopeGroup from "./components/DatabaseScopeGroup.vue";
 import { useApprovalFlow } from "./features/approval/useApprovalFlow";
 import { useConversationShare } from "./features/share/useConversationShare";
 import workbuddyMark from "./assets/workbuddy-mark.svg";
@@ -519,8 +521,9 @@ function onGlobalClick(event) {
   const target = event.target;
   const inModelSelect = modelSelectRoot.value?.contains(target) || followupModelSelectRoot.value?.contains(target);
   if (!inModelSelect) modelSelectOpen.value = false;
-  if (!skillSelectRoot.value?.contains(target)) skillSelectOpen.value = false;
-  if (!knowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
+  if (!skillSelectRoot.value?.contains(target) && !followupSkillSelectRoot.value?.contains(target)) skillSelectOpen.value = false;
+  if (!knowledgeSelectRoot.value?.contains(target) && !followupKnowledgeSelectRoot.value?.contains(target)) knowledgeSelectOpen.value = false;
+  if (!followupExpertSelectRoot.value?.contains(target)) followupExpertSelectOpen.value = false;
 }
 
 function onGlobalKeydown(event) {
@@ -574,6 +577,7 @@ async function validateStoredLogin() {
     currentUserId.value = "";
     currentUserName.value = "";
     tasks.value = [];
+    taskFolders.value = [];
     activateTask(null);
     mySkillNames.value = [];
   }
@@ -593,6 +597,10 @@ async function doLogout() {
   tasksLoadRequestId += 1;
   tasksOwnerId = "";
   tasksReadyToSave = false;
+  tasksRevision = "";
+  deletedTaskFolderIds.clear();
+  taskFolderMutations.clear();
+  taskSaveError.value = "";
   await logoutWebUser();
   currentUserId.value = "";
   currentUserName.value = "";
@@ -962,6 +970,10 @@ let answerDetailPositionFrame = 0;
 const skillSelectRoot = ref(null);
 const knowledgeSelectRoot = ref(null);
 const knowledgeSelectSearch = ref("");
+const followupExpertSelectRoot = ref(null);
+const followupSkillSelectRoot = ref(null);
+const followupKnowledgeSelectRoot = ref(null);
+const followupExpertSelectOpen = ref(false);
 const selectedModel = ref(modelOptions.value[0]);
 
 function autoModelOption() {
@@ -992,8 +1004,18 @@ const selectedSkillNames = ref([]); // 聊天框手选的技能(多选,技能名
 const selectedKnowledgeBases = ref([]); // 聊天框手选的知识库(多选);新任务创建后固定到当前对话
 const selectedExpert = ref(null); // 当前召唤的专家(为新任务注入人设/方法论)
 const selectedTeam = ref(null); // 当前召唤的专家团(团长编排 + 成员委派)
+// 从追问输入区打开专家/技能目录时，选择完成后返回当前对话，而不是创建新任务。
+const capabilitySelectionReturnSection = ref("");
 const accountMenuOpen = ref(false);
 const tasks = ref([]); // 当前登录用户的任务列表(按工号隔离,见 loadUserTasks)
+const taskFolders = ref([]);
+const taskSaveError = ref("");
+const draggingTask = ref(null);
+const dragOverFolderId = ref("");
+let taskFolderSequence = 0;
+let tasksRevision = "";
+const deletedTaskFolderIds = new Set();
+const taskFolderMutations = new Map();
 const fallbackTaskIds = new WeakMap();
 let fallbackTaskIdSequence = 0;
 
@@ -1022,6 +1044,133 @@ function taskIdentity(task) {
   return fallbackTaskIds.get(task);
 }
 
+function taskFolderIdentity(folder) {
+  return String(folder?.id || "").trim();
+}
+
+function rememberTaskFolderMutation(folder) {
+  const folderId = taskFolderIdentity(folder);
+  if (folderId) taskFolderMutations.set(folderId, JSON.parse(JSON.stringify(folder)));
+}
+
+function createTaskFolderId() {
+  taskFolderSequence += 1;
+  return `folder_${Date.now().toString(36)}_${taskFolderSequence.toString(36)}`;
+}
+
+function normalizeTaskFolder(folder) {
+  if (!folder || typeof folder !== "object") return null;
+  const name = String(folder.name || "").trim();
+  if (!name) return null;
+  return {
+    __tlTaskFolder: true,
+    id: taskFolderIdentity(folder) || createTaskFolderId(),
+    name: name.slice(0, 80),
+    collapsed: folder.collapsed === true
+  };
+}
+
+const visibleTaskFolders = computed(() => taskFolders.value.filter((folder) => folder && folder.id && folder.name));
+const taskGroups = computed(() => {
+  const groups = visibleTaskFolders.value.map((folder) => ({
+    folder,
+    tasks: filteredTasks.value.filter((task) => task.folderId === folder.id)
+  }));
+  const uncategorized = filteredTasks.value.filter((task) => !task.folderId || !taskFolders.value.some((folder) => folder.id === task.folderId));
+  if (uncategorized.length) groups.push({ folder: null, tasks: uncategorized });
+  return groups;
+});
+
+function isTaskFolderExpanded(folder) {
+  if (!folder) return true;
+  return folder.collapsed !== true;
+}
+
+function toggleTaskFolder(folder) {
+  if (!folder) return;
+  const nextExpanded = !isTaskFolderExpanded(folder);
+  folder.collapsed = !nextExpanded;
+  rememberTaskFolderMutation(folder);
+  saveUserTasks().catch(() => {});
+}
+
+function createTaskFolder() {
+  const name = window.prompt(t("newFolderPrompt"), "");
+  const normalized = String(name || "").trim();
+  if (!normalized) return;
+  const folder = normalizeTaskFolder({ name: normalized });
+  taskFolders.value.push(folder);
+  rememberTaskFolderMutation(folder);
+  saveUserTasks().catch(() => {});
+}
+
+function renameTaskFolder(folder) {
+  const name = window.prompt(t("renameFolderPrompt"), folder.name);
+  const normalized = String(name || "").trim();
+  if (!normalized || normalized === folder.name) return;
+  folder.name = normalized.slice(0, 80);
+  rememberTaskFolderMutation(folder);
+  saveUserTasks().catch(() => {});
+}
+
+function deleteTaskFolder(folder) {
+  if (!window.confirm(t("deleteFolderPrompt", { name: folder.name }))) return;
+  tasks.value.forEach((task) => {
+    if (task.folderId === folder.id) task.folderId = "";
+  });
+  deletedTaskFolderIds.add(folder.id);
+  taskFolderMutations.delete(folder.id);
+  taskFolders.value = taskFolders.value.filter((item) => item !== folder);
+  saveUserTasks().catch(() => {});
+}
+
+function moveTaskToFolder(task, folderId) {
+  task.folderId = folderId || "";
+  taskMenuFor.value = null;
+  dragOverFolderId.value = "";
+  saveUserTasks().catch(() => {});
+}
+
+function handleTaskDragStart(task, event) {
+  draggingTask.value = task;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", taskIdentity(task));
+}
+
+function handleTaskDragEnd() {
+  draggingTask.value = null;
+  dragOverFolderId.value = "";
+}
+
+function handleFolderDragOver(folder, event) {
+  if (!draggingTask.value || !folder) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  dragOverFolderId.value = folder.id;
+  if (!isTaskFolderExpanded(folder)) toggleTaskFolder(folder);
+}
+
+function handleFolderDrop(folder, event) {
+  if (!draggingTask.value || !folder) return;
+  event.preventDefault();
+  moveTaskToFolder(draggingTask.value, folder.id);
+  draggingTask.value = null;
+}
+
+function handleUncategorizedDragOver(event) {
+  if (!draggingTask.value) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  dragOverFolderId.value = "__uncategorized__";
+}
+
+function handleUncategorizedDrop(event) {
+  if (!draggingTask.value) return;
+  event.preventDefault();
+  moveTaskToFolder(draggingTask.value, "");
+  draggingTask.value = null;
+}
+
 const activeTaskItem = computed(() => {
   return tasks.value.find((task) => taskIdentity(task) === activeTaskId.value) || null;
 });
@@ -1031,6 +1180,105 @@ function activateTask(task) {
   activeTask.value = task?.title || "";
   if (!task) selectedModel.value = autoModelOption();
   else if (activeSection.value === "task") syncSelectedModelForTask(task);
+}
+
+function syncComposerSelectionsForTask(task) {
+  const conversation = task?.conversation;
+  if (!conversation) {
+    selectedExpert.value = null;
+    selectedTeam.value = null;
+    selectedSkillNames.value = [];
+    selectedSkillInputs.value = {};
+    selectedKnowledgeBases.value = [];
+    return;
+  }
+  const expertName = String(conversation.expert?.name || "").trim();
+  const teamName = String(conversation.expert?.name || "").trim();
+  selectedTeam.value = expertTeams.value.find((item) => item.name === teamName)
+    || (Array.isArray(conversation.teamMembers) && conversation.teamMembers.length
+      ? expertTeams.value.find((item) => item.name === teamName)
+      : null);
+  selectedExpert.value = selectedTeam.value ? null : (experts.value.find((item) => item.name === expertName) || null);
+  selectedSkillNames.value = Array.isArray(conversation.skills) ? [...conversation.skills] : [];
+  selectedSkillInputs.value = conversation.skillInputs && typeof conversation.skillInputs === "object"
+    ? { ...conversation.skillInputs }
+    : {};
+  const knowledgeNames = Array.isArray(conversation.knowledgeBases) ? conversation.knowledgeBases : [];
+  selectedKnowledgeBases.value = knowledgeNames.map((name) => {
+    const item = knowledgeBases.value.find((candidate) => candidate.name === name);
+    return item || { name, description: "", category: "", owner: "", documentCount: 0 };
+  });
+}
+
+function openCapabilitySelection(section) {
+  const task = activeTaskItem.value;
+  const isFollowup = activeSection.value === "task" && task?.conversation === liveConversation.value;
+  capabilitySelectionReturnSection.value = isFollowup ? "task" : "";
+  if (isFollowup) syncComposerSelectionsForTask(task);
+  selectSection(section);
+}
+
+function returnFromCapabilitySelection() {
+  const section = capabilitySelectionReturnSection.value;
+  capabilitySelectionReturnSection.value = "";
+  if (section && activeTaskItem.value) {
+    selectSection(section);
+    requestAnimationFrame(() => document.querySelector("#followupInput")?.focus());
+    return true;
+  }
+  return false;
+}
+
+function applyComposerSelectionsToConversation(conversation) {
+  if (!conversation) return;
+  let instructions = "";
+  let expert = null;
+  let teamMembers = [];
+  let expertSkills = [];
+  let expertKnowledgeBases = [];
+  if (selectedTeam.value) {
+    const team = selectedTeam.value;
+    expert = { name: team.name, role: `角色团 · ${(team.members || []).length} 名成员` };
+    instructions = composeTeamInstructions(team);
+    const members = (team.members || [])
+      .map((name) => experts.value.find((item) => item.name === name))
+      .filter(Boolean);
+    teamMembers = members.map((member) => ({
+      name: member.name,
+      role: member.role,
+      instructions: composeExpertInstructions(member),
+      toolsets: Array.isArray(member.toolsets) ? member.toolsets : [],
+      skills: Array.isArray(member.skills) ? member.skills : []
+    }));
+    expertKnowledgeBases = members.flatMap((member) => Array.isArray(member.knowledgeBases) ? member.knowledgeBases : []);
+  } else if (selectedExpert.value) {
+    expert = { name: selectedExpert.value.name, role: selectedExpert.value.role };
+    instructions = composeExpertInstructions(selectedExpert.value);
+    expertSkills = Array.isArray(selectedExpert.value.skills) ? [...selectedExpert.value.skills] : [];
+    expertKnowledgeBases = Array.isArray(selectedExpert.value.knowledgeBases) ? [...selectedExpert.value.knowledgeBases] : [];
+  }
+  const skills = Array.from(new Set([...expertSkills, ...selectedSkillNames.value]));
+  conversation.expert = expert;
+  conversation.instructions = instructions;
+  conversation.toolsets = selectedExpert.value && !selectedTeam.value && Array.isArray(selectedExpert.value.toolsets)
+    ? [...selectedExpert.value.toolsets]
+    : [];
+  conversation.skills = skills;
+  conversation.skillInputs = Object.fromEntries(
+    skills.filter((name) => selectedSkillInputs.value[name]).map((name) => [name, { ...selectedSkillInputs.value[name] }])
+  );
+  conversation.skillObjects = skills.map((name) => {
+    const skill = installedSkills.value.find((item) => item.name === name) || allSkills.value.find((item) => item.name === name);
+    return skill
+      ? { name: skill.name, displayName: skill.displayName, description: skill.description, color: skill.color, initials: skill.initials }
+      : { name, displayName: "", description: "", color: "purple", initials: String(name || "?").slice(0, 1).toUpperCase() };
+  });
+  conversation.teamMembers = teamMembers;
+  conversation.knowledgeBases = Array.from(new Set([
+    ...expertKnowledgeBases,
+    ...selectedKnowledgeBases.value.map((item) => item.name)
+  ]));
+  conversation.knowledgeBase = selectedKnowledgeBases.value[0] || null;
 }
 
 function taskIsActive(task) {
@@ -1174,6 +1422,19 @@ function legacyArtifactsFromAnswer(answer) {
   return normalizeArtifactList(artifacts);
 }
 
+function rebuildConversationHistory(conversation) {
+  if (!conversation || (Array.isArray(conversation.history) && conversation.history.length)) return;
+  const history = [];
+  for (const turn of Array.isArray(conversation.turns) ? conversation.turns : []) {
+    if (turn?.historyRecorded !== true && turn?.status !== "done") continue;
+    const user = String(turn?.user || "");
+    const answer = String(turn?.answer || "");
+    if (user) history.push({ role: "user", content: user });
+    if (answer) history.push({ role: "assistant", content: answer });
+  }
+  conversation.history = history;
+}
+
 function mergeTurnArtifacts(turn, items) {
   if (!turn) return;
   const merged = normalizeArtifactList([...(turn.artifacts || []), ...(Array.isArray(items) ? items : [])]);
@@ -1228,6 +1489,7 @@ function _normalizeLoadedTasks(parsed) {
         ]);
       }
     }
+    rebuildConversationHistory(t.conversation);
     if (hasRecoverableRun) t.status = "processing";
     else if (t.status === "processing") t.status = "done";
   }
@@ -1237,19 +1499,32 @@ async function loadUserTasks() {
   const userId = currentUserId.value;
   const requestId = ++tasksLoadRequestId;
   clearPendingTaskSave();
+  pendingTaskSave = false;
   tasksOwnerId = "";
   tasksReadyToSave = false;
+  tasksRevision = "";
+  deletedTaskFolderIds.clear();
+  taskFolderMutations.clear();
+  taskSaveError.value = "";
   tasks.value = [];
+  taskFolders.value = [];
   activateTask(null);
   if (!userId) return;
   let data = [];
   try {
-    data = await fetchWebConversations(userId);
+    const response = await fetchWebConversations(userId);
+    data = response.data;
+    tasksRevision = response.revision;
   } catch {
     data = [];
+    tasksRevision = "";
   }
   if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
-  const userTasks = Array.isArray(data) ? data.filter((task) => !isLegacyDemoTask(task)) : [];
+  const persistedFolders = Array.isArray(data) ? data.filter((item) => item?.__tlTaskFolder === true).map(normalizeTaskFolder).filter(Boolean) : [];
+  taskFolders.value = persistedFolders;
+  const userTasks = Array.isArray(data)
+    ? data.filter((task) => task?.__tlTaskFolder !== true && !isLegacyDemoTask(task))
+    : [];
   tasks.value = _normalizeLoadedTasks(userTasks);
   await hydrateLegacyArtifacts(tasks.value, userId);
   if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
@@ -1258,11 +1533,16 @@ async function loadUserTasks() {
   if (requestId !== tasksLoadRequestId || currentUserId.value !== userId) return;
   tasksOwnerId = userId;
   tasksReadyToSave = true;
+  if (pendingTaskSave) {
+    pendingTaskSave = false;
+    saveUserTasks().catch(() => {});
+  }
   resumePersistedRuns(userId).catch(() => {});
 }
 let tasksLoadRequestId = 0;
 let tasksOwnerId = "";
 let tasksReadyToSave = false;
+let pendingTaskSave = false;
 let _tasksSaveTimer = null;
 let tasksSaveChain = Promise.resolve();
 
@@ -1280,6 +1560,10 @@ function clearLocalUserSessionAfterIdentityChange() {
   tasksLoadRequestId += 1;
   tasksOwnerId = "";
   tasksReadyToSave = false;
+  tasksRevision = "";
+  deletedTaskFolderIds.clear();
+  taskFolderMutations.clear();
+  taskSaveError.value = "";
   runStatusPollers.forEach((timer) => clearTimeout(timer));
   runStatusPollers.clear();
   runEventStreamAborts.forEach((abort) => abort());
@@ -1328,24 +1612,113 @@ function handleDocumentVisibilityChange() {
   refreshVisibleUserContext();
 }
 
-function queueUserTasksSave(userId, data) {
+function queueUserTasksSave(userId, data, deletedFolderIds = []) {
   const snapshot = JSON.parse(JSON.stringify(data));
-  const operation = tasksSaveChain.catch(() => {}).then(() => {
+  // The prompt history is derived from completed turns and can be rebuilt on
+  // load; keeping it in every full-list save needlessly pushes large users
+  // over the public proxy's 1 MB request-body limit.
+  snapshot.forEach((item) => {
+    if (item?.__tlTaskFolder === true || !item?.conversation) return;
+    delete item.conversation.history;
+  });
+  const deletedSnapshot = [...new Set(deletedFolderIds)].filter(Boolean);
+  const operation = tasksSaveChain.catch(() => {}).then(async () => {
     if (currentUserId.value !== userId || tasksOwnerId !== userId || !tasksReadyToSave) return {};
-    return saveWebConversations(userId, snapshot);
+    try {
+      const response = await saveWebConversations(userId, snapshot, tasksRevision, deletedSnapshot);
+      const nextRevision = String(response?.revision || "").trim();
+      if (nextRevision) tasksRevision = nextRevision;
+      deletedSnapshot.forEach((folderId) => deletedTaskFolderIds.delete(folderId));
+      snapshot.filter((item) => item?.__tlTaskFolder === true).forEach((folder) => {
+        const folderId = taskFolderIdentity(folder);
+        if (folderId) taskFolderMutations.delete(folderId);
+      });
+      taskSaveError.value = "";
+      return response;
+    } catch (error) {
+      taskSaveError.value = error?.status === 409 || error?.code === "conversation_revision_conflict"
+        || error?.code === "conversation_revision_required"
+        ? t("taskSaveConflict")
+        : t("taskSaveFailed");
+      throw error;
+    }
   });
   tasksSaveChain = operation;
   return operation;
 }
 
-function saveUserTasks() {
+function isTaskRevisionConflict(error) {
+  return error?.status === 409
+    && ["conversation_revision_conflict", "conversation_revision_required"].includes(error?.code);
+}
+
+async function reloadTaskRevisionAfterConflict(userId, localSnapshot) {
+  const latest = await fetchWebConversations(userId);
+  const latestData = Array.isArray(latest.data) ? latest.data : [];
+  tasksRevision = latest.revision || "";
+  const latestFolders = latestData.filter((item) => item?.__tlTaskFolder === true);
+  const localFolders = localSnapshot.filter((item) => item?.__tlTaskFolder === true);
+  const latestFolderIds = new Set(latestFolders.map((folder) => taskFolderIdentity(folder)).filter(Boolean));
+  const mergedFolders = [
+    ...latestFolders
+      .filter((folder) => !deletedTaskFolderIds.has(taskFolderIdentity(folder)))
+      .map((folder) => taskFolderMutations.get(taskFolderIdentity(folder)) || folder),
+    ...localFolders.filter((folder) => {
+      const folderId = taskFolderIdentity(folder);
+      return folderId && !latestFolderIds.has(folderId) && !deletedTaskFolderIds.has(folderId);
+    })
+  ];
+  const taskById = new Map(localSnapshot.filter((item) => item?.__tlTaskFolder !== true).map((task) => [taskIdentity(task), task]));
+  latestData.filter((item) => item?.__tlTaskFolder !== true).forEach((task) => {
+    const key = taskIdentity(task);
+    if (key && !taskById.has(key)) taskById.set(key, task);
+  });
+  return [...mergedFolders, ...taskById.values()];
+}
+
+async function saveUserTasks({ retryOnConflict = true } = {}) {
   const userId = currentUserId.value;
-  if (!userId || tasksOwnerId !== userId || !tasksReadyToSave) return Promise.resolve();
-  return queueUserTasksSave(userId, tasks.value);
+  if (!userId) return Promise.resolve();
+  if (tasksOwnerId !== userId || !tasksReadyToSave) {
+    pendingTaskSave = true;
+    return Promise.resolve();
+  }
+  pendingTaskSave = false;
+  const snapshot = [...taskFolders.value, ...tasks.value];
+  try {
+    return await queueUserTasksSave(userId, snapshot, [...deletedTaskFolderIds]);
+  } catch (error) {
+    if (!retryOnConflict || !isTaskRevisionConflict(error)) throw error;
+    try {
+      const mergedSnapshot = await reloadTaskRevisionAfterConflict(userId, snapshot);
+      return await queueUserTasksSave(userId, mergedSnapshot, [...deletedTaskFolderIds]);
+    } catch (retryError) {
+      taskSaveError.value = isTaskRevisionConflict(retryError)
+        ? t("taskSaveConflict")
+        : t("taskSaveFailed");
+      throw retryError;
+    }
+  }
 }
 // 任务任何变化(新建/流式回复/删除/重命名/置顶)→ 防抖保存到服务端(按工号)
+const taskPersistenceSignature = computed(() => tasks.value.map((task) => {
+  const conversation = task?.conversation || {};
+  return {
+    id: taskIdentity(task),
+    title: task?.title || "",
+    folderId: task?.folderId || "",
+    pinned: task?.pinned === true,
+    status: task?.status || "",
+    model: conversation.model || "",
+    modelLabel: conversation.modelLabel || "",
+    expert: conversation.expert?.name || "",
+    skills: Array.isArray(conversation.skills) ? [...conversation.skills] : [],
+    knowledgeBases: Array.isArray(conversation.knowledgeBases) ? [...conversation.knowledgeBases] : []
+  };
+}));
+
 watch(
-  tasks,
+  [taskFolders, taskPersistenceSignature],
   () => {
     const userId = currentUserId.value;
     if (!userId || tasksOwnerId !== userId || !tasksReadyToSave) return;
@@ -1353,8 +1726,8 @@ watch(
     _tasksSaveTimer = setTimeout(() => {
       _tasksSaveTimer = null;
       if (currentUserId.value !== userId || tasksOwnerId !== userId || !tasksReadyToSave) return;
-      queueUserTasksSave(userId, tasks.value).catch(() => {});
-    }, 600);
+      saveUserTasks().catch(() => {});
+    }, 1200);
   },
   { deep: true }
 );
@@ -1591,7 +1964,7 @@ function useSkillFromDetail() {
     selectedSkillNames.value = [...selectedSkillNames.value, skill.name];
   }
   closeWorkflowSkillDialog();
-  activeSection.value = "home";
+  if (!returnFromCapabilitySelection()) activeSection.value = "home";
 }
 
 async function toggleSkillInstallationFromDetail() {
@@ -1747,7 +2120,7 @@ function confirmWorkflowSkill() {
   const commandRemainder = workflowSkillCommandPending.value;
   const source = workflowSkillDialogSource.value;
   closeWorkflowSkillDialog();
-  if (source === "catalog") activeSection.value = "home";
+  if ((source === "catalog" || source === "selector") && !returnFromCapabilitySelection()) activeSection.value = "home";
   if (commandRemainder !== null) {
     prompt.value = commandRemainder;
     nextTick(() => submitPrompt());
@@ -2537,6 +2910,7 @@ async function selectTask(task) {
   const turns = task.conversation?.turns || [];
   visibleTurnStart.value = Math.max(0, turns.length - CONVERSATION_TURN_BATCH_SIZE);
   activateTask(task);
+  syncComposerSelectionsForTask(task);
   syncSelectedModelForTask(task);
   flushInactiveRunOutput();
   processExpanded.value = false;
@@ -2820,6 +3194,7 @@ function sendFollowup() {
     return;
   }
   const selectedRunModel = selectedModel.value?.id && selectedModel.value.id !== "auto" ? selectedModel.value.id : "";
+  applyComposerSelectionsToConversation(conv);
   conv.model = selectedRunModel;
   conv.modelLabel = selectedModel.value?.name || "Auto";
   followupPrompt.value = "";
@@ -3504,7 +3879,8 @@ function summonExpert(expert) {
     .then(() => refreshExpertRanking())
     .catch(() => {});
   selectedTeam.value = null; // 专家与团互斥
-  selectSection("home");
+  followupExpertSelectOpen.value = false;
+  if (activeSection.value !== "task" && !returnFromCapabilitySelection()) selectSection("home");
   requestAnimationFrame(() => {
     document.querySelector("#promptInput")?.focus();
   });
@@ -3534,7 +3910,8 @@ function summonTeam(team) {
   }
   selectedTeam.value = team;
   selectedExpert.value = null;
-  selectSection("home");
+  followupExpertSelectOpen.value = false;
+  if (activeSection.value !== "task" && !returnFromCapabilitySelection()) selectSection("home");
   requestAnimationFrame(() => {
     document.querySelector("#promptInput")?.focus();
   });
@@ -4741,15 +5118,46 @@ function iconPath(name) {
         </button>
       </nav>
 
-      <div v-if="filteredTasks.length" class="history-section" :aria-label="t('taskHistory')">
-        <h2>{{ t("tasks") }}</h2>
+      <div v-if="filteredTasks.length || taskFolders.length" class="history-section" :aria-label="t('taskHistory')">
+        <div class="history-heading">
+          <h2>{{ t("tasks") }}</h2>
+          <button class="history-add-folder" type="button" :aria-label="t('newFolder')" @click="createTaskFolder">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('folder')" :key="path" :d="path" /></svg>
+          </button>
+        </div>
+        <p v-if="taskSaveError" class="history-save-error" role="status">{{ taskSaveError }}</p>
         <div class="history-list">
-          <div
-            v-for="task in filteredTasks"
-            :key="taskIdentity(task)"
-            class="history-item"
-            :class="{ active: taskIsActive(task) }"
-          >
+          <template v-for="group in taskGroups" :key="group.folder?.id || 'uncategorized'">
+            <div v-if="group.folder" class="history-folder" :class="{ 'drag-over': dragOverFolderId === group.folder.id }" @dragover="handleFolderDragOver(group.folder, $event)" @dragleave="dragOverFolderId = ''" @drop="handleFolderDrop(group.folder, $event)">
+              <button class="history-folder-toggle" type="button" :aria-expanded="isTaskFolderExpanded(group.folder)" @click="toggleTaskFolder(group.folder)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath(isTaskFolderExpanded(group.folder) ? 'chevronDown' : 'chevronRight')" :key="path" :d="path" /></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('folder')" :key="path" :d="path" /></svg>
+                <span>{{ group.folder.name }}</span>
+                <small>{{ group.tasks.length }}</small>
+              </button>
+              <div class="history-folder-actions">
+                <button type="button" :aria-label="t('renameFolder')" @click.stop="renameTaskFolder(group.folder)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 9.5-9.5a2.1 2.1 0 0 1 3 3L7 19H4v-3Z" /></svg>
+                </button>
+                <button type="button" :aria-label="t('deleteFolder')" @click.stop="deleteTaskFolder(group.folder)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('trash')" :key="path" :d="path" /></svg>
+                </button>
+              </div>
+            </div>
+            <div v-else class="history-folder history-folder-uncategorized" :class="{ 'drag-over': dragOverFolderId === '__uncategorized__' }" @dragover="handleUncategorizedDragOver" @dragleave="dragOverFolderId = ''" @drop="handleUncategorizedDrop">
+              <span class="history-folder-label">{{ t("uncategorized") }}</span>
+              <small>{{ group.tasks.length }}</small>
+            </div>
+            <template v-if="!group.folder || isTaskFolderExpanded(group.folder)">
+              <div
+                v-for="task in group.tasks"
+                :key="taskIdentity(task)"
+                class="history-item"
+                :class="{ active: taskIsActive(task), dragging: draggingTask === task }"
+                draggable="true"
+                @dragstart="handleTaskDragStart(task, $event)"
+                @dragend="handleTaskDragEnd"
+              >
             <button class="history-item-main" type="button" @click="selectTask(task)">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path v-for="path in iconPath('historyCheck')" :key="path" :d="path" />
@@ -4784,9 +5192,14 @@ function iconPath(name) {
             <div v-if="taskMenuFor === task" class="history-menu" @click.stop>
               <button type="button" @click="startRename(task)">{{ t("rename") }}</button>
               <button type="button" @click="pinTask(task)">{{ t("pin") }}</button>
+              <div class="history-move-label">{{ t("moveToFolder") }}</div>
+              <button type="button" :class="{ active: !task.folderId }" @click="moveTaskToFolder(task, '')">{{ t("uncategorized") }}</button>
+              <button v-for="folder in taskFolders" :key="folder.id" type="button" :class="{ active: task.folderId === folder.id }" @click="moveTaskToFolder(task, folder.id)">{{ folder.name }}</button>
               <button type="button" class="danger" @click="deleteTask(task)">{{ t("delete") }}</button>
             </div>
-          </div>
+              </div>
+            </template>
+          </template>
         </div>
       </div>
 
@@ -5338,7 +5751,7 @@ function iconPath(name) {
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('more')" :key="path" :d="path" /></svg>
                       </button>
-                      <Teleport to=".app-shell">
+                      <Teleport to="body">
                         <div
                           v-if="answerDetailTurn === turn"
                           id="answer-detail-popover"
@@ -5467,6 +5880,23 @@ function iconPath(name) {
         </div>
         <p v-if="liveConversation && !conversationShare.open && selectedModel.unavailable" class="followup-model-error">当前会话模型已停用或删除，请重新选择模型。</p>
         <div v-if="liveConversation && !conversationShare.open" class="followup-composer">
+          <div v-if="selectedExpert || selectedTeam || selectedSkillObjects.length || selectedKnowledgeBases.length" class="composer-selected-skills followup-selected-skills" :aria-label="t('selectedSkills')">
+            <span v-if="selectedExpert || selectedTeam" class="composer-skill-chip composer-expert-chip">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('cap')" :key="path" :d="path" /></svg>
+              <span>{{ selectedTeam ? selectedTeam.name : selectedExpert.role }}</span>
+              <button class="composer-chip-remove" type="button" aria-label="取消专家选择" @click="selectedTeam ? clearTeam() : clearExpert()">×</button>
+            </span>
+            <span v-for="skill in selectedSkillObjects" :key="skill.name" class="composer-skill-chip">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('skills')" :key="path" :d="path" /></svg>
+              <span>{{ skill.displayName }}<template v-if="workflowSkillSummary(skill)"> · {{ workflowSkillSummary(skill) }}</template></span>
+              <button class="composer-chip-remove" type="button" :aria-label="`取消选择 ${skill.displayName}`" @click="chooseSkill(skill)">×</button>
+            </span>
+            <span v-for="knowledgeBase in selectedKnowledgeBases" :key="knowledgeBase.name" class="composer-skill-chip composer-knowledge-chip">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('database')" :key="path" :d="path" /></svg>
+              <span>{{ knowledgeBase.name }}</span>
+              <button class="composer-chip-remove" type="button" :aria-label="`取消选择 ${knowledgeBase.name}`" @click="toggleKnowledgeBase(knowledgeBase)">×</button>
+            </span>
+          </div>
           <textarea
             v-model="followupPrompt"
             class="followup-input"
@@ -5506,18 +5936,31 @@ function iconPath(name) {
                   </div>
                 </div>
               </div>
-              <button class="expert-pick-button" type="button" @click="selectSection('experts')">
+              <div ref="followupExpertSelectRoot" class="followup-capability-select">
+              <button class="expert-pick-button" :class="{ active: selectedExpert || selectedTeam }" type="button" :aria-expanded="followupExpertSelectOpen" @click="followupExpertSelectOpen = !followupExpertSelectOpen; skillSelectOpen = false; knowledgeSelectOpen = false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('cap')" :key="path" :d="path" /></svg>
-                <span>{{ t("selectExpert") }}</span>
+                <span>{{ selectedTeam ? selectedTeam.name : (selectedExpert ? selectedExpert.role : t("selectExpert")) }}</span>
+                <svg class="model-select-caret" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('chevronDown')" :key="path" :d="path" /></svg>
               </button>
-              <button class="skill-select-trigger" type="button" @click="selectSection('skills')">
+              <div v-if="followupExpertSelectOpen" class="model-select-popover followup-inline-popover">
+                <header class="model-select-header"><button type="button" @click="activeExpertView = 'experts'">{{ t("experts") }}</button><button type="button" @click="activeExpertView = 'teams'">{{ t("expertTeams") }}</button></header>
+                <div class="model-select-list"><template v-if="activeExpertView === 'experts'"><button v-for="expert in filteredExperts" :key="expert.name" class="model-select-item" type="button" @click="summonExpert(expert)"><span class="model-name">{{ expert.role }}</span></button></template><template v-else><button v-for="team in filteredExpertTeams" :key="team.name" class="model-select-item" type="button" @click="summonTeam(team)"><span class="model-name">{{ team.name }}</span></button></template></div>
+              </div>
+              </div>
+              <div ref="followupSkillSelectRoot" class="followup-capability-select">
+              <button class="skill-select-trigger" :class="{ 'has-selection': selectedSkillNames.length }" type="button" :aria-expanded="skillSelectOpen" @click="skillSelectOpen = !skillSelectOpen; followupExpertSelectOpen = false; knowledgeSelectOpen = false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('skills')" :key="path" :d="path" /></svg>
-                <span>{{ t("selectSkill") }}</span>
+                <span>{{ selectedSkillNames.length ? t("selectedSkillCount", { count: selectedSkillNames.length }) : t("selectSkill") }}</span>
               </button>
-              <button class="knowledge-select-trigger" type="button" @click="knowledgeSelectOpen = !knowledgeSelectOpen">
+              <div v-if="skillSelectOpen" class="skill-select-popover followup-inline-popover"><div class="skill-select-list"><button v-for="skill in skillSelectItems" :key="skill.name" class="skill-select-item" type="button" @click="toggleSelectedSkill(skill.name)"><span class="skill-select-meta"><strong>{{ skill.displayName }}</strong><span>{{ skill.displayDescription }}</span></span><span v-if="selectedSkillNames.includes(skill.name)" class="skill-select-tick">✓</span></button></div></div>
+              </div>
+              <div ref="followupKnowledgeSelectRoot" class="followup-capability-select">
+              <button class="knowledge-select-trigger" :class="{ 'has-selection': selectedKnowledgeBases.length }" type="button" :aria-expanded="knowledgeSelectOpen" @click="knowledgeSelectOpen = !knowledgeSelectOpen; followupExpertSelectOpen = false; skillSelectOpen = false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('database')" :key="path" :d="path" /></svg>
-                <span>{{ t("knowledgeBase") }}</span>
+                <span>{{ selectedKnowledgeBases.length ? t("selectedKnowledgeBaseCount", { count: selectedKnowledgeBases.length }) : t("knowledgeBase") }}</span>
               </button>
+              <div v-if="knowledgeSelectOpen" class="knowledge-select-popover followup-inline-popover"><div class="skill-select-list"><button v-for="knowledgeBase in knowledgeSelectItems" :key="knowledgeBase.name" class="knowledge-select-item" type="button" @click="toggleKnowledgeBase(knowledgeBase)"><span class="knowledge-select-meta"><strong>{{ knowledgeBase.name }}</strong><span>{{ knowledgeBase.category }} · {{ knowledgeBase.owner }}</span></span><span v-if="isKnowledgeBaseSelected(knowledgeBase.name)" class="knowledge-select-tick">✓</span></button></div></div>
+              </div>
               <label class="icon-button file-button" :aria-label="t('selectFile')">
                 <input type="file" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp" @change="onFilesChange" />
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('paperclip')" :key="path" :d="path" /></svg>
@@ -5911,91 +6354,22 @@ function iconPath(name) {
       </section>
     </main>
 
-    <aside v-if="inspectorOpen && (activeSection === 'home' || activeSection === 'task')" class="workspace-inspector" aria-label="Agent 工作面板">
-      <header class="workspace-inspector-header">
-        <strong>Agent 工作面板</strong>
-        <button type="button" aria-label="收起 Agent 工作面板" @click="setInspectorOpen(false)">×</button>
-      </header>
-
-      <section class="inspector-card inspector-current-task">
-        <span>当前任务</span>
-        <strong>{{ activeSection === 'task' ? activeTask : '等待开始新任务' }}</strong>
-        <div class="inspector-progress"><i :class="{ running: workspacePanelStatus === '执行中' }"></i></div>
-      </section>
-
-      <section class="inspector-card">
-        <h2>推理步骤</h2>
-        <div v-if="workspacePanelSteps.length" class="inspector-step-list" role="list">
-          <div
-            v-for="(step, index) in workspacePanelSteps"
-            :key="step.key"
-            :class="`is-${step.status}`"
-            role="listitem"
-            :aria-label="`${step.label}，${workspaceStepStatusLabel(step.status)}`"
-          >
-            <span aria-hidden="true">{{ step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : step.status === 'running' ? '•' : index + 1 }}</span>
-            <p>{{ step.label }}</p>
-          </div>
-        </div>
-        <p v-else class="inspector-empty">提交任务后将在这里显示执行过程</p>
-      </section>
-
-      <div class="inspector-grid">
-        <section class="inspector-card">
-          <h2>工具 / MCP 调用</h2>
-          <div class="inspector-code">
-            <template v-if="workspacePanelTools.length">
-              <p v-for="(tool, index) in workspacePanelTools" :key="index">{{ tool.text }}</p>
-            </template>
-            <p v-else>尚无调用</p>
-          </div>
-        </section>
-        <section class="inspector-card">
-          <h2>知识库命中</h2>
-          <div class="inspector-code inspector-knowledge">
-            <p v-for="name in workspacePanelKnowledge" :key="name">{{ name }}</p>
-            <p v-if="!workspacePanelKnowledge.length">未选择知识库</p>
-          </div>
-        </section>
-      </div>
-
-      <section class="inspector-card">
-        <h2>模型执行状态</h2>
-        <div class="inspector-model-status">
-          <span class="inspector-model-icon"><svg viewBox="0 0 24 24"><path v-for="path in iconPath(selectedModel.icon)" :key="path" :d="path" /></svg></span>
-          <span><strong>{{ workspacePanelModel }}</strong><small>{{ workspacePanelStatus }}</small></span>
-          <i :class="{ running: workspacePanelStatus === '执行中' }"></i>
-        </div>
-      </section>
-
-      <section class="inspector-card inspector-files">
-        <h2>任务资源</h2>
-        <div v-if="workspacePanelAttachments.length" class="inspector-file-list">
-          <span v-for="file in workspacePanelAttachments.slice(0, 3)" :key="file.id || `${file.name}-${file.size}`">
-            <svg viewBox="0 0 24 24"><path v-for="path in iconPath('file')" :key="path" :d="path" /></svg>{{ file.name }}
-          </span>
-        </div>
-        <p v-else class="inspector-empty">后端记录附件 {{ workspacePanelBackend?.attachment_count || 0 }} 个</p>
-      </section>
-
-      <section class="inspector-card inspector-generated-files">
-        <h2>产物</h2>
-        <div v-if="workspacePanelGeneratedFiles.length" class="inspector-generated-file-list">
-          <a
-            v-for="file in workspacePanelGeneratedFiles"
-            :key="file.id"
-            :href="file.downloadUrl"
-            :download="file.filename"
-            :title="`下载 ${file.filename}`"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('file')" :key="path" :d="path" /></svg>
-            <span>{{ file.filename }}</span>
-            <svg class="inspector-generated-download" viewBox="0 0 24 24" aria-hidden="true"><path v-for="path in iconPath('download')" :key="path" :d="path" /></svg>
-          </a>
-        </div>
-        <p v-else class="inspector-empty">本次对话暂无产物</p>
-      </section>
-    </aside>
+    <WorkspaceInspector
+      v-if="inspectorOpen && (activeSection === 'home' || activeSection === 'task')"
+      :task-name="activeSection === 'task' ? activeTask : ''"
+      :status="workspacePanelStatus"
+      :steps="workspacePanelSteps"
+      :tools="workspacePanelTools"
+      :knowledge="workspacePanelKnowledge"
+      :model-name="workspacePanelModel"
+      :model-icon="selectedModel.icon"
+      :attachments="workspacePanelAttachments"
+      :backend="workspacePanelBackend"
+      :generated-files="workspacePanelGeneratedFiles"
+      :icon-path="iconPath"
+      :step-status-label="workspaceStepStatusLabel"
+      @close="setInspectorOpen(false)"
+    />
 
     <Teleport to="body">
       <div v-if="workflowSkillDialog" class="automation-form-overlay" @click.self="closeWorkflowSkillDialog">
@@ -6347,35 +6721,18 @@ function iconPath(name) {
                     </span>
                   </label>
                   <div v-if="automationDatabaseExpanded.includes(profile.id)" class="automation-database-tree">
-                    <details v-for="group in automationDatabaseGroups(profile)" :key="group.key" open>
-                      <summary>
-                        <label @click.stop>
-                          <input
-                            type="checkbox"
-                            :checked="isAutomationDatabaseGroupSelected(profile.id, group)"
-                            :aria-label="`选择 ${[group.database, group.schema].filter(Boolean).join(' / ') || '默认库'} 下的全部表`"
-                            @change="toggleAutomationDatabaseGroup(profile.id, group)"
-                          />
-                          <strong>{{ [group.database, group.schema].filter(Boolean).join(" / ") || "默认库" }}</strong>
-                          <span>{{ group.tables.length }} 张表</span>
-                        </label>
-                      </summary>
-                      <div class="automation-database-tables">
-                        <label
-                          v-for="table in group.tables"
-                          :key="automationDatabaseTableKey(table)"
-                          :class="{ active: isAutomationDatabaseTableSelected(profile.id, table) }"
-                        >
-                          <input
-                            type="checkbox"
-                            :checked="isAutomationDatabaseTableSelected(profile.id, table)"
-                            :aria-label="`选择表 ${table.table}`"
-                            @change="toggleAutomationDatabaseTable(profile.id, table)"
-                          />
-                          <span>{{ table.table }}</span>
-                        </label>
-                      </div>
-                    </details>
+                    <DatabaseScopeGroup
+                      v-for="group in automationDatabaseGroups(profile)"
+                      :key="group.key"
+                      :group="group"
+                      :selected="isAutomationDatabaseGroupSelected(profile.id, group)"
+                      table-class="automation-database-tables"
+                      :table-key="automationDatabaseTableKey"
+                      :is-table-selected="(table) => isAutomationDatabaseTableSelected(profile.id, table)"
+                      :table-label="(table) => table.table"
+                      @toggle-group="toggleAutomationDatabaseGroup(profile.id, group)"
+                      @toggle-table="toggleAutomationDatabaseTable(profile.id, $event)"
+                    />
                   </div>
                 </section>
               </div>
